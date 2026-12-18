@@ -1,0 +1,89 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agents.local/repo-context/schemas/change-plan.schema.json",
+  "title": "Repo Context Executable Change Plan",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "changeSlug",
+    "tier",
+    "baseBranch",
+    "immutablePaths",
+    "units"
+  ],
+  "properties": {
+    "schemaVersion": { "type": "string", "const": "1.0" },
+    "changeSlug": { "type": "string", "minLength": 1 },
+    "tier": { "type": "string", "enum": ["S", "M", "L"] },
+    "baseBranch": { "type": "string", "minLength": 1 },
+    "immutablePaths": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "globalVerifyCmds": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "allowTestSkips": { "type": "boolean" },
+    "defaultKind": { "type": "string", "minLength": 1 },
+    "units": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "title", "role", "mode", "dependsOn", "readRoute"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^[a-z][a-z0-9_-]{0,31}$" },
+          "title": { "type": "string", "minLength": 1 },
+          "role": { "type": "string", "minLength": 1 },
+          "mode": { "type": "string", "enum": ["write", "readonly"] },
+          "dependsOn": {
+            "type": "array",
+            "items": { "type": "string", "pattern": "^[a-z][a-z0-9_-]{0,31}$" }
+          },
+          "ownedPaths": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 }
+          },
+          "readRoute": {
+            "type": "array",
+            "minItems": 1,
+            "items": { "type": "string", "minLength": 1 }
+          },
+          "verifyCmds": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 }
+          },
+          "requiredGates": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 }
+          },
+          "kind": { "type": "string", "minLength": 1 },
+          "modelTier": { "type": "string", "enum": ["frontier", "paired", "balanced", "fast"] },
+          "model": { "type": "string", "minLength": 1 },
+          "effort": { "type": "string", "enum": ["low", "medium", "high", "xhigh", "max"] },
+          "subagentPolicy": {
+            "type": "object",
+            "additionalProperties": { "type": "string", "minLength": 1 }
+          },
+          "allowImmutableEdits": { "type": "boolean" },
+          "browserGate": {
+            "oneOf": [
+              { "type": "boolean" },
+              {
+                "type": "object",
+                "properties": {
+                  "url": { "type": "string" },
+                  "scenarios": { "type": "array", "items": { "type": "string" } }
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}

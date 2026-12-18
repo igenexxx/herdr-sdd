@@ -1,0 +1,18 @@
+{
+  "name": "herdr-sdd",
+  "displayName": "Herdr SDD Stack",
+  "version": "1.0.0",
+  "description": "Spec-Driven SDLC orchestration, live generative Top HUD, repository context compiler, and interactive architecture guides for Herdr 0.9.5+.",
+  "author": {
+    "name": "igenexxx",
+    "url": "https://github.com/igenexxx"
+  },
+  "homepage": "https://github.com/igenexxx/herdr-sdd",
+  "repository": "https://github.com/igenexxx/herdr-sdd",
+  "logo": "assets/icon.svg",
+  "suggestedPrompts": [
+    "Bootstrap repository context with repo-context and verify it strictly",
+    "Run herdr-orchestrate to implement this feature with a live herdr-hud dashboard",
+    "Generate a code-verified interactive architecture guide for this repository"
+  ]
+}

@@ -1,0 +1,12 @@
+{
+  "name": "interactive-architecture-guide",
+  "version": "0.1.0",
+  "description": "Agent Skill and deterministic validator for building interactive animated SVG architecture guides (English default, zero-server index.html first or multi-file split via npx http-server)",
+  "type": "module",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "test": "node --test scripts/validate-guide.test.mjs"
+  }
+}

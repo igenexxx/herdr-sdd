@@ -1,0 +1,37 @@
+{
+  "name": "herdr-sdd",
+  "version": "1.0.0",
+  "description": "Spec-Driven SDLC orchestration, live generative Top HUD, repository context compiler, and interactive architecture guides for Herdr 0.9.5+.",
+  "author": {
+    "name": "igenexxx",
+    "url": "https://github.com/igenexxx"
+  },
+  "homepage": "https://github.com/igenexxx/herdr-sdd",
+  "repository": "https://github.com/igenexxx/herdr-sdd",
+  "license": "MIT",
+  "skills": "./skills/",
+  "requires_local_executor": true,
+  "interface": {
+    "displayName": "Herdr SDD Stack",
+    "shortDescription": "SDLC orchestration & live HUD for Herdr",
+    "longDescription": "Spec-Driven SDLC orchestration (herdr-orchestrate), Zero-LLM live generative Top HUD and watchdog (herdr-hud), repository context compiler (repo-context), and interactive architecture guides (interactive-architecture-guide) for Herdr 0.9.5+.",
+    "developerName": "igenexxx",
+    "brandColor": "#38BDF8",
+    "category": "Developer Tools",
+    "capabilities": [
+      "Orchestrate multi-tab Herdr SDLC workflows",
+      "Render live generative Top HUD dashboards",
+      "Compile and validate repository context specs"
+    ],
+    "defaultPrompt": [
+      "Bootstrap repository context with repo-context and verify it strictly.",
+      "Run herdr-orchestrate to implement this feature with a live herdr-hud dashboard.",
+      "Generate a code-verified interactive architecture guide for this repository."
+    ],
+    "websiteURL": "https://github.com/igenexxx/herdr-sdd",
+    "supportURL": "https://github.com/igenexxx/herdr-sdd/issues",
+    "termsOfServiceURL": "https://github.com/igenexxx/herdr-sdd/blob/main/LICENSE",
+    "composerIcon": "./assets/icon.svg",
+    "logo": "./assets/icon.svg"
+  }
+}

@@ -1,0 +1,110 @@
+{
+  "extraContextDirPattern": "^context[0-9]+$",
+  "codeDirectoryNames": [
+    "src",
+    "back",
+    "front",
+    "app",
+    "crates",
+    "engine",
+    "packages",
+    "lib",
+    "cmd"
+  ],
+  "archiveSubdir": "archive",
+  "changesSubdir": "changes",
+  "changesArchiveSubdir": "changes/archive",
+  "openspecDir": "openspec",
+  "planFileName": "plan.json",
+  "guardrailsDocRelPath": "architecture/guardrails-and-nfr.md",
+  "openQuestionsDocRelPath": "discussion/open-questions.md",
+  "indexDocRelPath": "index.md",
+  "rootAgentsFile": "AGENTS.md",
+  "validKinds": ["index", "canonical", "change", "prompt", "archived"],
+  "validStatuses": ["draft", "active", "completed", "superseded", "archived"],
+  "validDesignBackends": ["claude-design", "google-stitch", "none"],
+  "validChangeBackends": ["repo-context", "openspec"],
+  "validPlanTiers": ["S", "M", "L"],
+  "validUnitModes": ["write", "readonly"],
+  "validModelTiers": ["frontier", "paired", "balanced", "fast"],
+  "validEffortLevels": ["low", "medium", "high", "xhigh", "max"],
+  "requiredFrontmatterFields": ["id", "kind", "status", "updated_at"],
+  "datePattern": "^\\d{4}-\\d{2}-\\d{2}$",
+  "deltaSectionPattern": "^#{2,3}\\s+(?:ADDED|MODIFIED|REMOVED)\\b",
+  "localPathPatterns": [
+    "(?<![A-Za-z0-9_])/Users/[A-Za-z0-9._-]+",
+    "(?<![A-Za-z0-9_])/home/[A-Za-z0-9._-]+",
+    "[A-Za-z]:\\\\Users\\\\[A-Za-z0-9._-]+",
+    "~/\\.(?:claude|gemini|cursor)/"
+  ],
+  "zombiePlanningPhrases": [
+    "no application code yet",
+    "there is no application code",
+    "build not started"
+  ],
+  "forbiddenBinaryExtensions": [
+    ".png",
+    ".jpg",
+    ".jpeg",
+    ".webp",
+    ".gif",
+    ".mp4",
+    ".mov",
+    ".zip",
+    ".tar",
+    ".gz",
+    ".pdf"
+  ],
+  "allowedDiagramExtensions": [".mmd", ".svg"],
+  "budgets": {
+    "maxLinesWarn": 350,
+    "maxLinesError": 500,
+    "maxTotalCanonicalMarkdownBytes": 256000,
+    "maxNonMarkdownBytes": 51200,
+    "maxSvgBytes": 102400
+  },
+  "requiredGuardrailPatterns": [
+    {
+      "slug": "authn-authz",
+      "pattern": "AuthN|AuthZ|Tenant Isolation"
+    },
+    {
+      "slug": "data-residency",
+      "pattern": "Data Residency|GDPR|PII"
+    },
+    {
+      "slug": "secrets",
+      "pattern": "Secrets|Blast Radius|KMS"
+    },
+    {
+      "slug": "edge-security",
+      "pattern": "CSP|WAF|SSRF|Edge"
+    },
+    {
+      "slug": "state-reliability",
+      "pattern": "Partition|GSI|DLQ|Retry|Idempotency"
+    },
+    {
+      "slug": "finops",
+      "pattern": "Cost Model|FinOps|Budget"
+    }
+  ],
+  "severities": {
+    "CTX-001": "error",
+    "CTX-002": "error",
+    "CTX-003": "error",
+    "CTX-004": "error",
+    "CTX-005": "error",
+    "CTX-006": "error",
+    "CTX-007": "error",
+    "CTX-008": "error",
+    "CTX-009": "error",
+    "CTX-010": "error",
+    "CTX-011": "warn",
+    "CTX-012": "warn",
+    "CTX-013": "warn",
+    "CTX-014": "warn",
+    "CTX-015": "warn",
+    "CTX-016": "error"
+  }
+}

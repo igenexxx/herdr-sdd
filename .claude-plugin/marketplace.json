@@ -1,0 +1,15 @@
+{
+  "name": "herdr-sdd",
+  "description": "Spec-Driven SDLC stack for Herdr 0.9.5+ (herdr-orchestrate, herdr-hud, repo-context, interactive-architecture-guide).",
+  "owner": {
+    "name": "igenexxx"
+  },
+  "plugins": [
+    {
+      "name": "herdr-sdd",
+      "source": "./",
+      "description": "Spec-Driven SDLC orchestration, live generative Top HUD, repository context compiler, and interactive architecture guides for Herdr 0.9.5+.",
+      "version": "1.0.0"
+    }
+  ]
+}

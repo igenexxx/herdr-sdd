@@ -1,0 +1,12 @@
+{
+  "name": "repo-context",
+  "version": "0.2.0",
+  "description": "Agent Skill and deterministic validator for managing repository engineering context (AGENTS.md + context/)",
+  "type": "module",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "test": "node --test scripts/validate-context.test.mjs"
+  }
+}

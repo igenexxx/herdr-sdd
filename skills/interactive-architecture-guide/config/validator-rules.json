@@ -1,0 +1,25 @@
+{
+  "defaultLang": "en",
+  "maxSingleFileBytes": 220000,
+  "maxSingleFileSteps": 35,
+  "minSvgFontSize": 12,
+  "requiredStepFields": [
+    "stage",
+    "title",
+    "metric",
+    "nodes",
+    "edges",
+    "what",
+    "why",
+    "runtimeCode",
+    "cdkCode",
+    "gotcha",
+    "payload"
+  ],
+  "forbiddenExperimentalPatterns": [
+    "drawElementImage",
+    "content=\"drawable\"",
+    "html-in-canvas"
+  ],
+  "npxServerCommand": "npx -y http-server guide -p 8080 -c-1 -o"
+}

@@ -1,0 +1,35 @@
+{
+  "schemaVersion": "1.0",
+  "changeSlug": "{{CHANGE_SLUG}}",
+  "tier": "M",
+  "baseBranch": "main",
+  "immutablePaths": [
+    "context/architecture/guardrails-and-nfr.md",
+    "context/changes/{{CHANGE_SLUG}}/README.md",
+    "context/changes/{{CHANGE_SLUG}}/spec.md",
+    "context/changes/{{CHANGE_SLUG}}/gates.md",
+    "context/changes/{{CHANGE_SLUG}}/plan.json"
+  ],
+  "globalVerifyCmds": [
+    "node ~/.agents/skills/repo-context/scripts/validate-context.mjs --repo . --mode active --strict"
+  ],
+  "units": [
+    {
+      "id": "u01",
+      "title": "{{UNIT_TITLE}}",
+      "role": "dev-back",
+      "mode": "write",
+      "modelTier": "paired",
+      "dependsOn": [],
+      "ownedPaths": ["src/**"],
+      "readRoute": [
+        "context/index.md",
+        "context/architecture/guardrails-and-nfr.md",
+        "context/changes/{{CHANGE_SLUG}}/spec.md"
+      ],
+      "verifyCmds": ["npm test"],
+      "requiredGates": ["qa", "rev"],
+      "browserGate": false
+    }
+  ]
+}

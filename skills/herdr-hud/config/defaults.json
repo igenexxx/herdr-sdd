@@ -1,0 +1,58 @@
+{
+  "hud": {
+    "split_ratio": 0.20,
+    "min_split_rows": 28,
+    "refresh_interval_sec": 1.0,
+    "renderer_timeout_sec": 1.5,
+    "shell_ready_timeout_sec": 5.0,
+    "runner_start_timeout_sec": 2.5,
+    "pane_label": "hud",
+    "max_error_preview_chars": 120
+  },
+  "herdr": {
+    "command": "herdr",
+    "command_timeout_sec": 8.0,
+    "metadata_source": "herdr-hud",
+    "metadata_ttl_ms": 3600000
+  },
+  "session": {
+    "base_dir_name": "herdr-hud",
+    "snapshot_filename": "snapshot.json",
+    "state_filename": "state.json",
+    "session_filename": "session.json"
+  },
+  "sidebar": {
+    "workspace_goal_token": "goal",
+    "workspace_progress_token": "progress",
+    "agent_task_token": "task",
+    "goal_fg": "#e5c07b",
+    "progress_fg": "#98c379",
+    "task_fg": "#61afef"
+  },
+  "watchdog": {
+    "poll_interval_sec": 15.0,
+    "stall_timeout_sec": 1500,
+    "quota_cooldown_sec": 1800,
+    "wake_cooldown_sec": 180,
+    "pane_tail_lines": 30,
+    "quota_patterns": [
+      "rate limit",
+      "rate_limit",
+      "quota exceeded",
+      "usage limit",
+      "too many requests",
+      "http 429",
+      "overloaded_error"
+    ]
+  },
+  "sdd": {
+    "state_max_age_sec": 21600
+  },
+  "pulse": {
+    "utility_label_prefixes": ["deploy:", "cmd:"],
+    "utility_poll_interval_sec": 3.0,
+    "max_utility_panes": 4,
+    "lead_bg_poll_interval_sec": 5.0,
+    "lead_bg_tail_lines": 15
+  }
+}

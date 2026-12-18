@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="auto">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="light dark" />
+  <title>Interactive Cloud Architecture Guide</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --background: #f8fafc;
+      --card: #ffffff;
+      --content: #f1f5f9;
+      --foreground: #0f172a;
+      --muted-foreground: #475569;
+      --border: #cbd5e1;
+      --primary: #2563eb;
+      --primary-foreground: #ffffff;
+      --success: #15803d;
+      --warning: #b45309;
+      --code-foreground: #1e293b;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root[data-theme="auto"] {
+        --background: #0b1120;
+        --card: #111827;
+        --content: #1e293b;
+        --foreground: #f8fafc;
+        --muted-foreground: #94a3b8;
+        --border: #334155;
+        --primary: #3b82f6;
+        --primary-foreground: #ffffff;
+        --success: #22c55e;
+        --warning: #f59e0b;
+        --code-foreground: #e2e8f0;
+      }
+    }
+    :root[data-theme="dark"] {
+      color-scheme: dark;
+      --background: #0b1120;
+      --card: #111827;
+      --content: #1e293b;
+      --foreground: #f8fafc;
+      --muted-foreground: #94a3b8;
+      --border: #334155;
+      --primary: #3b82f6;
+      --primary-foreground: #ffffff;
+      --success: #22c55e;
+      --warning: #f59e0b;
+      --code-foreground: #e2e8f0;
+    }
+    :root[data-theme="light"] { color-scheme: light; }
+
+    *, *::before, *::after { box-sizing: border-box; }
+    body { margin: 0; background: var(--background); color: var(--foreground); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; font-size: 14px; line-height: 1.5; }
+    code, pre, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    .container { max-width: 1480px; margin: 0 auto; padding: 20px 16px; display: flex; flex-direction: column; gap: 16px; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 16px; }
+    .box { background: var(--content); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; }
+    .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .row-between { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+    .stack { display: flex; flex-direction: column; gap: 10px; }
+    .grid-arch { display: grid; grid-template-columns: 1fr; gap: 16px; align-items: start; }
+    @media (min-width: 1120px) { .grid-arch { grid-template-columns: 8fr 4fr; } }
+
+    button, select { font: inherit; font-size: 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--content); color: var(--foreground); padding: 6px 12px; cursor: pointer; }
+    .btn-primary { background: var(--primary); border-color: var(--primary); color: var(--primary-foreground); font-weight: 600; }
+    .muted { color: var(--muted-foreground); font-size: 12px; }
+    pre.payload { margin: 0; padding: 10px 12px; border-radius: 8px; background: var(--content); border: 1px solid var(--border); font-size: 12px; color: var(--code-foreground); overflow-x: auto; white-space: pre-wrap; }
+
+    [role="tablist"] { display: flex; gap: 4px; overflow-x: auto; border-top: 1px solid var(--border); padding-top: 6px; }
+    [role="tab"] { position: relative; flex: none; padding: 9px 14px; font-size: 13px; background: transparent; border: none; color: var(--muted-foreground); }
+    [role="tab"][aria-selected="true"] { color: var(--foreground); font-weight: 600; }
+    [role="tab"][aria-selected="true"]::after { content: ""; position: absolute; inset: auto 0 0; border-block-end: 3px solid var(--primary); }
+
+    .diagram-stage { content-visibility: auto; contain-intrinsic-size: auto none auto 540px; overflow-x: auto; }
+    #archSvg { width: 100%; min-width: 780px; height: auto; display: block; user-select: none; }
+    .aws-node { cursor: pointer; transition: opacity 0.25s ease; }
+    .aws-node.dimmed { opacity: 0.34; }
+    .aws-halo { fill: none; stroke: var(--primary); stroke-width: 3; opacity: 0; pointer-events: none; }
+    .aws-node.active-node .aws-halo { opacity: 0.9; animation: haloPulse 1.5s ease-in-out infinite; }
+    @keyframes haloPulse { 0%, 100% { stroke-width: 3; opacity: 0.9; } 50% { stroke-width: 6; opacity: 0.45; } }
+    .aws-edge { fill: none; stroke-linecap: round; stroke-linejoin: round; }
+    .aws-edge.idle-edge { stroke: var(--border); stroke-width: 1.6; opacity: 0.6; }
+    .aws-edge.done-edge { stroke: var(--success); stroke-width: 2.2; opacity: 0.55; }
+    .aws-edge.active-edge { stroke: var(--primary); stroke-width: 3.6; stroke-dasharray: 10 7; animation: edgeFlow 0.75s linear infinite; }
+    @keyframes edgeFlow { to { stroke-dashoffset: -34; } }
+    @media (prefers-reduced-motion: reduce) {
+      .aws-edge.active-edge, .aws-node.active-node .aws-halo { animation: none; }
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header class="card stack">
+      <div class="row-between">
+        <div>
+          <h1 style="margin:0;font-size:20px">Interactive Cloud Architecture Guide</h1>
+          <p class="muted" style="margin:4px 0 0">Zero-server animated SVG diagram with step-by-step code walkthroughs and service inspection.</p>
+        </div>
+        <button type="button" id="themeToggle">Theme: Auto</button>
+      </div>
+      <div role="tablist" aria-label="Guide sections">
+        <button type="button" role="tab" id="tab-walkthrough" aria-selected="true">1. Live Architecture &amp; Step Walkthrough</button>
+      </div>
+    </header>
+
+    <main>
+      <section role="tabpanel" aria-labelledby="tab-walkthrough" tabindex="0" class="stack">
+        <div class="card row-between">
+          <div class="row">
+            <label for="scenarioSelect" class="muted">Scenario:</label>
+            <select id="scenarioSelect"></select>
+          </div>
+          <div class="row">
+            <button type="button" id="btnPrev">Prev</button>
+            <button type="button" id="btnPlay" class="btn-primary">Pause</button>
+            <button type="button" id="btnNext">Next</button>
+          </div>
+        </div>
+
+        <div class="grid-arch">
+          <div id="diagramStage" class="diagram-stage card">
+            <svg id="archSvg" viewBox="0 0 1120 420" role="img" aria-label="Animated AWS architecture diagram">
+              <defs>
+                <marker id="arr-idle" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="var(--border)" /></marker>
+                <marker id="arr-done" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="var(--success)" /></marker>
+                <marker id="arr-active" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7.5" markerHeight="7.5" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="var(--primary)" /></marker>
+                <g id="icon-spa"><rect width="64" height="64" rx="10" fill="#232F3E" /><rect x="12" y="14" width="40" height="27" rx="3" fill="none" stroke="#FFFFFF" stroke-width="2.4" /><line x1="12" y1="22" x2="52" y2="22" stroke="#FFFFFF" stroke-width="2" /></g>
+                <g id="icon-lambda"><rect width="64" height="64" rx="10" fill="#ED7100" /><path d="M 20 48 L 31 25 L 25 15 M 31 25 L 44 48" fill="none" stroke="#FFFFFF" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" /></g>
+                <g id="icon-dynamodb"><rect width="64" height="64" rx="10" fill="#C925D1" /><ellipse cx="28" cy="19" rx="13" ry="4.8" fill="none" stroke="#FFFFFF" stroke-width="2.2" /><path d="M 15 19 L 15 44 C 15 47, 41 47, 41 44 L 41 19" fill="none" stroke="#FFFFFF" stroke-width="2.2" /></g>
+              </defs>
+              <rect x="260" y="24" width="836" height="372" rx="14" fill="var(--content)" fill-opacity="0.35" stroke="var(--border)" stroke-width="2" />
+              <rect x="260" y="24" width="140" height="28" rx="8" fill="#232F3E" />
+              <text x="330" y="43" text-anchor="middle" font-size="13" font-weight="700" fill="#FFFFFF">AWS Cloud</text>
+              <g id="edgesLayer"></g>
+              <g id="packetsLayer"></g>
+              <g id="nodesLayer"></g>
+            </svg>
+          </div>
+
+          <aside class="card stack" style="font-size:12px">
+            <strong id="stepTitle" style="font-size:15px"></strong>
+            <div class="box"><strong>1. What happens</strong><p id="stepWhat" class="muted"></p></div>
+            <div class="box"><strong>2. Why it matters</strong><p id="stepWhy" class="muted"></p></div>
+            <div class="box"><strong>3. Code &amp; Infrastructure</strong><div id="stepCode" class="mono"></div></div>
+            <div class="box"><strong>4. Invariants &amp; Gotchas</strong><p id="stepGotcha" class="muted"></p></div>
+            <pre id="stepPayload" class="payload"></pre>
+          </aside>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script>
+    const NODES = [
+      { id: 'spa', x: 80, y: 165, icon: 'icon-spa', color: '#232F3E', title: 'Web SPA', sub: 'React Client', why: 'User browser interface.', cdk: 'Static bundle', code: 'src/client/app.ts', sec: 'PKCE Bearer JWT' },
+      { id: 'api', x: 420, y: 165, icon: 'icon-lambda', color: '#ED7100', title: 'API Lambda', sub: 'Node 24 Handler', why: 'Serverless compute layer.', cdk: 'infra/api.construct.ts', code: 'src/api/handler.ts', sec: 'IAM least privilege' },
+      { id: 'ddb', x: 780, y: 165, icon: 'icon-dynamodb', color: '#C925D1', title: 'DynamoDB', sub: 'Single-Table Store', why: 'Low-latency persistent state.', cdk: 'infra/db.construct.ts', code: 'src/db/repository.ts', sec: 'Tenant-scoped PK' },
+    ];
+
+    const EDGES = [
+      { id: 'e_spa_api', from: 'spa', to: 'api', color: '#ED7100', pts: [[148, 197], [416, 197]] },
+      { id: 'e_api_ddb', from: 'api', to: 'ddb', color: '#C925D1', pts: [[488, 197], [776, 197]] },
+    ];
+
+    const SCENARIOS = [
+      {
+        id: 'request-flow',
+        name: '1. Core API Request Flow (2 steps)',
+        steps: [
+          { stage: 'Stage 1: Ingress', title: 'Client submits authenticated request', metric: '~20 ms', nodes: ['spa', 'api'], edges: ['e_spa_api'], edgeLabel: 'POST /api/items', what: 'The browser sends a signed Bearer JWT request to the Lambda API.', why: 'Keeps auth verification at the edge before touching downstream state.', runtimeCode: 'src/api/handler.ts', cdkCode: 'infra/api.construct.ts', gotcha: 'Always validate tenant claims from the signed JWT rather than the request body.', payload: 'POST /api/items\nAuthorization: Bearer <jwt>' },
+          { stage: 'Stage 2: Persistence', title: 'Handler writes tenant-scoped item to DynamoDB', metric: '~12 ms', nodes: ['api', 'ddb'], edges: ['e_api_ddb'], edgeLabel: 'PutItemCommand', what: 'The handler persists the validated domain record under PK=TENANT#<id>.', why: 'Guarantees single-digit millisecond writes with strict tenant isolation.', runtimeCode: 'src/db/repository.ts', cdkCode: 'infra/db.construct.ts', gotcha: 'Keep items under 350 KB or offload large payloads to S3.', payload: 'PutItem({ PK: "TENANT#acme", SK: "ITEM#1" })' },
+        ],
+      },
+    ];
+
+    const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const state = { scenarioIdx: 0, stepIdx: 0, playing: !prefersReducedMotion, progress: 0, elapsed: 0, lastTs: 0, visible: true, rafId: null, theme: 'auto' };
+
+    const buildRoundedOrthoPath = (pts, r = 10) => {
+      if (pts.length < 2) return '';
+      return pts.reduce((acc, pt, i) => (i === 0 ? `M ${pt[0]} ${pt[1]}` : `${acc} L ${pt[0]} ${pt[1]}`), '');
+    };
+
+    let activePathEls = [];
+    const render = () => {
+      const sc = SCENARIOS[state.scenarioIdx];
+      const step = sc.steps[state.stepIdx];
+      const activeNodes = new Set(step.nodes);
+      const activeEdges = new Set(step.edges);
+
+      document.getElementById('edgesLayer').innerHTML = EDGES.map((e) => {
+        const active = activeEdges.has(e.id);
+        return `<path id="p-${e.id}" d="${buildRoundedOrthoPath(e.pts)}" class="aws-edge ${active ? 'active-edge' : 'idle-edge'}" marker-end="${active ? 'url(#arr-active)' : 'url(#arr-idle)'}" />`;
+      }).join('');
+
+      activePathEls = step.edges.map((id) => ({ id, el: document.getElementById(`p-${id}`) })).filter((x) => x.el);
+      document.getElementById('packetsLayer').innerHTML = activePathEls
+        .map((x) => `<circle id="orb-${x.id}" r="6" fill="var(--primary)" />`)
+        .join('');
+
+      document.getElementById('nodesLayer').innerHTML = NODES.map((n) => `
+        <g class="aws-node ${activeNodes.has(n.id) ? 'active-node' : 'dimmed'}" transform="translate(${n.x}, ${n.y})">
+          <rect class="aws-halo" x="-6" y="-6" width="76" height="76" rx="14" />
+          <use href="#${n.icon}" />
+          <text x="32" y="83" text-anchor="middle" font-size="13" font-weight="700" fill="var(--foreground)">${n.title}</text>
+          <text x="32" y="100" text-anchor="middle" font-size="12" fill="var(--muted-foreground)">${n.sub}</text>
+        </g>
+      `).join('');
+
+      document.getElementById('stepTitle').textContent = `${step.stage} — ${step.title}`;
+      document.getElementById('stepWhat').textContent = step.what;
+      document.getElementById('stepWhy').textContent = step.why;
+      document.getElementById('stepCode').textContent = `Runtime: ${step.runtimeCode} | IaC: ${step.cdkCode}`;
+      document.getElementById('stepGotcha').textContent = step.gotcha;
+      document.getElementById('stepPayload').textContent = step.payload;
+    };
+
+    const tick = (ts) => {
+      if (!state.visible || document.hidden || prefersReducedMotion) { state.rafId = null; return; }
+      const dt = state.lastTs ? Math.min(80, ts - state.lastTs) : 0;
+      state.lastTs = ts;
+      state.progress = (state.progress + dt / 1500) % 1;
+      activePathEls.forEach((x) => {
+        const pt = x.el.getPointAtLength(state.progress * x.el.getTotalLength());
+        const orb = document.getElementById(`orb-${x.id}`);
+        if (orb) { orb.setAttribute('cx', pt.x.toFixed(1)); orb.setAttribute('cy', pt.y.toFixed(1)); }
+      });
+      if (state.playing) {
+        state.elapsed += dt;
+        if (state.elapsed > 3800) {
+          state.elapsed = 0;
+          state.stepIdx = (state.stepIdx + 1) % SCENARIOS[state.scenarioIdx].steps.length;
+          render();
+        }
+      }
+      state.rafId = requestAnimationFrame(tick);
+    };
+
+    const ensureLoop = () => {
+      if (state.visible && !document.hidden && !prefersReducedMotion && !state.rafId) {
+        state.lastTs = 0;
+        state.rafId = requestAnimationFrame(tick);
+      }
+    };
+
+    const stage = document.getElementById('diagramStage');
+    if ('contentVisibility' in document.documentElement.style) {
+      stage.addEventListener('contentvisibilityautostatechange', (ev) => { state.visible = !ev.skipped; if (state.visible) ensureLoop(); });
+    }
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) ensureLoop(); });
+
+    const sel = document.getElementById('scenarioSelect');
+    sel.innerHTML = SCENARIOS.map((s, i) => `<option value="${i}">${s.name}</option>`).join('');
+    document.getElementById('btnPrev').addEventListener('click', () => { const n = SCENARIOS[0].steps.length; state.stepIdx = (state.stepIdx - 1 + n) % n; render(); });
+    document.getElementById('btnNext').addEventListener('click', () => { state.stepIdx = (state.stepIdx + 1) % SCENARIOS[0].steps.length; render(); });
+    document.getElementById('btnPlay').addEventListener('click', () => { state.playing = !state.playing; document.getElementById('btnPlay').textContent = state.playing ? 'Pause' : 'Play'; ensureLoop(); });
+    document.getElementById('themeToggle').addEventListener('click', () => {
+      const next = { auto: 'light', light: 'dark', dark: 'auto' }[state.theme];
+      state.theme = next;
+      document.documentElement.setAttribute('data-theme', next);
+      document.getElementById('themeToggle').textContent = `Theme: ${next[0].toUpperCase()}${next.slice(1)}`;
+    });
+
+    render();
+    ensureLoop();
+  </script>
+</body>
+</html>

@@ -1,0 +1,181 @@
+{
+  "schemaVersion": "2.0",
+  "defaultKind": "agy",
+  "probeTimeoutSeconds": 4.0,
+  "cacheTtlSeconds": 3600,
+  "helpProbeArgs": ["--help"],
+  "helpValidMarkers": ["Usage:", "Options:", "--help", "-h"],
+  "herdrKindsProbe": {
+    "command": ["herdr", "agent", "start", "--help"],
+    "pattern": "\\[possible values:\\s*([^\\]]+)\\]"
+  },
+  "listSkipPrefixes": ["Fetching", "Usage:", "Available", "-", "mise"],
+  "flagProbes": {
+    "modelFlag": ["--model", "-m"],
+    "effortFlag": ["--effort", "--reasoning-effort", "--thinking"],
+    "fallbackFlag": ["--fallback-model"],
+    "autoTierFlag": ["--auto-tier"],
+    "settingsFlag": ["--settings"]
+  },
+  "autoApproveProbeOrder": [
+    ["--dangerously-skip-permissions"],
+    ["--dangerously-bypass-approvals-and-sandbox"],
+    ["--allow-all"],
+    ["--approval-mode=yolo"],
+    ["--trust-all-tools"],
+    ["--dangerously-allow-all"],
+    ["--force", "--trust"],
+    ["--auto"],
+    ["--yolo"]
+  ],
+  "modelsSubcommandPatterns": [
+    "(?im)^\\s*(?:[a-z0-9_-]+\\s+)?models\\b.*\\blist\\b",
+    "(?im)^\\s*models\\s{2,}"
+  ],
+  "inlineModelQuotePattern": "'([a-zA-Z0-9._:/-]+)'",
+  "possibleValuesPattern": "\\[possible values:\\s*([^\\]]+)\\]",
+  "inlineModelStopwords": ["model", "name", "id", "alias", "default", "none", "true", "false"],
+  "effortTokenPattern": "\\b(none|low|medium|high|xhigh|max)\\b",
+  "excludeModelPatterns": [
+    "embed",
+    "lyria",
+    "live-translate",
+    "live-preview",
+    "tts",
+    "whisper",
+    "moderation",
+    "imagen",
+    "gpt-image",
+    "-image(?:$|-)",
+    "deep-research",
+    "computer-use",
+    "veo"
+  ],
+  "deprioritizeModelPatterns": ["-free$", "^lmstudio/", "^ollama/"],
+  "validModelTiers": ["frontier", "paired", "balanced", "fast"],
+  "tierEscalationOrder": ["fast", "balanced", "paired", "frontier"],
+  "validEfforts": ["low", "medium", "high", "xhigh", "max"],
+  "defaultRoleTiers": {
+    "arch": "frontier",
+    "sec": "frontier",
+    "rev": "frontier",
+    "spike": "frontier",
+    "sre": "frontier",
+    "dev-back": "paired",
+    "dev-front": "paired",
+    "dev-infra": "paired",
+    "dev-agent": "paired",
+    "perf": "paired",
+    "dev": "balanced",
+    "design": "balanced",
+    "qa": "balanced",
+    "docs": "balanced",
+    "scout": "fast",
+    "browser": "fast"
+  },
+  "fallbackRoleTier": "balanced",
+  "defaultTierEfforts": {
+    "frontier": "high",
+    "paired": "high",
+    "balanced": "medium",
+    "fast": "low"
+  },
+  "suffixedLevelTokens": ["-low", "-medium", "-high", "-xhigh", "-max"],
+  "modelClassificationRules": [
+    { "tier": "paired", "pattern": "orchestrator" },
+    { "tier": "fast", "pattern": "(?:^|[/-])(?:haiku|flash-lite|nano|mini|lightning)(?:$|[/-]|\\d)|hydrogen-medium|-(?:low)$" },
+    { "tier": "frontier", "pattern": "^(?!.*-(?:medium|low)$).*(?:^|[/-])(?:carbon|opus|mythos|fable|o3|o4|ultra|reasoner)(?:$|[/-]|\\d)|-(?:xhigh|max)$" },
+    { "tier": "paired", "pattern": "(?:neon-high|sonnet.*-high)" },
+    { "tier": "balanced", "pattern": "(?:^|[/-])(?:neon|sonnet|argon|gpt-5|coder|pro)(?:$|[/-]|\\d)|-(?:high|medium)$" },
+    { "tier": "fast", "pattern": "(?:^|[/-])(?:hydrogen|flash|lite|fast|auto)(?:$|[/-]|\\d)|-free$" }
+  ],
+  "defaultSubagentPolicy": {
+    "frontier": { "default": "frontier", "explore": "balanced", "verifier": "frontier" },
+    "paired": { "default": "balanced", "explore": "fast", "verifier": "frontier" },
+    "balanced": { "default": "balanced", "explore": "fast", "verifier": "balanced" },
+    "fast": { "default": "fast", "explore": "fast", "verifier": "balanced" }
+  },
+  "harnesses": {
+    "agy": {
+      "omitEffortWhenModelSuffixed": true,
+      "workspaceTrustSettingsKey": "trustedWorkspaces",
+      "preferredPatterns": {
+        "frontier": ["carbon-high", "neon-xhigh", "opus.*-high", "hydrogen-xhigh"],
+        "paired": ["^gemini-pro-orchestrator$", "orchestrator-neon", "neon-high"],
+        "balanced": ["neon-medium", "hydrogen-high", "sonnet.*-medium", "carbon-medium"],
+        "fast": ["hydrogen-medium", "hydrogen-low", "neon-low", "sonnet.*-low"]
+      },
+      "offlineFlagHints": { "modelFlag": "--model", "effortFlag": "--effort" },
+      "subagentPolicy": {
+        "frontier": {
+          "default": "pro",
+          "research": "flash",
+          "browser": "flash",
+          "trivial": "flash_lite",
+          "swarmWorker": "gemini-4-neon-high",
+          "swarmVerifier": "gemini-4-carbon-high"
+        },
+        "paired": {
+          "default": "inherit",
+          "research": "flash",
+          "browser": "flash",
+          "trivial": "flash_lite",
+          "swarmWorker": "gemini-4-neon-high",
+          "swarmVerifier": "gemini-4-carbon-high"
+        },
+        "balanced": {
+          "default": "flash",
+          "research": "flash",
+          "browser": "flash",
+          "trivial": "flash_lite",
+          "swarmWorker": "gemini-4-neon-medium",
+          "swarmVerifier": "gemini-4-neon-high"
+        },
+        "fast": {
+          "default": "flash_lite",
+          "research": "flash_lite",
+          "browser": "flash",
+          "trivial": "flash_lite",
+          "swarmWorker": "gemini-4-hydrogen-medium",
+          "swarmVerifier": "gemini-4-neon-medium"
+        }
+      }
+    },
+    "claude": {
+      "seedAliases": ["haiku"],
+      "preferredPatterns": {
+        "frontier": ["^opus$", "^fable$", "opus", "fable"],
+        "balanced": ["^sonnet$", "sonnet"],
+        "fast": ["^haiku$", "haiku"]
+      },
+      "fallbackCandidates": {
+        "frontier": "sonnet",
+        "paired": "sonnet",
+        "balanced": "haiku"
+      },
+      "offlineFlagHints": {
+        "modelFlag": "--model",
+        "effortFlag": "--effort",
+        "fallbackFlag": "--fallback-model"
+      },
+      "subagentPolicy": {
+        "frontier": { "default": "opus", "explore": "sonnet", "verifier": "opus" },
+        "paired": { "default": "sonnet", "explore": "haiku", "verifier": "opus" },
+        "balanced": { "default": "sonnet", "explore": "haiku", "verifier": "sonnet" },
+        "fast": { "default": "haiku", "explore": "haiku", "verifier": "sonnet" }
+      }
+    },
+    "opencode": {
+      "preferredPatterns": {
+        "frontier": ["opus", "fable", "mythos", "carbon"],
+        "balanced": ["sonnet", "neon", "argon", "coder"],
+        "fast": ["haiku", "flash", "hydrogen", "mini"]
+      }
+    },
+    "copilot": {
+      "preferredPatterns": {
+        "fast": ["^auto$"]
+      }
+    }
+  }
+}

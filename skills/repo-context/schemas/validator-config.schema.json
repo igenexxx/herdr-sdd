@@ -1,0 +1,157 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agents.local/repo-context/schemas/validator-config.schema.json",
+  "title": "Repo Context Validator Configuration",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "extraContextDirPattern",
+    "codeDirectoryNames",
+    "archiveSubdir",
+    "changesSubdir",
+    "changesArchiveSubdir",
+    "openspecDir",
+    "planFileName",
+    "guardrailsDocRelPath",
+    "openQuestionsDocRelPath",
+    "indexDocRelPath",
+    "rootAgentsFile",
+    "validKinds",
+    "validStatuses",
+    "validDesignBackends",
+    "validChangeBackends",
+    "validPlanTiers",
+    "validUnitModes",
+    "validModelTiers",
+    "validEffortLevels",
+    "requiredFrontmatterFields",
+    "datePattern",
+    "deltaSectionPattern",
+    "localPathPatterns",
+    "zombiePlanningPhrases",
+    "forbiddenBinaryExtensions",
+    "allowedDiagramExtensions",
+    "budgets",
+    "requiredGuardrailPatterns",
+    "severities"
+  ],
+  "properties": {
+    "extraContextDirPattern": { "type": "string", "minLength": 1 },
+    "codeDirectoryNames": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "archiveSubdir": { "type": "string", "minLength": 1 },
+    "changesSubdir": { "type": "string", "minLength": 1 },
+    "changesArchiveSubdir": { "type": "string", "minLength": 1 },
+    "openspecDir": { "type": "string", "minLength": 1 },
+    "planFileName": { "type": "string", "minLength": 1 },
+    "guardrailsDocRelPath": { "type": "string", "minLength": 1 },
+    "openQuestionsDocRelPath": { "type": "string", "minLength": 1 },
+    "indexDocRelPath": { "type": "string", "minLength": 1 },
+    "rootAgentsFile": { "type": "string", "minLength": 1 },
+    "validKinds": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "validStatuses": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "validDesignBackends": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "validChangeBackends": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "validPlanTiers": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "validUnitModes": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "validModelTiers": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "validEffortLevels": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "requiredFrontmatterFields": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "datePattern": { "type": "string", "minLength": 1 },
+    "deltaSectionPattern": { "type": "string", "minLength": 1 },
+    "localPathPatterns": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "zombiePlanningPhrases": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "forbiddenBinaryExtensions": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "allowedDiagramExtensions": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "budgets": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "maxLinesWarn",
+        "maxLinesError",
+        "maxTotalCanonicalMarkdownBytes",
+        "maxNonMarkdownBytes",
+        "maxSvgBytes"
+      ],
+      "properties": {
+        "maxLinesWarn": { "type": "integer", "minimum": 1 },
+        "maxLinesError": { "type": "integer", "minimum": 1 },
+        "maxTotalCanonicalMarkdownBytes": { "type": "integer", "minimum": 1 },
+        "maxNonMarkdownBytes": { "type": "integer", "minimum": 1 },
+        "maxSvgBytes": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "requiredGuardrailPatterns": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["slug", "pattern"],
+        "properties": {
+          "slug": { "type": "string", "minLength": 1 },
+          "pattern": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "severities": {
+      "type": "object",
+      "additionalProperties": { "type": "string", "enum": ["error", "warn"] }
+    }
+  }
+}

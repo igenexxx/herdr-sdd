@@ -1,0 +1,15 @@
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
+.env
+.env.*
+__pycache__/
+*.py[cod]
+node_modules/
+coverage/
+.pytest_cache/
+.orchestrator/
+!docs/
+!docs/**/*.md
