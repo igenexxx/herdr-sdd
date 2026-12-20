@@ -1,16 +1,40 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-const SCRIPT_TAG_RE = /<script(?=[/\s>])((?:[^<>"']|"[^"]*"|'[^']*')*)>([\s\S]*?)<\/script(?=[/\s>])[^>]*>/gi;
 const SCRIPT_OPEN_RE = /<script(?=[/\s>])((?:[^<>"']|"[^"]*"|'[^']*')*)>/gi;
 const LINK_OPEN_RE = /<link(?=[/\s>])((?:[^<>"']|"[^"]*"|'[^']*')*)>/gi;
 const ATTR_RE = /([a-zA-Z_:][a-zA-Z0-9_.:-]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
 const RAW_SCRIPT_CLOSE_RE = /<\/script/i;
 const RAW_HTML_COMMENT_OPEN_RE = /<!--/;
-const URI_SCHEME_RE = /^[a-z][a-z0-9+.-]*:/i;
-const PROTOCOL_RELATIVE_RE = /^\/\//;
+const NAMED_HTML_REFS = { colon: ':', sol: '/', bsol: '\\', tab: '\t', newline: '\n' };
+const EXTERNAL_URI_RE = /^(?:[a-z][a-z0-9+.-]*:|[\\/]{2})/i;
 
 const GUIDE_DATA_TAG = '<script type="application/json" id="guide-data">';
+
+const decodeHtmlRefs = (str) =>
+  str
+    .replace(/&#x([0-9a-f]+);?/gi, (m, hex) => {
+      const cp = Number.parseInt(hex, 16);
+      return cp <= 0x10ffff ? String.fromCodePoint(cp) : m;
+    })
+    .replace(/&#([0-9]+);?/g, (m, dec) => {
+      const cp = Number.parseInt(dec, 10);
+      return cp <= 0x10ffff ? String.fromCodePoint(cp) : m;
+    })
+    .replace(/&(colon|sol|bsol|tab|newline);/gi, (_, name) => NAMED_HTML_REFS[name.toLowerCase()]);
+
+/**
+ * Returns true if raw URI uses any explicit scheme (http:, data:, file:,
+ * javascript:, etc.) or protocol-relative prefix (// or \\), after decoding
+ * HTML character references and stripping ASCII control/whitespace characters.
+ * @param {string} raw
+ * @returns {boolean}
+ */
+export const isExternalUri = (raw) => {
+  if (typeof raw !== 'string') return false;
+  const normalized = decodeHtmlRefs(raw).replace(/[\u0000-\u0020\u007f]+/g, '');
+  return EXTERNAL_URI_RE.test(normalized);
+};
 
 /**
  * Verifies targetPath stays inside baseDir after resolving symlinks on the
@@ -72,18 +96,31 @@ const isJsonScriptType = (attrMap) => {
 const extractScriptBlocks = (html) => {
   const inlineScripts = [];
   const jsonScripts = [];
-  for (const match of html.matchAll(SCRIPT_TAG_RE)) {
-    const attrs = match[1] ?? '';
+  const unclosedScripts = [];
+  const openRe = new RegExp(SCRIPT_OPEN_RE.source, 'gi');
+  const closeRe = /<\/script(?=[/\t\n\f >])((?:[^>"']|"[^"]*"|'[^']*')*)>/gi;
+
+  let openMatch;
+  while ((openMatch = openRe.exec(html)) !== null) {
+    const attrs = openMatch[1] ?? '';
     const attrMap = parseAttributes(attrs);
+    const contentStart = openRe.lastIndex;
+    closeRe.lastIndex = contentStart;
+    const closeMatch = closeRe.exec(html);
+    if (!closeMatch) {
+      unclosedScripts.push({ index: openMatch.index, message: `Unclosed <script> tag at offset ${openMatch.index}.` });
+      break;
+    }
+    const body = html.slice(contentStart, closeMatch.index).trim();
+    openRe.lastIndex = closeRe.lastIndex;
     if (attrMap.has('src')) continue;
-    const body = (match[2] ?? '').trim();
     if (isJsonScriptType(attrMap)) {
       jsonScripts.push({ attrs, attrMap, body });
     } else if (body.length > 0) {
       inlineScripts.push({ attrs, attrMap, body });
     }
   }
-  return { inlineScripts, jsonScripts };
+  return { inlineScripts, jsonScripts, unclosedScripts };
 };
 
 const extractExternalScripts = (html) => {
@@ -216,8 +253,11 @@ const readLocalModuleSources = (entryDir, externalScripts) => {
   const sources = [];
   const errors = [];
   for (const s of externalScripts) {
+    if (isExternalUri(s.src)) {
+      continue;
+    }
     const cleanSrc = s.src.trim().split(/[?#]/)[0];
-    if (!cleanSrc || URI_SCHEME_RE.test(cleanSrc) || PROTOCOL_RELATIVE_RE.test(cleanSrc)) {
+    if (!cleanSrc) {
       continue;
     }
     if (!isInsideDir(entryDir, cleanSrc)) {
@@ -225,9 +265,11 @@ const readLocalModuleSources = (entryDir, externalScripts) => {
       continue;
     }
     const fullPath = path.resolve(entryDir, cleanSrc);
-    if (fs.existsSync(fullPath) && fs.statSync(fullPath).isFile()) {
-      sources.push(fs.readFileSync(fullPath, 'utf8'));
+    if (!fs.existsSync(fullPath) || !fs.statSync(fullPath).isFile()) {
+      errors.push({ src: s.src, error: 'file not found' });
+      continue;
     }
+    sources.push(fs.readFileSync(fullPath, 'utf8'));
   }
   return { code: sources.join('\n'), errors };
 };
@@ -246,7 +288,7 @@ export const scanGuide = (entryPath, requestedMode = 'auto') => {
   const html = fs.readFileSync(resolvedEntry, 'utf8');
   const entryDir = path.dirname(resolvedEntry);
   const langMatch = html.match(/<html\b[^>]*\blang=["']([^"']+)["']/i);
-  const { inlineScripts, jsonScripts } = extractScriptBlocks(html);
+  const { inlineScripts, jsonScripts, unclosedScripts } = extractScriptBlocks(html);
   const externalScripts = extractExternalScripts(html);
   const externalStyles = extractExternalStyles(html);
   const multiFile = loadMultiFileData(entryDir);
@@ -285,6 +327,7 @@ export const scanGuide = (entryPath, requestedMode = 'auto') => {
     htmlLang: langMatch ? langMatch[1].toLowerCase() : null,
     inlineScripts,
     jsonScripts,
+    unclosedScripts,
     externalScripts,
     externalStyles,
     inlineSyntaxErrors,

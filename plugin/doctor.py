@@ -199,6 +199,10 @@ def _audit_prereqs(deps: DoctorDeps, warnings: list[str]) -> dict[str, Any]:
         "herdr": _audit_herdr(deps, warnings),
         "herdr-hud": {"ok": bool(hud_p), "path": hud_p},
         "egm": {"ok": bool(egm_p), "path": egm_p},
+        **_HARNESS.audit_optional_prereqs(
+            env=deps.env, platform_name=deps.platform_name, is_executable=deps.is_executable,
+            run_cmd=deps.run_cmd, repo_root=deps.repo_root, warnings=warnings,
+        ),
     }
 
 
@@ -298,9 +302,7 @@ def run_doctor(deps: DoctorDeps | None = None, *, fix_integrations: bool = False
 def format_doctor_text(report: Mapping[str, Any]) -> str:
     """Format doctor report as a concise English terminal summary."""
     lines = [f"Herdr SDD Doctor — platform: {report['platform']} | status: {'OK' if report['ok'] else 'WARN'}", "", "Prereqs:"]
-    for name, info in report["prereqs"].items():
-        mark = "✓" if info.get("ok") else "✗"
-        lines.append(f"  {mark} {name}: {info.get('version') or info.get('path') or 'missing'}")
+    lines.extend(_HARNESS.format_prereq_line(name, info) for name, info in report["prereqs"].items())
     sb, pl = report["sandbox"], report["plugin"]
     lines.append(f"Sandbox: {'✓' if sb['available'] else '✗'} {sb['backend']} ({sb['detail']})")
     lines.append(f"Plugin:  herdr-sdd linked={pl['linked']} enabled={pl['enabled']} warnings={len(pl['warnings'])}")

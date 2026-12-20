@@ -22,14 +22,17 @@ PLUGIN_ID = "herdr-sdd"
 MAX_ARTIFACT_LINES = 400
 MAX_ARTIFACT_BYTES = 262_144
 _SCHEME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*://")
+_SAFE_ID_RE = re.compile(r"[A-Za-z0-9_%][A-Za-z0-9_%:./-]{0,127}")
 _SECRET_DIRS: frozenset[str] = frozenset({".ssh", ".aws", ".gnupg", ".kube"})
 _SECRET_SUBPATHS: tuple[tuple[str, str], ...] = ((".config", "gh"), (".config", "gcloud"), (".docker", "config.json"))
-_SECRET_NAMES: frozenset[str] = frozenset({
-    ".netrc", ".npmrc", ".pypirc", "id_rsa", "id_ed25519", "id_ecdsa",
-    "id_dsa", "credentials.json", "secrets.json", "secrets.yaml", "secrets.yml",
-})
+_SECRET_NAMES: frozenset[str] = frozenset({".netrc", ".npmrc", ".pypirc", "id_rsa", "id_ed25519", "id_ecdsa", "id_dsa", "credentials.json", "secrets.json", "secrets.yaml", "secrets.yml"})
 _SECRET_EXTS: tuple[str, ...] = (".pem", ".key", ".p12", ".pfx", ".jks", ".kdbx")
 _SAFE_ENV_NAMES: frozenset[str] = frozenset({".env.example", ".env.sample"})
+
+
+def _safe_id(raw: Any) -> str | None:
+    val = str(raw or "").strip(" ")
+    return val if val and ".." not in val and _SAFE_ID_RE.fullmatch(val) else None
 
 
 @dataclass(frozen=True)
@@ -100,9 +103,14 @@ def _render_dashboard_text(ws: Path, plugin_root: Path, cols: int, rows: int, pl
     return f"Herdr SDD Dashboard — {ws}\nNo active SDD change pack or .orchestrator/state.json found in this workspace."
 
 
-def _open_plugin_pane(deps: PluginDeps, herdr_bin: str, entrypoint: str, ws: Path) -> tuple[int, str, str]:
+def _open_plugin_pane(deps: PluginDeps, herdr_bin: str, entrypoint: str, ws: Path) -> bool:
     cmd = [herdr_bin, "plugin", "pane", "open", "--plugin", PLUGIN_ID, "--entrypoint", entrypoint, "--focus", "--cwd", str(ws)]
-    return deps.run_cmd(cmd, str(ws), 5.0)
+    rc, out, _ = deps.run_cmd(cmd, str(ws), 5.0)
+    if rc == 0:
+        if out.strip():
+            print(out.rstrip(), file=deps.stdout)
+        return True
+    return False
 
 
 def _emit_streams(deps: PluginDeps, out: str, err: str) -> None:
@@ -114,12 +122,8 @@ def _emit_streams(deps: PluginDeps, out: str, err: str) -> None:
 
 def _cmd_dashboard(args: argparse.Namespace, deps: PluginDeps) -> int:
     ws, plugin_root, herdr_bin, _ = resolve_runtime_paths(deps)
-    if not args.no_herdr:
-        rc, out, _ = _open_plugin_pane(deps, herdr_bin, "sdd-dashboard", ws)
-        if rc == 0:
-            if out.strip():
-                print(out.rstrip(), file=deps.stdout)
-            return 0
+    if not args.no_herdr and _open_plugin_pane(deps, herdr_bin, "sdd-dashboard", ws):
+        return 0
     cols = args.cols or shutil.get_terminal_size((110, 30)).columns
     print(_render_dashboard_text(ws, plugin_root, cols, args.rows or 24, args.plan or ""), file=deps.stdout)
     return 0
@@ -147,9 +151,13 @@ def _cmd_verify_branch(args: argparse.Namespace, deps: PluginDeps) -> int:
     state = _read_json_dict(ws / ".orchestrator" / "state.json")
     wt = Path(args.worktree).expanduser() if args.worktree else ws
     matched = _match_unit_for_worktree(state, wt)
-    base = args.base or str(state.get("baseBranch") or "main")
+    raw_base = args.base or str(state.get("baseBranch") or "main")
+    raw_unit = args.unit or (str(matched.get("id") or "") if matched else "")
+    base, unit_id = _safe_id(raw_base), (_safe_id(raw_unit) if raw_unit else None)
+    if not base or (raw_unit and not unit_id):
+        print(f"ERROR: Rejected unsafe verify-branch argument (base={raw_base!r}, unit={raw_unit!r})", file=deps.stderr)
+        return 2
     plan = args.plan or str(state.get("planPath") or "").strip()
-    unit_id = args.unit or (str(matched.get("id") or "") if matched else "")
     allow_imm = bool(args.allow_immutable or (matched and matched.get("allowImmutableEdits")))
     orch_guard = plugin_root / "skills" / "herdr-orchestrate" / "scripts" / "orch-guard.py"
     cmd = [sys.executable, str(orch_guard), "verify-branch", "--base", base, "--worktree", str(wt)]
@@ -169,8 +177,8 @@ def _find_blocked_in_state(state: Mapping[str, Any]) -> tuple[str | None, str | 
     for unit in state.get("units") or []:
         if not isinstance(unit, Mapping) or str(unit.get("status") or "").lower() not in ("blocked", "failed"):
             continue
-        pane_id = str(unit.get("paneId") or unit.get("pane_id") or "").strip() or None
-        tab_id = str(unit.get("tabId") or unit.get("tab_id") or "").strip() or None
+        pane_id = _safe_id(unit.get("paneId") or unit.get("pane_id"))
+        tab_id = _safe_id(unit.get("tabId") or unit.get("tab_id"))
         if pane_id or tab_id:
             return (pane_id, tab_id, f"unit {unit.get('id', '?')} ({unit.get('status')})")
     return (None, None, "")
@@ -192,8 +200,7 @@ def _find_blocked_in_snapshot(
     blocked = [a for a in (agents if isinstance(agents, list) else []) if isinstance(a, Mapping) and str(a.get("agent_status") or "").lower() == "blocked"]
     blocked.sort(key=lambda a: (0 if ws_id and a.get("workspace_id") == ws_id else 1))
     for agent in blocked:
-        pane_id = str(agent.get("pane_id") or "").strip() or None
-        tab_id = str(agent.get("tab_id") or "").strip() or None
+        pane_id, tab_id = _safe_id(agent.get("pane_id")), _safe_id(agent.get("tab_id"))
         if pane_id or tab_id:
             return (pane_id, tab_id, f"agent {agent.get('agent', '?')} ({pane_id or tab_id})")
     return (None, None, "")
@@ -235,12 +242,8 @@ def _cmd_doctor(args: argparse.Namespace, deps: PluginDeps) -> int:
 
 def _cmd_pane_doctor(args: argparse.Namespace, deps: PluginDeps) -> int:
     ws, plugin_root, herdr_bin, _ = resolve_runtime_paths(deps)
-    if not args.no_herdr:
-        rc, out, _ = _open_plugin_pane(deps, herdr_bin, "sdd-doctor", ws)
-        if rc == 0:
-            if out.strip():
-                print(out.rstrip(), file=deps.stdout)
-            return 0
+    if not args.no_herdr and _open_plugin_pane(deps, herdr_bin, "sdd-doctor", ws):
+        return 0
     rc, out, err = deps.run_cmd([sys.executable, str(plugin_root / "plugin" / "doctor.py"), *(["--json"] if args.json else [])], str(ws), 20.0)
     _emit_streams(deps, out, err)
     return rc

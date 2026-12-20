@@ -14,7 +14,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from plugin import doctor, herdr_sdd_plugin, toml_subset
+from plugin import doctor, harness_audit, herdr_sdd_plugin, toml_subset
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 MANIFEST_PATH = REPO_ROOT / "herdr-plugin.toml"
@@ -298,6 +298,59 @@ class PluginEntrypointTests(unittest.TestCase):
             self.assertEqual(herdr_sdd_plugin.main(["jump-blocked"], deps=deps_none), 1)
             self.assertIn("No blocked", err_none.getvalue())
 
+    def test_safe_id_hardens_jump_blocked_fallback_and_verify_branch_flag_injection(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp)
+            (ws / ".orchestrator").mkdir()
+
+            # 1. Invalid paneId starting with '-' falls back independently to valid tabId in state.json.
+            (ws / ".orchestrator" / "state.json").write_text(
+                json.dumps({"units": [{"id": "u02", "status": "blocked", "paneId": "--evil-flag", "tabId": "w1:t2"}]}),
+                encoding="utf-8",
+            )
+            deps_fb, out_fb, _, calls_fb = self._make_deps(ws)
+            self.assertEqual(herdr_sdd_plugin.main(["jump-blocked", "--json"], deps=deps_fb), 0)
+            self.assertEqual(calls_fb, [["/mock/herdr", "tab", "focus", "w1:t2"]])
+            payload_fb = json.loads(out_fb.getvalue())
+            self.assertIsNone(payload_fb["paneId"])
+            self.assertEqual(payload_fb["tabId"], "w1:t2")
+
+            # 2. Invalid pane_id in snapshot also falls back independently to valid tab_id; control/.. rejected.
+            (ws / ".orchestrator" / "state.json").write_text(
+                json.dumps({"units": [{"id": "u01", "status": "blocked", "paneId": "bad\nid", "tabId": "a..b"}]}),
+                encoding="utf-8",
+            )
+            snap_json = json.dumps({
+                "result": {
+                    "snapshot": {
+                        "agents": [
+                            {"agent": "agy", "agent_status": "blocked", "pane_id": "-p1", "tab_id": "w3:t9", "workspace_id": "w3"},
+                        ]
+                    }
+                }
+            })
+            deps_snap, out_snap, _, calls_snap = self._make_deps(
+                ws, run_cmd=lambda c: (0, snap_json, "") if c[1:3] == ["api", "snapshot"] else (0, "", ""),
+            )
+            self.assertEqual(herdr_sdd_plugin.main(["jump-blocked", "--json"], deps=deps_snap), 0)
+            self.assertEqual(calls_snap[1], ["/mock/herdr", "tab", "focus", "w3:t9"])
+            self.assertIsNone(json.loads(out_snap.getvalue())["paneId"])
+
+            # 3. verify-branch rejects flag injection in baseBranch and unit_id without invoking orch-guard.
+            for bad_state, argv in (
+                ({"baseBranch": "--allow-immutable"}, ["verify-branch"]),
+                ({"baseBranch": "main..HEAD"}, ["verify-branch"]),
+                ({"baseBranch": "main", "units": [{"id": "--bad-unit", "worktree": str(ws)}]}, ["verify-branch"]),
+                ({"baseBranch": "main"}, ["verify-branch", "--base", "main\n--evil"]),
+                ({"baseBranch": "main"}, ["verify-branch", "--unit=-u01"]),
+            ):
+                with self.subTest(bad_state=bad_state, argv=argv):
+                    (ws / ".orchestrator" / "state.json").write_text(json.dumps(bad_state), encoding="utf-8")
+                    deps_v, _, err_v, calls_v = self._make_deps(ws)
+                    self.assertEqual(herdr_sdd_plugin.main(argv, deps=deps_v), 2)
+                    self.assertEqual(calls_v, [])
+                    self.assertIn("ERROR:", err_v.getvalue())
+
     def test_doctor_and_pane_doctor_subcommands(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             ws = Path(tmp)
@@ -461,6 +514,8 @@ class DoctorDiagnosticsTests(unittest.TestCase):
                 return (0, "v22.4.0\n", "")
             if exe == "git":
                 return (0, "git version 2.45.0\n", "")
+            if exe == "jj":
+                return (0, "jj 0.28.0\n", "")
             if exe == "bwrap":
                 return (0, "", "") if bwrap_ok else (1, "", "bwrap: setting up uid map: Permission denied")
             if exe == "cursor" and c[1:] == ["--help"]:
@@ -664,6 +719,61 @@ class DoctorDiagnosticsTests(unittest.TestCase):
             rep_old = doctor.run_doctor(deps_old)
             self.assertFalse(rep_old["prereqs"]["herdr"]["ok"])
             self.assertFalse(rep_old["ok"])
+
+    def test_doctor_optional_jj_and_otlp_prereqs_json_and_text(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_str:
+            tmp = Path(tmp_str)
+            # 1. jj absent, otlp loopback available -> report ok stays True.
+            deps_no_jj, _ = self._build_env_and_runner(tmp / "no_jj" if (tmp / "no_jj").mkdir() or True else tmp)
+            rep_no_jj = doctor.run_doctor(deps_no_jj)
+            self.assertTrue(rep_no_jj["ok"])
+            self.assertEqual(
+                rep_no_jj["prereqs"]["jj"],
+                {"ok": True, "optional": True, "available": False, "path": None, "version": None, "colocatedRepo": False},
+            )
+            self.assertEqual(rep_no_jj["prereqs"]["otlp"]["bindHost"], "127.0.0.1")
+            self.assertTrue(rep_no_jj["prereqs"]["otlp"]["available"])
+            self.assertTrue(rep_no_jj["prereqs"]["otlp"]["ok"])
+            txt_no_jj = doctor.format_doctor_text(rep_no_jj)
+            self.assertIn("✓ jj: optional (not installed)", txt_no_jj)
+            self.assertIn("✓ otlp: 127.0.0.1", txt_no_jj)
+
+            # 2. jj present in colocated .jj + .git repo -> version + colocatedRepo True.
+            coloc_dir = tmp / "coloc"
+            coloc_dir.mkdir()
+            coloc_repo = coloc_dir / "repo"
+            (coloc_repo / ".jj").mkdir(parents=True)
+            (coloc_repo / ".git").mkdir()
+            (coloc_repo / "herdr-plugin.toml").write_text(MANIFEST_PATH.read_text(encoding="utf-8"), encoding="utf-8")
+            deps_jj, _ = self._build_env_and_runner(
+                coloc_dir,
+                native_bins={"python3", "node", "git", "herdr", "herdr-hud", "bwrap", "jj"},
+                repo_root=coloc_repo,
+            )
+            rep_jj = doctor.run_doctor(deps_jj)
+            self.assertTrue(rep_jj["ok"])
+            self.assertTrue(rep_jj["prereqs"]["jj"]["ok"])
+            self.assertTrue(rep_jj["prereqs"]["jj"]["optional"])
+            self.assertTrue(rep_jj["prereqs"]["jj"]["available"])
+            self.assertEqual(rep_jj["prereqs"]["jj"]["version"], "0.28.0")
+            self.assertTrue(rep_jj["prereqs"]["jj"]["colocatedRepo"])
+            txt_jj = doctor.format_doctor_text(rep_jj)
+            self.assertIn("✓ jj: optional (0.28.0, colocated)", txt_jj)
+
+            # 3. OTLP bind failure reports ok=False + warning + formatted bind-failed line.
+            otlp_warnings: list[str] = []
+            opt = harness_audit.audit_optional_prereqs(
+                env=deps_no_jj.env,
+                platform_name="linux",
+                is_executable=deps_no_jj.is_executable,
+                run_cmd=deps_no_jj.run_cmd,
+                repo_root=REPO_ROOT,
+                warnings=otlp_warnings,
+                probe_bind=lambda _host: False,
+            )
+            self.assertEqual(opt["otlp"], {"ok": False, "available": False, "bindHost": "127.0.0.1"})
+            self.assertTrue(any("127.0.0.1:0" in w for w in otlp_warnings))
+            self.assertEqual(harness_audit.format_prereq_line("otlp", opt["otlp"]), "  ✗ otlp: 127.0.0.1 (bind failed)")
 
 
 if __name__ == "__main__":

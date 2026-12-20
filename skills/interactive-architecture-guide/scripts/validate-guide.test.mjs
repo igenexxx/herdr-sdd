@@ -6,7 +6,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { loadValidatorConfig } from './lib/config-loader.mjs';
 import { GuideConfigError } from './lib/errors.mjs';
-import { isInsideDir, scanGuide } from './lib/parser.mjs';
+import { isExternalUri, isInsideDir, scanGuide } from './lib/parser.mjs';
 import { extractRepoPaths } from './lib/rules.mjs';
 import { validateGuide } from './validate-guide.mjs';
 
@@ -771,9 +771,140 @@ test('single-file-starter.html sanitizes SVG coordinates, escapes single quotes,
   );
 });
 
-test('package.json engines parity specifies Node >=20.0.0 for both JS skills', () => {
+test('package.json engines parity specifies Node >=20.0.0 for both JS skills and version 1.0.0 for interactive-architecture-guide', () => {
   const iagPkg = JSON.parse(fs.readFileSync(path.join(SKILL_ROOT, 'package.json'), 'utf8'));
   const rcPkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'skills', 'repo-context', 'package.json'), 'utf8'));
   assert.equal(iagPkg.engines?.node, '>=20.0.0');
   assert.equal(rcPkg.engines?.node, '>=20.0.0');
+  assert.equal(iagPkg.version, '1.0.0');
+});
+
+test('isExternalUri and GDE-003/GDE-004 reject data:, file:, javascript:, blob:, ftp:, HTML-entity URIs, and backslash-relative URLs', () => {
+  const badUris = [
+    'data:text/javascript,alert(1)',
+    'file:///etc/passwd',
+    'javascript:alert(1)',
+    'blob:https://example.com/abc',
+    'ftp://files.example.com/lib.js',
+    'https&#58;//evil.com/x.js',
+    'https&#x3a;//evil.com/x.js',
+    'java&Tab;script&colon;alert(1)',
+    '&sol;&sol;evil.com/x.js',
+    '&bsol;&bsol;evil.com/x.js',
+    '\\\\evil.com/share/x.js',
+    '\t\n https://evil.com/x.js',
+  ];
+  for (const uri of badUris) {
+    assert.equal(isExternalUri(uri), true, `expected isExternalUri(${JSON.stringify(uri)}) === true`);
+  }
+  for (const local of ['./app.mjs', 'js/app.mjs', '../outside/evil.js', '', null, undefined]) {
+    assert.equal(isExternalUri(local), false, `expected isExternalUri(${JSON.stringify(local)}) === false`);
+  }
+
+  withTempDir((dir) => {
+    const scriptTags = badUris.map((u) => `<script src="${u}"></script>`).join('');
+    const styleTags = '<link rel="stylesheet" href="data:text/css,body{}"><link rel="stylesheet" href="https&#58;//evil.com/a.css"><link rel="stylesheet" href="\\\\evil.com/a.css">';
+    const validJson = JSON.stringify(makeValidGraphData());
+
+    const singlePath = path.join(dir, 'single.html');
+    fs.writeFileSync(singlePath, buildMinimalSingleFileHtml(validJson, { extraHead: `${scriptTags}${styleTags}` }));
+    const singleReport = validateGuide(singlePath, { mode: 'single-file' });
+    const gde003 = singleReport.issues.filter((i) => i.id === 'GDE-003' && i.severity === 'error');
+    for (const uri of badUris) {
+      assert.ok(gde003.some((i) => i.message.includes(uri)), `single-file GDE-003 missing ${uri}: ${JSON.stringify(gde003)}`);
+    }
+    assert.ok(gde003.some((i) => i.message.includes('data:text/css,body{}')), JSON.stringify(gde003));
+    assert.ok(gde003.some((i) => i.message.includes('https&#58;//evil.com/a.css')), JSON.stringify(gde003));
+    assert.ok(gde003.some((i) => i.message.includes('\\\\evil.com/a.css')), JSON.stringify(gde003));
+
+    const multiDir = path.join(dir, 'multi');
+    fs.mkdirSync(path.join(multiDir, 'data'), { recursive: true });
+    fs.writeFileSync(path.join(multiDir, 'app.mjs'), `if (window.location.protocol === 'file:') {}`);
+    fs.writeFileSync(
+      path.join(multiDir, 'data', 'manifest.json'),
+      JSON.stringify({ nodes: [{ id: 'spa', icon: 'icon-spa' }], edges: [], scenarios: [] }),
+    );
+    fs.writeFileSync(
+      path.join(multiDir, 'index.html'),
+      `<!DOCTYPE html><html lang="en"><head>${scriptTags}${styleTags}</head><body><svg><defs><g id="icon-spa"></g></defs><text font-size="12">Hi</text></svg><script type="module" src="./app.mjs"></script></body></html>`,
+    );
+    const multiReport = validateGuide(path.join(multiDir, 'index.html'), { mode: 'multi-file' });
+    const gde004 = multiReport.issues.filter((i) => i.id === 'GDE-004' && i.severity === 'error');
+    for (const uri of badUris) {
+      assert.ok(gde004.some((i) => i.message.includes(uri)), `multi-file GDE-004 missing ${uri}: ${JSON.stringify(gde004)}`);
+    }
+  });
+});
+
+test('missing local <script src> emits localScriptErrors under GDE-003 and GDE-004', () => {
+  withTempDir((dir) => {
+    const singlePath = path.join(dir, 'single.html');
+    fs.writeFileSync(
+      singlePath,
+      buildMinimalSingleFileHtml(JSON.stringify(makeValidGraphData()), {
+        extraHead: '<script src="./does-not-exist.js"></script>',
+      }),
+    );
+    const singleReport = validateGuide(singlePath, { mode: 'single-file' });
+    assert.ok(
+      singleReport.issues.some((i) => i.id === 'GDE-003' && i.message.includes('./does-not-exist.js') && i.message.includes('file not found')),
+      JSON.stringify(singleReport.issues),
+    );
+
+    const multiDir = path.join(dir, 'multi');
+    fs.mkdirSync(path.join(multiDir, 'data'), { recursive: true });
+    fs.writeFileSync(path.join(multiDir, 'app.mjs'), `if (window.location.protocol === 'file:') {}`);
+    fs.writeFileSync(
+      path.join(multiDir, 'data', 'manifest.json'),
+      JSON.stringify({ nodes: [{ id: 'spa', icon: 'icon-spa' }], edges: [], scenarios: [] }),
+    );
+    fs.writeFileSync(
+      path.join(multiDir, 'index.html'),
+      `<!DOCTYPE html><html lang="en"><head></head><body><svg><defs><g id="icon-spa"></g></defs><text font-size="12">Hi</text></svg><script type="module" src="./app.mjs"></script><script src="./ghost.js"></script></body></html>`,
+    );
+    const multiReport = validateGuide(path.join(multiDir, 'index.html'), { mode: 'multi-file' });
+    assert.ok(
+      multiReport.issues.some((i) => i.id === 'GDE-004' && i.message.includes('./ghost.js') && i.message.includes('file not found')),
+      JSON.stringify(multiReport.issues),
+    );
+  });
+});
+
+test('extractScriptBlocks sequential cursor handles 6000 unclosed <script> tags and nested <script> string literals in linear time (< 100ms)', () => {
+  withTempDir((dir) => {
+    // 1. 6000 unclosed <script>x blocks + external script in <head>
+    const unclosedPath = path.join(dir, 'unclosed.html');
+    fs.writeFileSync(
+      unclosedPath,
+      `<!DOCTYPE html><html lang="en"><head><script src="https://evil.com/x.js"></script></head><body>${'<script>x'.repeat(6000)}</body></html>`,
+    );
+    const t0 = performance.now();
+    const unclosedReport = validateGuide(unclosedPath, { mode: 'single-file' });
+    const elapsed1 = performance.now() - t0;
+    assert.ok(elapsed1 < 100, `unclosed 6000 <script> scan took ${elapsed1.toFixed(1)}ms (expected < 100ms)`);
+    assert.ok(
+      unclosedReport.issues.some((i) => i.id === 'GDE-005' && /unclosed <script>/i.test(i.message)),
+      JSON.stringify(unclosedReport.issues),
+    );
+    assert.ok(
+      unclosedReport.issues.some((i) => i.id === 'GDE-003' && i.message.includes('https://evil.com/x.js')),
+      JSON.stringify(unclosedReport.issues),
+    );
+
+    // 2. Single closed <script> containing 6000 literal "<script>" tokens inside a JS string
+    const nestedPath = path.join(dir, 'nested.html');
+    const nestedScript = `<script>const s='${'<script>'.repeat(6000)}';</script>`;
+    fs.writeFileSync(
+      nestedPath,
+      buildMinimalSingleFileHtml(JSON.stringify(makeValidGraphData()), { extraScripts: nestedScript }),
+    );
+    const t1 = performance.now();
+    const nestedSnap = scanGuide(nestedPath, 'single-file');
+    const nestedReport = validateGuide(nestedPath, { mode: 'single-file' });
+    const elapsed2 = performance.now() - t1;
+    assert.ok(elapsed2 < 100, `nested <script> literal scan took ${elapsed2.toFixed(1)}ms (expected < 100ms)`);
+    assert.deepEqual(nestedSnap.inlineSyntaxErrors, []);
+    assert.deepEqual(nestedSnap.unclosedScripts, []);
+    assert.equal(nestedReport.errors, 0, JSON.stringify(nestedReport.issues));
+  });
 });

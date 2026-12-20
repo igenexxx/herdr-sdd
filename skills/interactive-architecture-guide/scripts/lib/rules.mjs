@@ -1,12 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { isInsideDir } from './parser.mjs';
+import { isExternalUri, isInsideDir } from './parser.mjs';
 import { extractRepoPaths } from './path-extractor.mjs';
 
 export { extractRepoPaths };
 
 const DEFAULT_FIELD_ALIASES = { iacOrConfigCode: ['cdkCode'] };
-const EXTERNAL_URL_RE = /^(?:https?:)?\/\//i;
 
 const issue = (id, severity, message) => ({ id, severity, message });
 
@@ -83,10 +82,10 @@ const singleFileZeroServerRule = {
   canHandle: ({ snapshot }) => snapshot.exists && snapshot.mode === 'single-file',
   evaluate: ({ snapshot, config }) => {
     const httpScripts = snapshot.externalScripts
-      .filter((s) => EXTERNAL_URL_RE.test(s.src.trim()))
+      .filter((s) => isExternalUri(s.src))
       .map((s) => issue('GDE-003', 'error', `Single-file guide must not load external script "${s.src}" (breaks offline/file://).`));
     const httpStyles = snapshot.externalStyles
-      .filter((href) => EXTERNAL_URL_RE.test(href.trim()))
+      .filter((href) => isExternalUri(href))
       .map((href) => issue('GDE-003', 'error', `Single-file guide must not load external stylesheet "${href}".`));
     const localErrors = localScriptIssues('GDE-003', snapshot);
     const moduleSrc = snapshot.externalScripts
@@ -121,10 +120,10 @@ const multiFileServerGuardRule = {
       ? [issue('GDE-004', 'error', `Multi-file guide must include a window.location.protocol === 'file:' guard banner showing "${config.npxServerCommand}".`)]
       : [];
     const httpScripts = snapshot.externalScripts
-      .filter((s) => EXTERNAL_URL_RE.test(s.src.trim()))
+      .filter((s) => isExternalUri(s.src))
       .map((s) => issue('GDE-004', 'error', `Multi-file guide must not load external script "${s.src}".`));
     const httpStyles = snapshot.externalStyles
-      .filter((href) => EXTERNAL_URL_RE.test(href.trim()))
+      .filter((href) => isExternalUri(href))
       .map((href) => issue('GDE-004', 'error', `Multi-file guide must not load external stylesheet "${href}".`));
     const localErrors = localScriptIssues('GDE-004', snapshot);
     const manifestIssues = !snapshot.multiFile.manifestExists
@@ -168,6 +167,7 @@ const svgAndGraphIntegrityRule = {
   id: 'GDE-005',
   canHandle: ({ snapshot }) => snapshot.exists,
   evaluate: ({ snapshot, config }) => {
+    const unclosedIssues = (snapshot.unclosedScripts ?? []).map((e) => issue('GDE-005', 'error', e.message));
     const syntaxIssues = snapshot.inlineSyntaxErrors.map((e) =>
       issue('GDE-005', 'error', `Inline <script> #${e.index} JS syntax error: ${e.message}`),
     );
@@ -180,7 +180,7 @@ const svgAndGraphIntegrityRule = {
         snapshot.mode === 'single-file'
           ? (snapshot.graphExtract?.error ?? 'Missing <script type="application/json" id="guide-data"> JSON data island.')
           : 'Could not extract nodes/edges/scenarios graph data from guide.';
-      return [...syntaxIssues, ...tinyFonts, issue('GDE-005', 'error', msg)];
+      return [...unclosedIssues, ...syntaxIssues, ...tinyFonts, issue('GDE-005', 'error', msg)];
     }
     const nodeIds = new Set(graph.nodes.map((n) => n.id));
     const edgeIds = new Set(graph.edges.map((e) => e.id));
@@ -197,7 +197,7 @@ const svgAndGraphIntegrityRule = {
       snapshot.mode === 'single-file' && totalSteps > config.maxSingleFileSteps
         ? [issue('GDE-005', 'warn', `Single-file guide has ${totalSteps} steps (> ${config.maxSingleFileSteps}). Consider multi-file mode.`)]
         : [];
-    return [...syntaxIssues, ...tinyFonts, ...missingIcons, ...badEdges, ...stepIssues, ...stepCountWarn];
+    return [...unclosedIssues, ...syntaxIssues, ...tinyFonts, ...missingIcons, ...badEdges, ...stepIssues, ...stepCountWarn];
   },
 };
 

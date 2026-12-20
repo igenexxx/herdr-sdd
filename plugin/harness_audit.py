@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+import socket
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -39,6 +40,7 @@ _INT_LINE_RE = re.compile(
     r"^([a-z0-9-]+)(?:\s+\([^)]*\))?:\s+(current|outdated|not installed)"
     r"(?:\s+\((v[^)]+)\))?(?:\s+\(([^)]+)\))?"
 )
+_VER_RE = re.compile(r"(\d+)\.(\d+)(?:\.(\d+))?")
 _IDE_MARKERS: tuple[str, ...] = ("--merge", "--list-extensions")
 _CLI_MARKERS: tuple[str, ...] = ("--model", "--yolo", "--force", "--print")
 
@@ -222,3 +224,68 @@ def apply_integration_fixes(
             "detail": (out or err).strip(),
         })
     return actions
+
+
+def _probe_loopback_bind(host: str = "127.0.0.1") -> bool:
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            sock.bind((host, 0))
+            return True
+    except OSError:
+        return False
+
+
+def audit_optional_prereqs(
+    *,
+    env: Mapping[str, str],
+    platform_name: str,
+    is_executable: Callable[[Path], bool],
+    run_cmd: CmdRunner,
+    repo_root: Path,
+    warnings: list[str],
+    probe_bind: Callable[[str], bool] | None = None,
+) -> dict[str, dict[str, Any]]:
+    """Probe optional Jujutsu (`jj`) VCS and local OTLP 127.0.0.1 bind readiness."""
+    jj_path, _ = find_native_binary("jj", env=env, platform_name=platform_name, is_executable=is_executable)
+    jj_ver: str | None = None
+    if jj_path:
+        _, out, err = run_cmd([jj_path, "--version"], 2.0)
+        match = _VER_RE.search(out or err)
+        if match:
+            jj_ver = f"{int(match.group(1))}.{int(match.group(2))}.{int(match.group(3) or 0)}"
+    colocated = (repo_root / ".jj").is_dir() and (repo_root / ".git").exists()
+    otlp_avail = bool((probe_bind or _probe_loopback_bind)("127.0.0.1"))
+    if not otlp_avail:
+        warnings.append("OTLP loopback bind probe failed on 127.0.0.1:0; local FinOps collector unavailable.")
+    return {
+        "jj": {
+            "ok": True,
+            "optional": True,
+            "available": bool(jj_path),
+            "path": jj_path,
+            "version": jj_ver,
+            "colocatedRepo": colocated,
+        },
+        "otlp": {
+            "ok": otlp_avail,
+            "available": otlp_avail,
+            "bindHost": "127.0.0.1",
+        },
+    }
+
+
+def format_prereq_line(name: str, info: Mapping[str, Any]) -> str:
+    """Format a single prerequisite row for human-readable doctor output."""
+    mark = "✓" if info.get("ok") else "✗"
+    if info.get("optional"):
+        if info.get("available"):
+            detail = str(info.get("version") or info.get("path") or "available")
+            if info.get("colocatedRepo"):
+                detail = f"{detail}, colocated"
+            return f"  {mark} {name}: optional ({detail})"
+        return f"  {mark} {name}: optional (not installed)"
+    if "bindHost" in info:
+        host = str(info.get("bindHost") or "127.0.0.1")
+        suffix = "" if info.get("available") else " (bind failed)"
+        return f"  {mark} {name}: {host}{suffix}"
+    return f"  {mark} {name}: {info.get('version') or info.get('path') or 'missing'}"
