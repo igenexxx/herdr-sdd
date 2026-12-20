@@ -479,6 +479,9 @@ class DoctorDiagnosticsTests(unittest.TestCase):
         integration_lines: str = "",
         cursor_is_ide: bool = False,
         repo_root: Path | None = None,
+        machine_list_json: str = "[]",
+        machine_status_json: str = "[]",
+        machine_rc: int = 0,
     ) -> tuple[doctor.DoctorDeps, list[list[str]]]:
         bin_dir = tmp / "native_bin"
         bin_dir.mkdir(exist_ok=True)
@@ -540,6 +543,10 @@ class DoctorDiagnosticsTests(unittest.TestCase):
                 if len(c) == 4 and c[1:3] == ["integration", "install"]:
                     upgraded.add(c[3])
                     return (0, f"installed {c[3]}\n", "")
+                if c[1:] == ["machine", "list", "--json"]:
+                    return (machine_rc, machine_list_json, "" if machine_rc == 0 else "machine list failed")
+                if c[1:] == ["machine", "status", "--json"]:
+                    return (machine_rc, machine_status_json, "" if machine_rc == 0 else "machine status failed")
             return (0, "", "")
 
         def fake_is_exec(p: Path) -> bool:
@@ -588,7 +595,7 @@ class DoctorDiagnosticsTests(unittest.TestCase):
             (deps.home / ".gemini" / "config" / "plugins" / "egm").mkdir(parents=True)
 
             rep = doctor.run_doctor(deps)
-            self.assertEqual(set(rep.keys()), {"ok", "platform", "prereqs", "sandbox", "plugin", "harnesses", "integrations", "warnings"})
+            self.assertEqual(set(rep.keys()), {"ok", "platform", "prereqs", "machines", "sandbox", "plugin", "harnesses", "integrations", "warnings"})
             self.assertTrue(rep["ok"])
             self.assertEqual(tuple(rep["harnesses"].keys()), EXPECTED_24_HARNESSES)
             self.assertEqual(len(rep["harnesses"]), 24)
@@ -774,6 +781,97 @@ class DoctorDiagnosticsTests(unittest.TestCase):
             self.assertEqual(opt["otlp"], {"ok": False, "available": False, "bindHost": "127.0.0.1"})
             self.assertTrue(any("127.0.0.1:0" in w for w in otlp_warnings))
             self.assertEqual(harness_audit.format_prereq_line("otlp", opt["otlp"]), "  ✗ otlp: 127.0.0.1 (bind failed)")
+
+    def test_doctor_mcp_prereq_and_remote_machines_diagnostics(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_str:
+            tmp = Path(tmp_str)
+            # 1. Missing mcp_server/ and empty machines [] -> optional ok=True, available=False, report ok=True.
+            case1 = tmp / "no_mcp"
+            repo1 = case1 / "repo"
+            repo1.mkdir(parents=True)
+            (repo1 / "herdr-plugin.toml").write_text(MANIFEST_PATH.read_text(encoding="utf-8"), encoding="utf-8")
+            deps1, _ = self._build_env_and_runner(case1, repo_root=repo1)
+            rep1 = doctor.run_doctor(deps1)
+            self.assertTrue(rep1["ok"])
+            self.assertEqual(
+                rep1["prereqs"]["mcp"],
+                {
+                    "ok": True,
+                    "optional": True,
+                    "available": False,
+                    "entrypoint": "mcp_server/herdr_sdd_mcp.py",
+                    "launcherPresent": False,
+                    "bindHost": "127.0.0.1",
+                },
+            )
+            self.assertEqual(rep1["machines"], {"savedCount": 0, "reachableCount": 0, "items": []})
+            txt1 = doctor.format_doctor_text(rep1)
+            self.assertIn("✓ mcp: optional (not available)", txt1)
+            self.assertIn("Machines: 0/0 reachable", txt1)
+
+            # 2. Present mcp_server/ + mixed reachable/disabled/offline machines -> accurate counts & formatting.
+            case2 = tmp / "with_mcp"
+            repo2 = case2 / "repo"
+            (repo2 / "mcp_server").mkdir(parents=True)
+            (repo2 / "mcp_server" / "herdr_sdd_mcp.py").write_text("#!/usr/bin/env python3\n", encoding="utf-8")
+            (repo2 / "mcp_server" / "herdr-sdd-mcp").write_text("#!/usr/bin/env python3\n", encoding="utf-8")
+            (repo2 / "herdr-plugin.toml").write_text(MANIFEST_PATH.read_text(encoding="utf-8"), encoding="utf-8")
+            list_json = json.dumps([
+                {"label": "build-linux-1", "enabled": True},
+                {"name": "disabled-box", "enabled": False},
+                {"id": "offline-box", "enabled": True},
+                {"label": "gpu-2", "enabled": True},
+            ])
+            status_json = json.dumps({
+                "result": {
+                    "machines": [
+                        {"label": "build-linux-1", "reachable": True},
+                        {"name": "disabled-box", "reachable": True},
+                        {"id": "offline-box", "status": "offline"},
+                        {"label": "gpu-2", "status": "online"},
+                    ]
+                }
+            })
+            deps2, _ = self._build_env_and_runner(
+                case2, repo_root=repo2, machine_list_json=list_json, machine_status_json=status_json,
+            )
+            rep2 = doctor.run_doctor(deps2)
+            self.assertTrue(rep2["ok"])
+            self.assertTrue(rep2["prereqs"]["mcp"]["ok"])
+            self.assertTrue(rep2["prereqs"]["mcp"]["optional"])
+            self.assertTrue(rep2["prereqs"]["mcp"]["available"])
+            self.assertTrue(rep2["prereqs"]["mcp"]["launcherPresent"])
+            self.assertEqual(rep2["machines"]["savedCount"], 4)
+            self.assertEqual(rep2["machines"]["reachableCount"], 2)
+            by_lbl = {item["label"]: item for item in rep2["machines"]["items"]}
+            self.assertTrue(by_lbl["build-linux-1"]["reachable"])
+            self.assertFalse(by_lbl["disabled-box"]["enabled"])
+            self.assertFalse(by_lbl["offline-box"]["reachable"])
+            self.assertTrue(by_lbl["gpu-2"]["reachable"])
+            txt2 = doctor.format_doctor_text(rep2)
+            self.assertIn("✓ mcp: optional (127.0.0.1)", txt2)
+            self.assertIn("Machines: 2/4 reachable", txt2)
+
+            # 3. Bind failure marks mcp available=False while preserving ok=True, optional=True.
+            mcp_fail, mach_off = harness_audit.audit_mcp_and_machines(
+                repo2, herdr_available=False, run_cmd=deps2.run_cmd, bind_probe=lambda _h: False,
+            )
+            self.assertEqual(mcp_fail["ok"], True)
+            self.assertEqual(mcp_fail["optional"], True)
+            self.assertEqual(mcp_fail["available"], False)
+            self.assertEqual(mach_off, {"savedCount": 0, "reachableCount": 0, "items": []})
+
+            # 4. Malformed JSON and non-zero exit fall back gracefully to empty machines summary.
+            for label, rc, payload in (("malformed_json", 0, "{not-json"), ("nonzero_rc", 1, "[]")):
+                with self.subTest(case=label):
+                    case_bad = tmp / f"bad_{label}"
+                    case_bad.mkdir()
+                    deps_bad, _ = self._build_env_and_runner(
+                        case_bad, repo_root=repo1, machine_list_json=payload, machine_status_json=payload, machine_rc=rc,
+                    )
+                    rep_bad = doctor.run_doctor(deps_bad)
+                    self.assertTrue(rep_bad["ok"])
+                    self.assertEqual(rep_bad["machines"], {"savedCount": 0, "reachableCount": 0, "items": []})
 
 
 if __name__ == "__main__":

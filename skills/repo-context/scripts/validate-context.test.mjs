@@ -1271,3 +1271,127 @@ test('CTX-017 detects git-aware semantic drift with active touches_canonical exe
     assert.ok(cliWs.includes('errors=0, warnings=0'));
   });
 });
+
+test('CTX-016 validates Slice 4 remote worker machine and remoteCwd fields and schema', async (t) => {
+  const planSchema = JSON.parse(fs.readFileSync(path.join(SKILL_ROOT, 'schemas/change-plan.schema.json'), 'utf8'));
+  const unitProps = planSchema.properties.units.items.properties;
+  assert.deepEqual(unitProps.machine, { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$' });
+  assert.deepEqual(unitProps.remoteCwd, {
+    type: 'string',
+    minLength: 1,
+    maxLength: 256,
+    pattern: '^(?:~/|[A-Za-z0-9_])[A-Za-z0-9_./-]{0,255}$',
+  });
+
+  const makePack = (planObj) => {
+    const slug = '2026-12-20-slice4-remote';
+    const files = makeCleanFiles('active');
+    files[`context/changes/${slug}/README.md`] = [
+      '---',
+      `id: changes/${slug}/README`,
+      'kind: change',
+      'status: active',
+      'touches_canonical: [architecture/guardrails-and-nfr]',
+      'updated_at: "2026-12-20"',
+      '---',
+      '# Slice 4 Remote',
+    ].join('\n');
+    files[`context/changes/${slug}/spec.md`] = [
+      '---',
+      `id: changes/${slug}/spec`,
+      'kind: change',
+      'status: active',
+      'updated_at: "2026-12-20"',
+      '---',
+      '### ADDED\n- Remote worker placement.',
+    ].join('\n');
+    files[`context/changes/${slug}/plan.json`] = JSON.stringify(planObj, null, 2);
+    return files;
+  };
+
+  const basePlan = () => ({
+    schemaVersion: '1.0',
+    changeSlug: '2026-12-20-slice4-remote',
+    tier: 'M',
+    baseBranch: 'main',
+    immutablePaths: ['context/changes/2026-12-20-slice4-remote/spec.md'],
+    units: [
+      {
+        id: 'u01',
+        title: 'Remote build unit',
+        role: 'dev-back',
+        mode: 'write',
+        dependsOn: [],
+        ownedPaths: ['src/**'],
+        readRoute: ['context/index.md'],
+        verifyCmds: ['npm test'],
+      },
+    ],
+  });
+
+  await t.test('valid machine and remoteCwd values pass cleanly', (subT) => {
+    const validPairs = [
+      ['build-linux-1', '~/repos/app'],
+      ['gpu_01.prod', 'workspace/app'],
+      ['m', '~/work/sub_dir-1.2'],
+    ];
+    validPairs.forEach(([machine, remoteCwd]) => {
+      const plan = basePlan();
+      plan.units[0].machine = machine;
+      plan.units[0].remoteCwd = remoteCwd;
+      withTempRepo(subT, makePack(plan), (dir) => {
+        const report = validateRepo(dir, { mode: 'active' });
+        assert.equal(report.errors, 0, JSON.stringify(report.issues));
+        assert.equal(report.warnings, 0, JSON.stringify(report.issues));
+      });
+    });
+  });
+
+  await t.test('invalid machine labels fail CTX-016', (subT) => {
+    const badMachines = ['-build-1', '.build-1', 'build 1', '', 'a'.repeat(65), 'build;rm', 123, null];
+    badMachines.forEach((machine) => {
+      const plan = basePlan();
+      plan.units[0].machine = machine;
+      withTempRepo(subT, makePack(plan), (dir) => {
+        const report = validateRepo(dir, { mode: 'active' });
+        assert.ok(
+          report.issues.some((i) => i.ruleId === 'CTX-016' && i.message.includes('"machine"')),
+          `Expected machine error for ${JSON.stringify(machine)}: ${JSON.stringify(report.issues)}`,
+        );
+      });
+    });
+  });
+
+  await t.test('adversarial remoteCwd paths fail CTX-016', (subT) => {
+    const badCwds = [
+      '../outside',
+      '~/repos/../secret',
+      'workspace/a/../b',
+      '/home/user/repo',
+      '$HOME/repo',
+      '~/.ssh/repo',
+      '~/.ssh',
+      '~/.gemini/config',
+      '~/.claude/settings',
+      '~/.cursor/rules',
+      '~/.aws/credentials',
+      '-repo',
+      '.hidden/repo',
+      '~/my repo',
+      '',
+      `~/${'a'.repeat(255)}`,
+      42,
+    ];
+    badCwds.forEach((remoteCwd) => {
+      const plan = basePlan();
+      plan.units[0].remoteCwd = remoteCwd;
+      withTempRepo(subT, makePack(plan), (dir) => {
+        const report = validateRepo(dir, { mode: 'active' });
+        assert.ok(
+          report.issues.some((i) => i.ruleId === 'CTX-016' && i.message.includes('"remoteCwd"')),
+          `Expected remoteCwd error for ${JSON.stringify(remoteCwd)}: ${JSON.stringify(report.issues)}`,
+        );
+      });
+    });
+  });
+});

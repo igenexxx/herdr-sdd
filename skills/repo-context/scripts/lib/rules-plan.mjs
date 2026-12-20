@@ -4,6 +4,9 @@ import { globsOverlap } from './glob-overlap.mjs';
 import { makeIssue } from './issue.mjs';
 
 const UNIT_ID_RE = /^[a-z][a-z0-9_-]{0,31}$/;
+const MACHINE_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+const REMOTE_CWD_RE = /^(?:~\/|[A-Za-z0-9_])[A-Za-z0-9_./-]{0,255}$/;
+const FORBIDDEN_REMOTE_CWD_PREFIXES = ['~/.gemini', '~/.claude', '~/.cursor', '~/.ssh', '~/.aws'];
 const BOOLEAN_ROOT_FIELDS = ['allowTestSkips', 'allowLintSuppressions', 'allowTestDeletions'];
 
 const isNonEmptyStr = (v) => typeof v === 'string' && v.trim().length > 0;
@@ -11,6 +14,12 @@ const isPositiveNum = (v) => typeof v === 'number' && Number.isFinite(v) && v > 
 const isStrArray = (v) => Array.isArray(v) && v.every(isNonEmptyStr);
 const isNonEmptyStrArray = (v) => Array.isArray(v) && v.length > 0 && v.every(isNonEmptyStr);
 const isStringMap = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v) && Object.values(v).every(isNonEmptyStr);
+const isValidRemoteCwd = (v) =>
+  typeof v === 'string' &&
+  v.length <= 256 &&
+  REMOTE_CWD_RE.test(v) &&
+  !v.split('/').some((part) => part === '..') &&
+  !FORBIDDEN_REMOTE_CWD_PREFIXES.some((prefix) => v === prefix || v.startsWith(`${prefix}/`));
 
 const readPlanJson = (absPath) => {
   try {
@@ -103,6 +112,12 @@ const validateSingleUnit = (ctx, unit, index) => {
       : []),
     ...(unit.fallbackKinds !== undefined && !isNonEmptyStrArray(unit.fallbackKinds)
       ? [`${label} "fallbackKinds" must be a non-empty string[]`]
+      : []),
+    ...(unit.machine !== undefined && (typeof unit.machine !== 'string' || !MACHINE_RE.test(unit.machine))
+      ? [`${label} "machine" must match /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/`]
+      : []),
+    ...(unit.remoteCwd !== undefined && !isValidRemoteCwd(unit.remoteCwd)
+      ? [`${label} "remoteCwd" must be a safe ~/ or relative path without ".." or dot-config prefixes`]
       : []),
   ];
 };

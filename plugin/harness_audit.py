@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import socket
@@ -43,6 +44,7 @@ _INT_LINE_RE = re.compile(
 _VER_RE = re.compile(r"(\d+)\.(\d+)(?:\.(\d+))?")
 _IDE_MARKERS: tuple[str, ...] = ("--merge", "--list-extensions")
 _CLI_MARKERS: tuple[str, ...] = ("--model", "--yolo", "--force", "--print")
+_REACHABLE_STATUSES: frozenset[str] = frozenset({"reachable", "online", "connected", "running", "ok", "ready"})
 
 
 def is_win_mount(path_str: str, win_mount: str = "/mnt") -> bool:
@@ -274,16 +276,65 @@ def audit_optional_prereqs(
     }
 
 
+def _parse_machine_records(rc: int, out: str) -> list[Mapping[str, Any]]:
+    if rc != 0 or not out.strip():
+        return []
+    try:
+        data = json.loads(out)
+    except ValueError:
+        return []
+    if isinstance(data, Mapping):
+        inner = data.get("result", data)
+        data = (inner.get("machines") or inner.get("items") or []) if isinstance(inner, Mapping) else inner
+    return [item for item in data if isinstance(item, Mapping)] if isinstance(data, list) else []
+
+
+def audit_mcp_and_machines(
+    repo_root: Path,
+    *,
+    herdr_available: bool = False,
+    herdr_bin: str | None = None,
+    run_cmd: CmdRunner | None = None,
+    bind_probe: Callable[[str], bool] | None = None,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Audit optional local MCP server readiness and saved Herdr remote machines."""
+    script_exists = (repo_root / "mcp_server" / "herdr_sdd_mcp.py").is_file()
+    launcher_exists = (repo_root / "mcp_server" / "herdr-sdd-mcp").is_file()
+    bind_ok = bool((bind_probe or _probe_loopback_bind)("127.0.0.1"))
+    mcp = {
+        "ok": True, "optional": True, "available": bool(script_exists and bind_ok),
+        "entrypoint": "mcp_server/herdr_sdd_mcp.py", "launcherPresent": launcher_exists, "bindHost": "127.0.0.1",
+    }
+    if not herdr_available or run_cmd is None:
+        return (mcp, {"savedCount": 0, "reachableCount": 0, "items": []})
+    cmd_bin = herdr_bin or "herdr"
+    listed = _parse_machine_records(*run_cmd([cmd_bin, "machine", "list", "--json"], 2.0)[:2])
+    statuses = _parse_machine_records(*run_cmd([cmd_bin, "machine", "status", "--json"], 2.0)[:2])
+    by_label: dict[str, dict[str, Any]] = {}
+    for rec in listed + statuses:
+        label = str(rec.get("label") or rec.get("name") or rec.get("id") or "").strip()
+        if label:
+            by_label.setdefault(label, {}).update(rec)
+    items: list[dict[str, Any]] = []
+    for label, rec in by_label.items():
+        enabled = bool(rec.get("enabled", True))
+        raw_reach = rec.get("reachable") if isinstance(rec.get("reachable"), bool) else rec.get("connected")
+        status_str = str(rec.get("status") or "").strip().lower()
+        reachable = bool(raw_reach) if isinstance(raw_reach, bool) else status_str in _REACHABLE_STATUSES
+        items.append({"label": label, "enabled": enabled, "reachable": reachable, "status": status_str or ("reachable" if reachable else "offline")})
+    return (mcp, {"savedCount": len(items), "reachableCount": sum(1 for i in items if i["enabled"] and i["reachable"]), "items": items})
+
+
 def format_prereq_line(name: str, info: Mapping[str, Any]) -> str:
     """Format a single prerequisite row for human-readable doctor output."""
     mark = "✓" if info.get("ok") else "✗"
     if info.get("optional"):
         if info.get("available"):
-            detail = str(info.get("version") or info.get("path") or "available")
+            detail = str(info.get("version") or info.get("path") or info.get("bindHost") or "available")
             if info.get("colocatedRepo"):
                 detail = f"{detail}, colocated"
             return f"  {mark} {name}: optional ({detail})"
-        return f"  {mark} {name}: optional (not installed)"
+        return f"  {mark} {name}: optional (not available)" if "entrypoint" in info else f"  {mark} {name}: optional (not installed)"
     if "bindHost" in info:
         host = str(info.get("bindHost") or "127.0.0.1")
         suffix = "" if info.get("available") else " (bind failed)"
