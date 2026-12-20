@@ -12,7 +12,7 @@ code_refs:
   - docs/herdr-sdd-guide.md
   - plugin.json
 updated_at: "2026-12-20"
-verified_commit: "2988bf0"
+verified_commit: "712eba5"
 ---
 
 # Product Vision & Scope

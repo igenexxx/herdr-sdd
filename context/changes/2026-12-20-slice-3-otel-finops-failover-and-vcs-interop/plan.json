@@ -1,0 +1,289 @@
+{
+  "schemaVersion": "1.0",
+  "changeSlug": "2026-12-20-slice-3-otel-finops-failover-and-vcs-interop",
+  "tier": "L",
+  "baseBranch": "main",
+  "immutablePaths": [
+    "context/architecture/guardrails-and-nfr.md",
+    "context/changes/2026-12-20-slice-3-otel-finops-failover-and-vcs-interop/README.md",
+    "context/changes/2026-12-20-slice-3-otel-finops-failover-and-vcs-interop/spec.md",
+    "context/changes/2026-12-20-slice-3-otel-finops-failover-and-vcs-interop/gates.md",
+    "context/changes/2026-12-20-slice-3-otel-finops-failover-and-vcs-interop/plan.json"
+  ],
+  "globalVerifyCmds": [
+    "bash -n install.sh",
+    "python3 -m unittest discover -s tests -v",
+    "(cd skills/herdr-hud && PYTHONPATH=src python3 -m unittest discover -s tests -v)",
+    "python3 -m unittest discover -s skills/herdr-orchestrate/tests -v",
+    "node --test skills/repo-context/scripts/validate-context.test.mjs",
+    "node --test skills/interactive-architecture-guide/scripts/validate-guide.test.mjs",
+    "node skills/repo-context/scripts/validate-context.mjs --repo . --mode active --strict",
+    "python3 plugin/doctor.py --json >/dev/null",
+    "python3 -c 'import pathlib,sys; bad=[f\"{len(p.read_text().splitlines())}:{p.as_posix()}\" for p in sorted(pathlib.Path(\".\").rglob(\"*\")) if p.is_file() and not any(x.startswith(\".\") or x in (\"node_modules\",\"__pycache__\",\"archive\") for x in p.parts) and \"test\" not in p.name and (p.suffix in (\".py\",\".mjs\",\".sh\",\".html\") or p.as_posix() in (\"plugin/herdr-sdd-doctor\",\"skills/herdr-hud/bin/herdr-hud\")) and len(p.read_text().splitlines())>(249 if \"skills/repo-context/scripts/\" in p.as_posix() else 350)]; print(\"\\n\".join(bad) or \"LOC_OK\"); sys.exit(1 if bad else 0)'"
+  ],
+  "allowTestSkips": false,
+  "allowLintSuppressions": false,
+  "allowTestDeletions": false,
+  "defaultKind": "agy",
+  "units": [
+    {
+      "id": "u01",
+      "title": "Local OTLP/HTTP JSON FinOps collector, budget breaker & watchdog failover hook",
+      "role": "dev-back",
+      "mode": "write",
+      "dependsOn": [],
+      "ownedPaths": [
+        "skills/herdr-hud/**"
+      ],
+      "readRoute": [
+        "context/changes/2026-12-20-slice-3-otel-finops-failover-and-vcs-interop/spec.md",
+        "context/discussion/open-questions.md",
+        "context/architecture/data-contracts.md",
+        "context/architecture/guardrails-and-nfr.md",
+        "skills/herdr-hud/src/herdr_hud/cli.py",
+        "skills/herdr-hud/src/herdr_hud/config.py",
+        "skills/herdr-hud/src/herdr_hud/sdd.py",
+        "skills/herdr-hud/src/herdr_hud/state.py",
+        "skills/herdr-hud/src/herdr_hud/watchdog.py",
+        "skills/herdr-hud/config/defaults.json",
+        "skills/herdr-hud/tests/test_watchdog_and_sdd.py",
+        "skills/herdr-hud/tests/test_cli_help.py"
+      ],
+      "verifyCmds": [
+        "(cd skills/herdr-hud && PYTHONPATH=src python3 -m unittest discover -s tests -v)",
+        "(command -v ruff >/dev/null 2>&1 && ruff check --isolated --target-version py310 skills/herdr-hud/src skills/herdr-hud/tests) || uvx ruff check --isolated --target-version py310 skills/herdr-hud/src skills/herdr-hud/tests"
+      ],
+      "modelTier": "paired"
+    },
+    {
+      "id": "u02",
+      "title": "Cross-provider 429 failover router, pluggable git/jj VcsAdapter & Safety 2.0 jj guards",
+      "role": "dev-back",
+      "mode": "write",
+      "dependsOn": [],
+      "ownedPaths": [
+        "skills/herdr-orchestrate/scripts/**",
+        "skills/herdr-orchestrate/config/**",
+        "skills/herdr-orchestrate/tests/**"
+      ],
+      "readRoute": [
+        "context/changes/2026-12-20-slice-3-otel-finops-failover-and-vcs-interop/spec.md",
+        "context/discussion/open-questions.md",
+        "context/architecture/data-contracts.md",
+        "context/architecture/guardrails-and-nfr.md",
+        "skills/herdr-orchestrate/scripts/orch-guard.py",
+        "skills/herdr-orchestrate/scripts/model_router.py",
+        "skills/herdr-orchestrate/scripts/branch_guard.py",
+        "skills/herdr-orchestrate/scripts/safety_hooks.py",
+        "skills/herdr-orchestrate/scripts/pre_tool_guard.py",
+        "skills/herdr-orchestrate/scripts/shell_guard.py",
+        "skills/herdr-orchestrate/scripts/event_log.py",
+        "skills/herdr-orchestrate/config/model-routing.json",
+        "skills/herdr-orchestrate/tests/test_orch_guard.py",
+        "skills/herdr-orchestrate/tests/test_pre_tool_guard.py",
+        "skills/herdr-orchestrate/tests/test_safety_hooks.py"
+      ],
+      "verifyCmds": [
+        "python3 -m unittest discover -s skills/herdr-orchestrate/tests -v",
+        "(command -v ruff >/dev/null 2>&1 && ruff check --isolated --target-version py310 skills/herdr-orchestrate/scripts skills/herdr-orchestrate/tests) || uvx ruff check --isolated --target-version py310 skills/herdr-orchestrate/scripts skills/herdr-orchestrate/tests"
+      ],
+      "modelTier": "paired"
+    },
+    {
+      "id": "u03",
+      "title": "repo-context Spec Kit/Kiro/Beads CTX-015, CTX-017 git drift & Slice 3 schema",
+      "role": "dev-front",
+      "mode": "write",
+      "dependsOn": [],
+      "ownedPaths": [
+        "skills/repo-context/**"
+      ],
+      "readRoute": [
+        "context/changes/2026-12-20-slice-3-otel-finops-failover-and-vcs-interop/spec.md",
+        "context/architecture/data-contracts.md",
+        "skills/repo-context/scripts/validate-context.mjs",
+        "skills/repo-context/scripts/lib/scanner.mjs",
+        "skills/repo-context/scripts/lib/rules-changes.mjs",
+        "skills/repo-context/scripts/lib/rules-plan.mjs",
+        "skills/repo-context/scripts/lib/config-loader.mjs",
+        "skills/repo-context/config/validator-rules.json",
+        "skills/repo-context/schemas/change-plan.schema.json",
+        "skills/repo-context/schemas/frontmatter.schema.json",
+        "skills/repo-context/schemas/validator-config.schema.json",
+        "skills/repo-context/scripts/validate-context.test.mjs",
+        "skills/repo-context/package.json",
+        "skills/repo-context/SKILL.md",
+        "skills/repo-context/README.md",
+        "skills/repo-context/references/openspec-interop.md"
+      ],
+      "verifyCmds": [
+        "node --test skills/repo-context/scripts/validate-context.test.mjs",
+        "node skills/repo-context/scripts/validate-context.mjs --repo . --mode active --strict"
+      ],
+      "modelTier": "paired"
+    },
+    {
+      "id": "u04",
+      "title": "Slice 2 u07 follow-ups (m-01, m-02, N-01, N-02) & doctor jj/OTLP checks",
+      "role": "dev-infra",
+      "mode": "write",
+      "dependsOn": [],
+      "ownedPaths": [
+        "skills/interactive-architecture-guide/**",
+        "plugin/**",
+        "tests/test_plugin_and_doctor.py"
+      ],
+      "readRoute": [
+        "context/changes/2026-12-20-slice-3-otel-finops-failover-and-vcs-interop/spec.md",
+        "context/architecture/guardrails-and-nfr.md",
+        "context/changes/archive/2026-12-20-slice-2-herdr-native-plugin-and-safety/report.md",
+        "skills/interactive-architecture-guide/scripts/lib/parser.mjs",
+        "skills/interactive-architecture-guide/scripts/lib/rules.mjs",
+        "skills/interactive-architecture-guide/scripts/validate-guide.test.mjs",
+        "skills/interactive-architecture-guide/package.json",
+        "plugin/herdr_sdd_plugin.py",
+        "plugin/doctor.py",
+        "plugin/harness_audit.py",
+        "tests/test_plugin_and_doctor.py"
+      ],
+      "verifyCmds": [
+        "node --test skills/interactive-architecture-guide/scripts/validate-guide.test.mjs",
+        "python3 -m unittest tests/test_plugin_and_doctor.py -v",
+        "(command -v ruff >/dev/null 2>&1 && ruff check --isolated --target-version py310 plugin plugin/herdr-sdd-doctor tests/test_plugin_and_doctor.py) || uvx ruff check --isolated --target-version py310 plugin plugin/herdr-sdd-doctor tests/test_plugin_and_doctor.py"
+      ],
+      "modelTier": "balanced"
+    },
+    {
+      "id": "u05",
+      "title": "12-source version parity, CI smoke checks & Slice 3 skills/docs sync",
+      "role": "dev-infra",
+      "mode": "write",
+      "dependsOn": [
+        "u01",
+        "u02",
+        "u03",
+        "u04"
+      ],
+      "ownedPaths": [
+        "skills/herdr-orchestrate/SKILL.md",
+        "skills/herdr-orchestrate/README.md",
+        "skills/herdr-orchestrate/references/**",
+        "skills/herdr-hud/SKILL.md",
+        "skills/herdr-hud/README.md",
+        "tests/test_skill_frontmatter.py",
+        ".github/workflows/ci.yml",
+        "README.md",
+        "docs/herdr-sdd-guide.md"
+      ],
+      "readRoute": [
+        "context/changes/2026-12-20-slice-3-otel-finops-failover-and-vcs-interop/spec.md",
+        "context/changes/2026-12-20-slice-3-otel-finops-failover-and-vcs-interop/gates.md",
+        "skills/herdr-orchestrate/SKILL.md",
+        "skills/herdr-orchestrate/README.md",
+        "skills/herdr-orchestrate/references/model-routing-and-subagents.md",
+        "skills/herdr-orchestrate/references/safety-hooks-and-worktrees.md",
+        "skills/herdr-orchestrate/references/phase-playbooks.md",
+        "skills/herdr-hud/SKILL.md",
+        "skills/herdr-hud/README.md",
+        "skills/repo-context/package.json",
+        "skills/interactive-architecture-guide/package.json",
+        "tests/test_skill_frontmatter.py",
+        ".github/workflows/ci.yml",
+        "README.md",
+        "docs/herdr-sdd-guide.md"
+      ],
+      "verifyCmds": [
+        "python3 -m unittest discover -s tests -v",
+        "(command -v ruff >/dev/null 2>&1 && ruff check --isolated --target-version py310 tests) || uvx ruff check --isolated --target-version py310 tests"
+      ],
+      "modelTier": "paired"
+    },
+    {
+      "id": "u06",
+      "title": "QA full matrix & live Gate G3 (otlp, failover, vcs-jj, interop)",
+      "role": "qa",
+      "mode": "readonly",
+      "dependsOn": [
+        "u05"
+      ],
+      "readRoute": [
+        "context/changes/2026-12-20-slice-3-otel-finops-failover-and-vcs-interop/spec.md",
+        "context/changes/2026-12-20-slice-3-otel-finops-failover-and-vcs-interop/gates.md",
+        "context/changes/2026-12-20-slice-3-otel-finops-failover-and-vcs-interop/plan.json"
+      ],
+      "verifyCmds": [
+        "bash -n install.sh",
+        "(command -v shellcheck >/dev/null 2>&1 && shellcheck install.sh) || uvx --from shellcheck-py shellcheck install.sh",
+        "(command -v ruff >/dev/null 2>&1 && ruff check --isolated --target-version py310 plugin plugin/herdr-sdd-doctor skills/herdr-hud/src skills/herdr-hud/tests skills/herdr-orchestrate/scripts skills/herdr-orchestrate/tests tests) || uvx ruff check --isolated --target-version py310 plugin plugin/herdr-sdd-doctor skills/herdr-hud/src skills/herdr-hud/tests skills/herdr-orchestrate/scripts skills/herdr-orchestrate/tests tests",
+        "python3 -m unittest discover -s tests -v",
+        "(cd skills/herdr-hud && PYTHONPATH=src python3 -m unittest discover -s tests -v)",
+        "python3 -m unittest discover -s skills/herdr-orchestrate/tests -v",
+        "node --test skills/repo-context/scripts/validate-context.test.mjs",
+        "node --test skills/interactive-architecture-guide/scripts/validate-guide.test.mjs",
+        "node skills/repo-context/scripts/validate-context.mjs --repo . --mode active --strict",
+        "skills/herdr-hud/bin/herdr-hud otlp --help >/dev/null",
+        "python3 skills/herdr-orchestrate/scripts/orch-guard.py vcs-rollback --help >/dev/null",
+        "python3 plugin/doctor.py --json >/dev/null",
+        "python3 -c 'import pathlib,sys; bad=[f\"{len(p.read_text().splitlines())}:{p.as_posix()}\" for p in sorted(pathlib.Path(\".\").rglob(\"*\")) if p.is_file() and not any(x.startswith(\".\") or x in (\"node_modules\",\"__pycache__\",\"archive\") for x in p.parts) and \"test\" not in p.name and (p.suffix in (\".py\",\".mjs\",\".sh\",\".html\") or p.as_posix() in (\"plugin/herdr-sdd-doctor\",\"skills/herdr-hud/bin/herdr-hud\")) and len(p.read_text().splitlines())>(249 if \"skills/repo-context/scripts/\" in p.as_posix() else 350)]; print(\"\\n\".join(bad) or \"LOC_OK\"); sys.exit(1 if bad else 0)'"
+      ],
+      "requiredGates": [
+        "otlp",
+        "failover",
+        "vcs-jj",
+        "interop"
+      ],
+      "modelTier": "balanced"
+    },
+    {
+      "id": "u07",
+      "title": "Adversarial security, SSRF/loopback, VCS injection, LOC & diff review",
+      "role": "rev",
+      "mode": "readonly",
+      "dependsOn": [
+        "u05"
+      ],
+      "readRoute": [
+        "context/changes/2026-12-20-slice-3-otel-finops-failover-and-vcs-interop/spec.md",
+        "context/changes/2026-12-20-slice-3-otel-finops-failover-and-vcs-interop/gates.md",
+        "context/architecture/guardrails-and-nfr.md",
+        "context/architecture/conventions.md"
+      ],
+      "modelTier": "frontier"
+    },
+    {
+      "id": "u08",
+      "title": "Verify & fold Slice 3 into canonical context and archive change pack",
+      "role": "docs",
+      "mode": "write",
+      "dependsOn": [
+        "u06",
+        "u07"
+      ],
+      "allowImmutableEdits": true,
+      "ownedPaths": [
+        "AGENTS.md",
+        "context/**"
+      ],
+      "readRoute": [
+        "AGENTS.md",
+        "context/index.md",
+        "context/overview/vision.md",
+        "context/overview/glossary.md",
+        "context/plan/roadmap.md",
+        "context/architecture/stack-decision.md",
+        "context/architecture/architecture.md",
+        "context/architecture/data-contracts.md",
+        "context/architecture/guardrails-and-nfr.md",
+        "context/architecture/conventions.md",
+        "context/discussion/open-questions.md",
+        "context/changes/2026-12-20-slice-3-otel-finops-failover-and-vcs-interop/README.md",
+        "context/changes/2026-12-20-slice-3-otel-finops-failover-and-vcs-interop/spec.md",
+        "context/changes/2026-12-20-slice-3-otel-finops-failover-and-vcs-interop/gates.md"
+      ],
+      "verifyCmds": [
+        "node skills/repo-context/scripts/validate-context.mjs --repo . --mode active --strict"
+      ],
+      "modelTier": "balanced"
+    }
+  ]
+}

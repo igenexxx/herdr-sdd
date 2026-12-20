@@ -14,7 +14,7 @@ code_refs:
   - skills/repo-context/scripts/validate-context.mjs
   - skills/interactive-architecture-guide/scripts/validate-guide.mjs
 updated_at: "2026-12-20"
-verified_commit: "2988bf0"
+verified_commit: "712eba5"
 ---
 
 # Stack Decision Record

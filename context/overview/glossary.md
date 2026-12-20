@@ -11,7 +11,7 @@ code_refs:
   - skills/repo-context/SKILL.md
   - skills/herdr-hud/SKILL.md
 updated_at: "2026-12-20"
-verified_commit: "2988bf0"
+verified_commit: "712eba5"
 ---
 
 # Ubiquitous Glossary
