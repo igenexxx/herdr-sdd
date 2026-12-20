@@ -1,0 +1,67 @@
+---
+id: index
+title: "Herdr SDD Stack — Context Index"
+kind: index
+status: active
+change_backend: repo-context
+design_backend: none
+owns:
+  - context-map
+  - reading-order
+  - conflict-precedence
+code_refs:
+  - README.md
+  - plugin.json
+  - install.sh
+  - rules/AGENTS.md
+updated_at: "2026-12-20"
+verified_commit: "2988bf0"
+---
+
+# Herdr SDD Stack — Context Index
+
+> Canonical map of `herdr-sdd`. Start here, then follow the reading route for your task.
+
+**Status:** `active` | **Last updated:** 2026-12-20 | **Verified commit:** `2988bf0`
+
+## 1. What We Are Building (One Paragraph)
+
+**Herdr SDD Stack** (`herdr-sdd`) is a cross-platform (macOS, WSL, native Linux), zero-dependency Spec-Driven Development (SDD) and multi-agent harness engineering stack built on top of [Herdr `0.9.5+`](https://herdr.dev) (Protocol 22). It unifies four orthogonal capabilities—repository context compilation & DAG validation (`repo-context`), multi-tab worktree SDLC orchestration with anti-reward-hacking verification (`herdr-orchestrate`), a Zero-LLM 1 Hz live Top HUD + Native Sidebar + Marathon Watchdog (`herdr-hud`), and code-verified interactive SVG architecture walkthroughs (`interactive-architecture-guide`)—evolving into a native Herdr Plugin (`herdr-plugin.toml`), direct Unix-socket event runtime, PreToolUse/OS-sandbox safety harness, local OTel GenAI FinOps collector, and MCP Apps platform.
+
+## 2. Document Map
+
+| Area | Document | Owns (SSOT) |
+|---|---|---|
+| Overview | [overview/vision.md](overview/vision.md) | Problem, 4-layer philosophy, user scenarios, explicit out of scope |
+| Overview | [overview/glossary.md](overview/glossary.md) | Ubiquitous domain language across SDD, Herdr, HUD, and MCP layers |
+| Architecture | [architecture/stack-decision.md](architecture/stack-decision.md) | Stack decisions D1..D10 and explicit reversal triggers |
+| Architecture | [architecture/architecture.md](architecture/architecture.md) | Four-layer architecture, Herdr Protocol 22 surface, target evolution |
+| Architecture | [architecture/data-contracts.md](architecture/data-contracts.md) | Schemas for `plan.json`, `.orchestrator/`, HUD snapshots, `herdr-plugin.toml`, OTLP, guide JSON |
+| Architecture | [architecture/guardrails-and-nfr.md](architecture/guardrails-and-nfr.md) | AuthN/AuthZ isolation, PII/residency, secrets, edge/HTML security, state concurrency, FinOps |
+| Architecture | [architecture/conventions.md](architecture/conventions.md) | Repo layout, `<= 350` LOC rule, `agentskills.io` frontmatter, test & CI commands |
+| Discussion | [discussion/open-questions.md](discussion/open-questions.md) | Product defaults Q1..Q5 and Stage 0 technical spikes T1..T5 |
+| Plan | [plan/roadmap.md](plan/roadmap.md) | Four-slice strategic roadmap (Slices 1–4, December 2026 -> 2027) |
+| Active Change | [changes/2026-12-20-slice-1-stabilization-and-ci/README.md](changes/2026-12-20-slice-1-stabilization-and-ci/README.md) | Slice 1 (P0) stabilization, bugfixes, CI matrix, and dogfooding |
+
+## 3. Reading Routes (Progressive Disclosure)
+
+1. **New to the repo:** `overview/vision` -> `architecture/stack-decision` -> `architecture/architecture` -> `plan/roadmap`
+2. **Before writing code:** `discussion/open-questions` -> `architecture/guardrails-and-nfr` -> `architecture/data-contracts` -> `architecture/conventions`
+3. **Executing Slice 1 (P0):** `changes/2026-12-20-slice-1-stabilization-and-ci/README.md` -> `spec.md` -> `gates.md` -> `plan.json`
+4. **Designing Herdr Plugin / Socket / Safety (Slice 2):** `architecture/architecture` -> `architecture/data-contracts` -> `discussion/open-questions` (`T1`–`T3`) -> `plan/roadmap`
+
+## 4. Conflict Precedence
+
+- Each canonical doc owns only the topics listed in its `owns` frontmatter. Link instead of duplicating.
+- Precedence order on disagreement: `data-contracts.md` > `guardrails-and-nfr.md` > `architecture.md` > `stack-decision.md`.
+- Active change packs in `context/changes/<slug>/spec.md` override canonical docs only while `status: active` and must fold back on completion.
+
+## 5. Key Facts at a Glance
+
+| Fact | Value |
+|---|---|
+| Primary runtime / language | Python `3.10+` stdlib (`herdr-hud`, `herdr-orchestrate`), Node.js `20+` ESM (`repo-context`, `interactive-architecture-guide`), Bash (`install.sh`) |
+| Target host runtime | Herdr `0.9.5+` (Unix socket Protocol 22, native plugin v1, 24 agent kinds, 18 integrations) |
+| Supported OS / shells | macOS, WSL2 (native Linux distros on ext4), native Linux |
+| Data residency / telemetry | 100% local-first; zero outbound telemetry; OTLP collector binds strictly to `127.0.0.1` |
+| Current test baseline | 72 automated tests passing (`test_install`, `herdr-hud`, `orch-guard`, `validate-context`, `validate-guide`) |

@@ -1,0 +1,207 @@
+{
+  "schemaVersion": "1.0",
+  "changeSlug": "2026-12-20-slice-1-stabilization-and-ci",
+  "tier": "M",
+  "baseBranch": "main",
+  "immutablePaths": [
+    "context/architecture/guardrails-and-nfr.md",
+    "context/changes/2026-12-20-slice-1-stabilization-and-ci/README.md",
+    "context/changes/2026-12-20-slice-1-stabilization-and-ci/spec.md",
+    "context/changes/2026-12-20-slice-1-stabilization-and-ci/gates.md",
+    "context/changes/2026-12-20-slice-1-stabilization-and-ci/plan.json"
+  ],
+  "globalVerifyCmds": [
+    "bash -n install.sh",
+    "python3 -m unittest discover -s tests -v",
+    "node skills/repo-context/scripts/validate-context.mjs --repo . --mode active --strict"
+  ],
+  "allowTestSkips": false,
+  "units": [
+    {
+      "id": "u01",
+      "title": "Harden herdr-hud CLI help, version sync, SDD model badges, and watchdog safety",
+      "role": "dev-back",
+      "mode": "write",
+      "modelTier": "paired",
+      "dependsOn": [],
+      "ownedPaths": [
+        "skills/herdr-hud/src/**",
+        "skills/herdr-hud/config/**",
+        "skills/herdr-hud/tests/**"
+      ],
+      "readRoute": [
+        "context/index.md",
+        "context/architecture/guardrails-and-nfr.md",
+        "context/architecture/conventions.md",
+        "context/changes/2026-12-20-slice-1-stabilization-and-ci/spec.md"
+      ],
+      "verifyCmds": [
+        "sh -c 'cd skills/herdr-hud && PYTHONPATH=src python3 -m unittest discover -s tests -v'"
+      ],
+      "requiredGates": ["qa", "rev"],
+      "browserGate": false
+    },
+    {
+      "id": "u02",
+      "title": "Fix harness_probe, dynamic @tier subagentPolicy, and extract branch_guard anti-cheat",
+      "role": "dev-back",
+      "mode": "write",
+      "modelTier": "paired",
+      "dependsOn": [],
+      "ownedPaths": [
+        "skills/herdr-orchestrate/scripts/**",
+        "skills/herdr-orchestrate/config/**",
+        "skills/herdr-orchestrate/tests/**"
+      ],
+      "readRoute": [
+        "context/index.md",
+        "context/architecture/data-contracts.md",
+        "context/architecture/guardrails-and-nfr.md",
+        "context/changes/2026-12-20-slice-1-stabilization-and-ci/spec.md"
+      ],
+      "verifyCmds": [
+        "python3 -m unittest discover -s skills/herdr-orchestrate/tests -v"
+      ],
+      "requiredGates": ["qa", "rev"],
+      "browserGate": false
+    },
+    {
+      "id": "u03",
+      "title": "Fix repo-context glob intersection, plan schema booleans, code dirs, and frontmatter",
+      "role": "dev-back",
+      "mode": "write",
+      "modelTier": "paired",
+      "dependsOn": [],
+      "ownedPaths": [
+        "skills/repo-context/scripts/**",
+        "skills/repo-context/config/**",
+        "skills/repo-context/schemas/**"
+      ],
+      "readRoute": [
+        "context/index.md",
+        "context/architecture/data-contracts.md",
+        "context/architecture/conventions.md",
+        "context/changes/2026-12-20-slice-1-stabilization-and-ci/spec.md"
+      ],
+      "verifyCmds": [
+        "node --test skills/repo-context/scripts/validate-context.test.mjs",
+        "node skills/repo-context/scripts/validate-context.mjs --repo . --mode active --strict"
+      ],
+      "requiredGates": ["qa", "rev"],
+      "browserGate": false
+    },
+    {
+      "id": "u04",
+      "title": "Replace node:vm with #guide-data JSON island and generalize architecture guide rules",
+      "role": "dev-front",
+      "mode": "write",
+      "modelTier": "paired",
+      "dependsOn": [],
+      "ownedPaths": [
+        "skills/interactive-architecture-guide/scripts/**",
+        "skills/interactive-architecture-guide/config/**",
+        "skills/interactive-architecture-guide/templates/**",
+        "skills/interactive-architecture-guide/references/**"
+      ],
+      "readRoute": [
+        "context/index.md",
+        "context/architecture/data-contracts.md",
+        "context/architecture/guardrails-and-nfr.md",
+        "context/changes/2026-12-20-slice-1-stabilization-and-ci/spec.md"
+      ],
+      "verifyCmds": [
+        "node --test skills/interactive-architecture-guide/scripts/validate-guide.test.mjs",
+        "node skills/interactive-architecture-guide/scripts/validate-guide.mjs --entry skills/interactive-architecture-guide/templates/single-file-starter.html"
+      ],
+      "requiredGates": ["qa", "rev"],
+      "browserGate": false
+    },
+    {
+      "id": "u05",
+      "title": "Add CI matrix, agentskills.io metadata/tests, 9-harness installer, and scoped rules",
+      "role": "dev-infra",
+      "mode": "write",
+      "modelTier": "paired",
+      "dependsOn": ["u01", "u02", "u03", "u04"],
+      "ownedPaths": [
+        ".github/**",
+        "rules/**",
+        "docs/**",
+        "install.sh",
+        "tests/**",
+        "skills/herdr-hud/SKILL.md",
+        "skills/herdr-orchestrate/SKILL.md",
+        "skills/repo-context/SKILL.md",
+        "skills/interactive-architecture-guide/SKILL.md"
+      ],
+      "readRoute": [
+        "context/index.md",
+        "context/architecture/conventions.md",
+        "context/changes/2026-12-20-slice-1-stabilization-and-ci/spec.md",
+        "context/changes/2026-12-20-slice-1-stabilization-and-ci/gates.md"
+      ],
+      "verifyCmds": [
+        "bash -n install.sh",
+        "python3 -m unittest discover -s tests -v",
+        "node skills/repo-context/scripts/validate-context.mjs --repo . --mode active --strict"
+      ],
+      "requiredGates": ["qa", "rev"],
+      "browserGate": false
+    },
+    {
+      "id": "u06",
+      "title": "Run full regression, --help smoke tests, and live probe verification",
+      "role": "qa",
+      "mode": "readonly",
+      "modelTier": "balanced",
+      "dependsOn": ["u05"],
+      "readRoute": [
+        "context/index.md",
+        "context/changes/2026-12-20-slice-1-stabilization-and-ci/spec.md",
+        "context/changes/2026-12-20-slice-1-stabilization-and-ci/gates.md"
+      ],
+      "requiredGates": [],
+      "browserGate": false
+    },
+    {
+      "id": "u07",
+      "title": "Independent security, architecture, ruff, and <=350 LOC diff review",
+      "role": "rev",
+      "mode": "readonly",
+      "modelTier": "frontier",
+      "dependsOn": ["u05"],
+      "readRoute": [
+        "context/index.md",
+        "context/architecture/guardrails-and-nfr.md",
+        "context/architecture/conventions.md",
+        "context/changes/2026-12-20-slice-1-stabilization-and-ci/spec.md"
+      ],
+      "requiredGates": [],
+      "browserGate": false
+    },
+    {
+      "id": "u08",
+      "title": "Verify implementation vs spec and fold Slice 1 into canonical context",
+      "role": "docs",
+      "mode": "write",
+      "modelTier": "balanced",
+      "dependsOn": ["u06", "u07"],
+      "ownedPaths": [
+        "context/**",
+        "AGENTS.md"
+      ],
+      "readRoute": [
+        "context/index.md",
+        "context/changes/2026-12-20-slice-1-stabilization-and-ci/README.md",
+        "context/changes/2026-12-20-slice-1-stabilization-and-ci/spec.md",
+        "context/changes/2026-12-20-slice-1-stabilization-and-ci/gates.md"
+      ],
+      "verifyCmds": [
+        "node skills/repo-context/scripts/validate-context.mjs --repo . --mode active --strict"
+      ],
+      "requiredGates": ["rev"],
+      "allowImmutableEdits": true,
+      "browserGate": false
+    }
+  ]
+}

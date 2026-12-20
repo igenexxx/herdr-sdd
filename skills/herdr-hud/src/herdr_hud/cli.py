@@ -48,7 +48,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
     p_update = sub.add_parser("update", help="Update semantic HUD state and native sidebar tokens.")
     p_update.add_argument("--goal", default=None, help="Update task goal.")
-    p_update.add_argument("--progress", default=None, help="Update progress badge (e.g. '14/20 70%').")
+    p_update.add_argument("--progress", default=None, help="Update progress badge (e.g. '14/20 70%%').")
     p_update.add_argument("--phase", default=None, help="Update current phase label.")
     p_update.add_argument("--worker", action="append", default=[], help="Assign worker task: PANE_ID=TASK")
     p_update.add_argument("--clear-worker", action="append", default=[], help="Clear worker metadata for PANE_ID.")

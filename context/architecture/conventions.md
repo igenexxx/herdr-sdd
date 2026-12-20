@@ -1,0 +1,77 @@
+---
+id: architecture/conventions
+title: "Repository Conventions, Testing & Packaging"
+kind: canonical
+status: active
+owns:
+  - repo-conventions
+  - testing-standards
+  - packaging-standards
+code_refs:
+  - install.sh
+  - plugin.json
+  - .claude-plugin/plugin.json
+  - .claude-plugin/marketplace.json
+  - .codex-plugin/plugin.json
+  - rules/AGENTS.md
+  - tests/test_install.py
+updated_at: "2026-12-20"
+verified_commit: "2988bf0"
+---
+
+# Repository Conventions, Testing & Packaging
+
+[<- Context Index](../index.md)
+
+## 1. Repository Layout
+
+```text
+herdr-sdd/
+  AGENTS.md                               # Root agent entrypoint (<= 60 lines)
+  context/                                # Canonical repo-context SSOT + active/archived changes
+  plugin.json                             # Antigravity plugin manifest
+  .claude-plugin/{plugin,marketplace}.json# Claude Code plugin & marketplace manifests
+  .codex-plugin/plugin.json               # OpenAI Codex plugin manifest
+  herdr-plugin.toml                       # Native Herdr 0.9.5+ plugin manifest (Slice 2)
+  rules/AGENTS.md                         # Always-on Herdr workflow rule (scoped to mutating/multi-step work)
+  install.sh                              # Cross-platform installer (macOS, WSL, Linux)
+  docs/herdr-sdd-guide.md                 # Comprehensive Russian operator guide
+  tests/test_install.py                   # Installer integration tests
+  skills/
+    herdr-hud/                            # Zero-dep Python 3.10+ HUD + Watchdog CLI
+    herdr-orchestrate/                    # Zero-dep Python 3.10+ orch-guard + model router
+    repo-context/                         # Zero-dep Node 20+ ESM context validator + templates
+    interactive-architecture-guide/       # Zero-dep Node 20+ ESM guide validator + templates
+```
+
+## 2. Engineering & Code-Size Guardrails
+
+- **Module Size:** Every non-test source file MUST stay `<= 350` lines (hard refactor trigger at `400` lines). Every function targets `<= 40–45` lines.
+- **Zero External Runtime Dependencies:** Python modules use only the standard library (`3.10+`); Node modules use only `node:*` built-ins (`20+`). Dev/CI linters (`ruff`, `mypy`, `shellcheck`) run out-of-band in CI only.
+- **Clean Architecture & DI:** External process/socket/filesystem boundaries sit behind narrow protocols/ports (e.g., `HerdrPort`, `ProbeRunnerFn`, `VcsAdapter`) so unit tests run deterministically without live Herdr or network access.
+- **Fail-Closed Config:** All external JSON configs (`defaults.json`, `model-routing.json`, `validator-rules.json`) must validate schema and ranges on load and raise typed configuration errors on missing/invalid keys.
+- **Cross-Platform Hygiene:** `.gitattributes` enforces `LF` line endings across all scripts; WSL paths under `/mnt/<drive>/...` are rejected when resolving native binaries; config paths honor `$XDG_CONFIG_HOME/herdr/config.toml`.
+
+## 3. Agent Skills (`agentskills.io`) & Plugin Standards
+
+- Every `skills/<name>/SKILL.md` frontmatter MUST satisfy the `agentskills.io` open specification:
+  - `name`: lowercase `[a-z0-9-]`, `<= 64` chars, matching parent folder name.
+  - `description`: non-empty, `<= 1024` chars, stating both *what* and *when* to trigger.
+  - Standard optional fields (added in Slice 1): `license: MIT`, `compatibility` (`<= 500` chars), and `metadata` (`author`, `version`).
+- Keep `plugin.json`, `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`, `.codex-plugin/plugin.json`, `herdr-plugin.toml`, and `skills/herdr-hud/src/herdr_hud/__init__.py` version-synchronized on every release.
+- User-facing UI text, CLI help strings, HUD labels, and English default guides remain in English (`docs/herdr-sdd-guide.md` is the dedicated Russian handbook).
+
+## 4. Testing & CI Verification Matrix
+
+Every PR / Refinery merge MUST pass all suites plus CLI `--help` smoke tests:
+```bash
+bash -n install.sh
+python3 -m unittest discover -s tests -v
+(cd skills/herdr-hud && PYTHONPATH=src python3 -m unittest discover -s tests -v)
+python3 -m unittest discover -s skills/herdr-orchestrate/tests -v
+node --test skills/repo-context/scripts/validate-context.test.mjs
+node --test skills/interactive-architecture-guide/scripts/validate-guide.test.mjs
+node skills/repo-context/scripts/validate-context.mjs --repo . --mode active --strict
+```
+- **Adversarial Testing:** Cover boundary values, malformed JSON/YAML, non-ASCII/CJK ANSI widths, broken CLI shims, symlinked skill roots, concurrent lock contention, and every CLI `<subcommand> --help` invocation.
+- **CI (Slice 1):** GitHub Actions runs on `ubuntu-latest` and `macos-latest` with Python `3.10` + `3.13`, Node `20` + `22`, `shellcheck`, `ruff`, and `validate-context --strict`.
