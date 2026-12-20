@@ -1,0 +1,69 @@
+id = "herdr-sdd"
+name = "Herdr SDD Stack"
+version = "1.0.0"
+description = "Spec-Driven SDLC orchestration dashboard, branch verification, blocked-unit jumper, artifact viewer, and 24-harness doctor for Herdr 0.9.5+."
+min_herdr_version = "0.9.5"
+platforms = ["linux", "macos"]
+
+[[actions]]
+id = "sdd:dashboard"
+title = "SDD Dashboard"
+description = "Open the live SDD orchestration dashboard popup for the current workspace."
+contexts = ["global", "workspace", "tab", "pane"]
+command = ["python3", "plugin/herdr_sdd_plugin.py", "dashboard"]
+
+[[actions]]
+id = "sdd:verify-branch"
+title = "SDD Verify Branch"
+description = "Run deterministic orch-guard branch verification for the current workspace or worktree."
+contexts = ["workspace", "tab", "pane"]
+command = ["python3", "plugin/herdr_sdd_plugin.py", "verify-branch"]
+
+[[actions]]
+id = "sdd:jump-blocked"
+title = "SDD Jump to Blocked Unit"
+description = "Focus the first blocked or failed SDD worker pane in Herdr."
+contexts = ["global", "workspace", "tab", "pane"]
+command = ["python3", "plugin/herdr_sdd_plugin.py", "jump-blocked"]
+
+[[actions]]
+id = "sdd:doctor"
+title = "SDD Doctor"
+description = "Run 24-harness, sandbox, integration, and plugin health diagnostics."
+contexts = ["global", "workspace", "tab", "pane"]
+command = ["python3", "plugin/herdr_sdd_plugin.py", "doctor"]
+
+[[actions]]
+id = "sdd:open-artifact"
+title = "SDD Open Artifact"
+description = "Safely display a workspace SDD report or change-pack file read-only."
+contexts = ["workspace", "pane", "selection"]
+command = ["python3", "plugin/herdr_sdd_plugin.py", "open-artifact"]
+
+[[panes]]
+id = "sdd-dashboard"
+title = "SDD Dashboard"
+description = "Live SDD unit progress, gates, and worktree status canvas."
+placement = "popup"
+width = "88%"
+height = "78%"
+command = ["python3", "plugin/herdr_sdd_plugin.py", "pane-dashboard"]
+
+[[panes]]
+id = "sdd-doctor"
+title = "SDD Doctor"
+description = "Split-pane diagnostics for Herdr SDD Stack harnesses, sandbox, and plugin health."
+placement = "split"
+command = ["python3", "plugin/herdr_sdd_plugin.py", "doctor"]
+
+[[link_handlers]]
+id = "sdd-report"
+title = "Open SDD Worker Report"
+pattern = '\.orchestrator/report-[A-Za-z0-9_.-]+\.md'
+action = "sdd:open-artifact"
+
+[[link_handlers]]
+id = "sdd-change-pack"
+title = "Open SDD Change Pack"
+pattern = 'context/changes/[A-Za-z0-9_./-]+'
+action = "sdd:open-artifact"
