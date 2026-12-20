@@ -12,10 +12,13 @@
     "what",
     "why",
     "runtimeCode",
-    "cdkCode",
+    "iacOrConfigCode",
     "gotcha",
     "payload"
   ],
+  "fieldAliases": {
+    "iacOrConfigCode": ["cdkCode"]
+  },
   "forbiddenExperimentalPatterns": [
     "drawElementImage",
     "content=\"drawable\"",

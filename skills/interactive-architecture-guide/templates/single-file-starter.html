@@ -152,28 +152,68 @@
     </main>
   </div>
 
+  <script type="application/json" id="guide-data">
+    {
+      "nodes": [
+        { "id": "spa", "x": 80, "y": 165, "icon": "icon-spa", "color": "#232F3E", "title": "Web SPA", "sub": "React Client", "why": "User browser interface.", "iacOrConfig": "Static bundle", "code": "src/client/app.ts", "sec": "PKCE Bearer JWT" },
+        { "id": "api", "x": 420, "y": 165, "icon": "icon-lambda", "color": "#ED7100", "title": "API Lambda", "sub": "Node 24 Handler", "why": "Serverless compute layer.", "iacOrConfig": "infra/api.construct.ts", "code": "src/api/handler.ts", "sec": "IAM least privilege" },
+        { "id": "ddb", "x": 780, "y": 165, "icon": "icon-dynamodb", "color": "#C925D1", "title": "DynamoDB", "sub": "Single-Table Store", "why": "Low-latency persistent state.", "iacOrConfig": "infra/db.construct.ts", "code": "src/db/repository.ts", "sec": "Tenant-scoped PK" }
+      ],
+      "edges": [
+        { "id": "e_spa_api", "from": "spa", "to": "api", "color": "#ED7100", "pts": [[148, 197], [416, 197]] },
+        { "id": "e_api_ddb", "from": "api", "to": "ddb", "color": "#C925D1", "pts": [[488, 197], [776, 197]] }
+      ],
+      "scenarios": [
+        {
+          "id": "request-flow",
+          "name": "1. Core API Request Flow (2 steps)",
+          "steps": [
+            {
+              "stage": "Stage 1: Ingress",
+              "title": "Client submits authenticated request",
+              "metric": "~20 ms",
+              "nodes": ["spa", "api"],
+              "edges": ["e_spa_api"],
+              "edgeLabel": "POST /api/items",
+              "what": "The browser sends a signed Bearer JWT request to the Lambda API.",
+              "why": "Keeps auth verification at the edge before touching downstream state.",
+              "runtimeCode": "src/api/handler.ts",
+              "iacOrConfigCode": "infra/api.construct.ts",
+              "gotcha": "Always validate tenant claims from the signed JWT rather than the request body.",
+              "payload": "POST /api/items\nAuthorization: Bearer <jwt>"
+            },
+            {
+              "stage": "Stage 2: Persistence",
+              "title": "Handler writes tenant-scoped item to DynamoDB",
+              "metric": "~12 ms",
+              "nodes": ["api", "ddb"],
+              "edges": ["e_api_ddb"],
+              "edgeLabel": "PutItemCommand",
+              "what": "The handler persists the validated domain record under PK=TENANT#<id>.",
+              "why": "Guarantees single-digit millisecond writes with strict tenant isolation.",
+              "runtimeCode": "src/db/repository.ts",
+              "iacOrConfigCode": "infra/db.construct.ts",
+              "gotcha": "Keep items under 350 KB or offload large payloads to S3.",
+              "payload": "PutItem({ PK: \"TENANT#acme\", SK: \"ITEM#1\" })"
+            }
+          ]
+        }
+      ]
+    }
+  </script>
+
   <script>
-    const NODES = [
-      { id: 'spa', x: 80, y: 165, icon: 'icon-spa', color: '#232F3E', title: 'Web SPA', sub: 'React Client', why: 'User browser interface.', cdk: 'Static bundle', code: 'src/client/app.ts', sec: 'PKCE Bearer JWT' },
-      { id: 'api', x: 420, y: 165, icon: 'icon-lambda', color: '#ED7100', title: 'API Lambda', sub: 'Node 24 Handler', why: 'Serverless compute layer.', cdk: 'infra/api.construct.ts', code: 'src/api/handler.ts', sec: 'IAM least privilege' },
-      { id: 'ddb', x: 780, y: 165, icon: 'icon-dynamodb', color: '#C925D1', title: 'DynamoDB', sub: 'Single-Table Store', why: 'Low-latency persistent state.', cdk: 'infra/db.construct.ts', code: 'src/db/repository.ts', sec: 'Tenant-scoped PK' },
-    ];
+    const GUIDE_DATA = JSON.parse(document.getElementById('guide-data').textContent);
+    const NODES = GUIDE_DATA.nodes ?? GUIDE_DATA.NODES ?? [];
+    const EDGES = GUIDE_DATA.edges ?? GUIDE_DATA.EDGES ?? [];
+    const SCENARIOS = GUIDE_DATA.scenarios ?? GUIDE_DATA.SCENARIOS ?? [];
 
-    const EDGES = [
-      { id: 'e_spa_api', from: 'spa', to: 'api', color: '#ED7100', pts: [[148, 197], [416, 197]] },
-      { id: 'e_api_ddb', from: 'api', to: 'ddb', color: '#C925D1', pts: [[488, 197], [776, 197]] },
-    ];
-
-    const SCENARIOS = [
-      {
-        id: 'request-flow',
-        name: '1. Core API Request Flow (2 steps)',
-        steps: [
-          { stage: 'Stage 1: Ingress', title: 'Client submits authenticated request', metric: '~20 ms', nodes: ['spa', 'api'], edges: ['e_spa_api'], edgeLabel: 'POST /api/items', what: 'The browser sends a signed Bearer JWT request to the Lambda API.', why: 'Keeps auth verification at the edge before touching downstream state.', runtimeCode: 'src/api/handler.ts', cdkCode: 'infra/api.construct.ts', gotcha: 'Always validate tenant claims from the signed JWT rather than the request body.', payload: 'POST /api/items\nAuthorization: Bearer <jwt>' },
-          { stage: 'Stage 2: Persistence', title: 'Handler writes tenant-scoped item to DynamoDB', metric: '~12 ms', nodes: ['api', 'ddb'], edges: ['e_api_ddb'], edgeLabel: 'PutItemCommand', what: 'The handler persists the validated domain record under PK=TENANT#<id>.', why: 'Guarantees single-digit millisecond writes with strict tenant isolation.', runtimeCode: 'src/db/repository.ts', cdkCode: 'infra/db.construct.ts', gotcha: 'Keep items under 350 KB or offload large payloads to S3.', payload: 'PutItem({ PK: "TENANT#acme", SK: "ITEM#1" })' },
-        ],
-      },
-    ];
+    const escapeHtml = (value) =>
+      String(value ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
 
     const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     const state = { scenarioIdx: 0, stepIdx: 0, playing: !prefersReducedMotion, progress: 0, elapsed: 0, lastTs: 0, visible: true, rafId: null, theme: 'auto' };
@@ -192,27 +232,28 @@
 
       document.getElementById('edgesLayer').innerHTML = EDGES.map((e) => {
         const active = activeEdges.has(e.id);
-        return `<path id="p-${e.id}" d="${buildRoundedOrthoPath(e.pts)}" class="aws-edge ${active ? 'active-edge' : 'idle-edge'}" marker-end="${active ? 'url(#arr-active)' : 'url(#arr-idle)'}" />`;
+        return `<path id="p-${escapeHtml(e.id)}" d="${buildRoundedOrthoPath(e.pts)}" class="aws-edge ${active ? 'active-edge' : 'idle-edge'}" marker-end="${active ? 'url(#arr-active)' : 'url(#arr-idle)'}" />`;
       }).join('');
 
       activePathEls = step.edges.map((id) => ({ id, el: document.getElementById(`p-${id}`) })).filter((x) => x.el);
       document.getElementById('packetsLayer').innerHTML = activePathEls
-        .map((x) => `<circle id="orb-${x.id}" r="6" fill="var(--primary)" />`)
+        .map((x) => `<circle id="orb-${escapeHtml(x.id)}" r="6" fill="var(--primary)" />`)
         .join('');
 
       document.getElementById('nodesLayer').innerHTML = NODES.map((n) => `
         <g class="aws-node ${activeNodes.has(n.id) ? 'active-node' : 'dimmed'}" transform="translate(${n.x}, ${n.y})">
           <rect class="aws-halo" x="-6" y="-6" width="76" height="76" rx="14" />
-          <use href="#${n.icon}" />
-          <text x="32" y="83" text-anchor="middle" font-size="13" font-weight="700" fill="var(--foreground)">${n.title}</text>
-          <text x="32" y="100" text-anchor="middle" font-size="12" fill="var(--muted-foreground)">${n.sub}</text>
+          <use href="#${escapeHtml(n.icon)}" />
+          <text x="32" y="83" text-anchor="middle" font-size="13" font-weight="700" fill="var(--foreground)">${escapeHtml(n.title)}</text>
+          <text x="32" y="100" text-anchor="middle" font-size="12" fill="var(--muted-foreground)">${escapeHtml(n.sub)}</text>
         </g>
       `).join('');
 
+      const iacOrConfig = step.iacOrConfigCode ?? step.cdkCode ?? '';
       document.getElementById('stepTitle').textContent = `${step.stage} — ${step.title}`;
       document.getElementById('stepWhat').textContent = step.what;
       document.getElementById('stepWhy').textContent = step.why;
-      document.getElementById('stepCode').textContent = `Runtime: ${step.runtimeCode} | IaC: ${step.cdkCode}`;
+      document.getElementById('stepCode').textContent = `Runtime: ${step.runtimeCode} | IaC/Config: ${iacOrConfig}`;
       document.getElementById('stepGotcha').textContent = step.gotcha;
       document.getElementById('stepPayload').textContent = step.payload;
     };
@@ -252,9 +293,10 @@
     document.addEventListener('visibilitychange', () => { if (!document.hidden) ensureLoop(); });
 
     const sel = document.getElementById('scenarioSelect');
-    sel.innerHTML = SCENARIOS.map((s, i) => `<option value="${i}">${s.name}</option>`).join('');
-    document.getElementById('btnPrev').addEventListener('click', () => { const n = SCENARIOS[0].steps.length; state.stepIdx = (state.stepIdx - 1 + n) % n; render(); });
-    document.getElementById('btnNext').addEventListener('click', () => { state.stepIdx = (state.stepIdx + 1) % SCENARIOS[0].steps.length; render(); });
+    sel.innerHTML = SCENARIOS.map((s, i) => `<option value="${i}">${escapeHtml(s.name)}</option>`).join('');
+    sel.addEventListener('change', () => { state.scenarioIdx = Number(sel.value) || 0; state.stepIdx = 0; state.elapsed = 0; render(); });
+    document.getElementById('btnPrev').addEventListener('click', () => { const n = SCENARIOS[state.scenarioIdx].steps.length; state.stepIdx = (state.stepIdx - 1 + n) % n; render(); });
+    document.getElementById('btnNext').addEventListener('click', () => { state.stepIdx = (state.stepIdx + 1) % SCENARIOS[state.scenarioIdx].steps.length; render(); });
     document.getElementById('btnPlay').addEventListener('click', () => { state.playing = !state.playing; document.getElementById('btnPlay').textContent = state.playing ? 'Pause' : 'Play'; ensureLoop(); });
     document.getElementById('themeToggle').addEventListener('click', () => {
       const next = { auto: 'light', light: 'dark', dark: 'auto' }[state.theme];

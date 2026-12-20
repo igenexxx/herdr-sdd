@@ -4,6 +4,7 @@ Reference guide for `interactive-architecture-guide`. Keep `SKILL.md` lean and r
 
 ## 1. Non-Overlapping SVG Grid Layout (`viewBox="0 0 1480 900"`)
 
+- **Why standard vector SVG (and never HTML-in-Canvas):** Guides MUST use standard animated vector SVG rather than HTML-in-Canvas APIs (`html-in-canvas`, `drawElementImage`, `content="drawable"`). Standard SVG guarantees crisp scaling, full cross-browser compatibility (Safari, Firefox, and Chromium), and reliable offline `file://` portability with zero runtime polyfills.
 - **Icon tile size:** `64x64` (`rx="10"`), positioned by top-left `(x, y)` with centered labels directly below (`y + 83` title at `font-size="13"` bold, `y + 100` subtitle at `font-size="12"`).
 - **Minimum spacing:** `>= 180px` horizontal center-to-center and `>= 190px` vertical center-to-center between icon tiles so labels never collide.
 - **Boundary hierarchy:**
@@ -25,57 +26,71 @@ Reference guide for `interactive-architecture-guide`. Keep `SKILL.md` lean and r
   - Apply `content-visibility: auto; contain-intrinsic-size: auto none auto 640px;` on the diagram wrapper.
   - Listen to `contentvisibilityautostatechange` (fallback to `IntersectionObserver` if unsupported), `document.visibilitychange`, tab switches, and `prefers-reduced-motion: reduce`.
 
-## 3. Canonical Data Contracts (`NODES`, `EDGES`, `SCENARIOS`)
+## 3. Canonical Data Contract (`#guide-data` JSON Island)
 
-```js
-// NODES entry
-{
-  id: 'api_fn',          // Unique ID referenced by EDGES and SCENARIOS
-  x: 340, y: 318,        // Top-left of 64x64 icon tile
-  icon: 'icon-lambda',   // Must exist as <g id="icon-lambda"> in SVG <defs>
-  color: '#ED7100',
-  title: 'API Lambda',
-  sub: 'Node 24 • Express 5',
-  wave: 'Core',          // Release phase or subsystem tag
-  flag: 'optionalKey',   // Optional feature-flag key (omit for mandatory services)
-  why: 'Why this service was chosen over alternatives.',
-  cdk: 'infra/src/constructs/api.construct.ts',
-  code: 'apps/api/src/app.ts',
-  sec: 'IAM least privilege, auth, encryption, and SSM contract.'
-}
+In `single-file` mode, embed all graph and scenario data inside a dedicated JSON data island (`<script type="application/json" id="guide-data">...</script>`) and load it from the inline classic `<script>` via `JSON.parse(document.getElementById('guide-data').textContent)`.
 
-// EDGES entry
-{
-  id: 'e_spa_api',
-  from: 'spa',
-  to: 'api_fn',
-  color: '#ED7100',
-  flag: 'optionalKey',   // Optional feature-flag key
-  isRetry: false,        // true for backward retry / error-recovery loops
-  pts: [[132, 374], [260, 374], [260, 350], [336, 350]]
-}
+- **Validator safety rules (`GDE-005`):**
+  - `#guide-data` is parsed strictly with `JSON.parse()` (never evaluated as executable JS) and excluded from executable `inlineScripts` so narratives mentioning `fetch()` never trigger `GDE-003`.
+  - Raw `</script` sequences inside JSON strings are rejected; escape them as `<\/script` or `\u003c/script`.
+  - Canonical root keys are lowercase `nodes`, `edges`, and `scenarios` (uppercase `NODES`, `EDGES`, `SCENARIOS` are normalized automatically).
+  - Canonical step IaC/config field is `iacOrConfigCode` (works for CDK, Terraform, Kubernetes, GitHub Actions, Docker, or shell config); legacy `cdkCode` remains accepted as a backward-compatible alias in `GDE-005`, `GDE-006`, and the starter renderer (`step.iacOrConfigCode ?? step.cdkCode`).
 
-// SCENARIOS entry
+```html
+<script type="application/json" id="guide-data">
 {
-  id: 'main-request',
-  name: '1. End-to-End Request Flow — 4 steps',
-  steps: [
+  "nodes": [
     {
-      stage: 'Stage 1: Ingress & Auth',
-      title: 'JWT verification and tenant scoping',
-      metric: '~20 ms • Edge',
-      nodes: ['spa', 'api_fn'],      // Ordered active nodes (badges 1, 2, ...)
-      edges: ['e_spa_api'],          // Active edges to animate
-      edgeLabel: 'POST /api/run',    // Floating wire-protocol pill
-      what: 'Concrete step-by-step runtime behavior.',
-      why: 'Architectural rationale and problem solved.',
-      runtimeCode: 'apps/api/src/routes/run.ts (handleRun)',
-      cdkCode: 'infra/src/constructs/api.construct.ts',
-      gotcha: 'Production invariant, limit, or failure safeguard.',
-      payload: 'POST /api/run\\n{ "threadId": "t-1" }'
+      "id": "api_fn",
+      "x": 340,
+      "y": 318,
+      "icon": "icon-lambda",
+      "color": "#ED7100",
+      "title": "API Lambda",
+      "sub": "Node 24 • Express 5",
+      "wave": "Core",
+      "flag": "optionalKey",
+      "why": "Why this service was chosen over alternatives.",
+      "iacOrConfig": "infra/src/constructs/api.construct.ts",
+      "code": "apps/api/src/app.ts",
+      "sec": "IAM least privilege, auth, encryption, and SSM contract."
+    }
+  ],
+  "edges": [
+    {
+      "id": "e_spa_api",
+      "from": "spa",
+      "to": "api_fn",
+      "color": "#ED7100",
+      "flag": "optionalKey",
+      "isRetry": false,
+      "pts": [[132, 374], [260, 374], [260, 350], [336, 350]]
+    }
+  ],
+  "scenarios": [
+    {
+      "id": "main-request",
+      "name": "1. End-to-End Request Flow — 4 steps",
+      "steps": [
+        {
+          "stage": "Stage 1: Ingress & Auth",
+          "title": "JWT verification and tenant scoping",
+          "metric": "~20 ms • Edge",
+          "nodes": ["spa", "api_fn"],
+          "edges": ["e_spa_api"],
+          "edgeLabel": "POST /api/run",
+          "what": "Concrete step-by-step runtime behavior.",
+          "why": "Architectural rationale and problem solved.",
+          "runtimeCode": "apps/api/src/routes/run.ts (handleRun)",
+          "iacOrConfigCode": "infra/src/constructs/api.construct.ts",
+          "gotcha": "Production invariant, limit, or failure safeguard.",
+          "payload": "POST /api/run\n{ \"threadId\": \"t-1\" }"
+        }
+      ]
     }
   ]
 }
+</script>
 ```
 
 ## 4. Localization Pattern (`UI_STRINGS`)

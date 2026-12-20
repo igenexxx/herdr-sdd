@@ -1,5 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { extractRepoPaths } from './path-extractor.mjs';
+
+export { extractRepoPaths };
+
+const DEFAULT_FIELD_ALIASES = { iacOrConfigCode: ['cdkCode'] };
 
 const issue = (id, severity, message) => ({ id, severity, message });
 
@@ -10,19 +15,35 @@ const collectGraphData = (snapshot) => {
       .filter((f) => f.data)
       .map((f) => f.data);
     return {
-      nodes: manifest.nodes ?? [],
-      edges: manifest.edges ?? [],
+      nodes: Array.isArray(manifest.nodes) ? manifest.nodes : [],
+      edges: Array.isArray(manifest.edges) ? manifest.edges : [],
       scenarios,
     };
   }
   const d = snapshot.graphExtract?.data;
-  return d ? { nodes: d.NODES ?? [], edges: d.EDGES ?? [], scenarios: d.SCENARIOS ?? [] } : null;
+  if (!d) return null;
+  return {
+    nodes: d.nodes ?? d.NODES ?? [],
+    edges: d.edges ?? d.EDGES ?? [],
+    scenarios: d.scenarios ?? d.SCENARIOS ?? [],
+  };
 };
 
-const extractRepoPaths = (text) =>
-  [...String(text ?? '').matchAll(/\b(?:apps|packages|infra|src|services|libs|scripts)\/[A-Za-z0-9._/-]+\.[a-z0-9]{1,6}\b/g)]
-    .map((m) => m[0])
-    .filter((p) => !p.includes('*') && !p.includes('...'));
+const resolveFieldAliases = (config) => config.fieldAliases ?? DEFAULT_FIELD_ALIASES;
+
+const hasStepFieldValue = (step, field, fieldAliases) => {
+  const keys = [field, ...(fieldAliases[field] ?? [])];
+  return keys.some((key) => {
+    const value = step?.[key];
+    return value !== undefined && value !== null && value !== '';
+  });
+};
+
+const formatMissingFieldMessage = (scenarioId, stepNum, field, fieldAliases) => {
+  const aliases = fieldAliases[field] ?? [];
+  const suffix = aliases.length > 0 ? ` (or alias ${aliases.map((a) => `"${a}"`).join(', ')})` : '';
+  return `Scenario "${scenarioId}" step #${stepNum} missing required field "${field}"${suffix}.`;
+};
 
 const htmlLangMatchRule = {
   id: 'GDE-001',
@@ -68,7 +89,13 @@ const singleFileZeroServerRule = {
       : [];
     const forbidden = config.forbiddenExperimentalPatterns
       .filter((pat) => snapshot.html.includes(pat))
-      .map((pat) => issue('GDE-003', 'error', `Forbidden experimental HTML-in-Canvas token "${pat}" detected. Use standard animated vector SVG.`));
+      .map((pat) =>
+        issue(
+          'GDE-003',
+          'error',
+          `Forbidden HTML-in-Canvas token "${pat}" detected. Avoid HTML-in-Canvas to preserve cross-browser (Safari/Firefox) and offline file:// portability; use standard animated vector SVG.`,
+        ),
+      );
     const sizeWarn =
       snapshot.bytes > config.maxSingleFileBytes
         ? [issue('GDE-003', 'warn', `Single-file guide is ${snapshot.bytes} bytes (> ${config.maxSingleFileBytes}). Consider splitting into multi-file mode served via "${config.npxServerCommand}".`)]
@@ -101,6 +128,24 @@ const multiFileServerGuardRule = {
   },
 };
 
+const evaluateScenarioSteps = (graph, nodeIds, edgeIds, config) => {
+  const fieldAliases = resolveFieldAliases(config);
+  return graph.scenarios.flatMap((sc) =>
+    (sc.steps ?? []).flatMap((st, idx) => {
+      const missingFields = config.requiredStepFields
+        .filter((f) => !hasStepFieldValue(st, f, fieldAliases))
+        .map((f) => issue('GDE-005', 'error', formatMissingFieldMessage(sc.id, idx + 1, f, fieldAliases)));
+      const badStepNodes = (st?.nodes ?? [])
+        .filter((nid) => !nodeIds.has(nid))
+        .map((nid) => issue('GDE-005', 'error', `Scenario "${sc.id}" step #${idx + 1} references unknown node "${nid}".`));
+      const badStepEdges = (st?.edges ?? [])
+        .filter((eid) => !edgeIds.has(eid))
+        .map((eid) => issue('GDE-005', 'error', `Scenario "${sc.id}" step #${idx + 1} references unknown edge "${eid}".`));
+      return [...missingFields, ...badStepNodes, ...badStepEdges];
+    }),
+  );
+};
+
 const svgAndGraphIntegrityRule = {
   id: 'GDE-005',
   canHandle: ({ snapshot }) => snapshot.exists,
@@ -113,7 +158,11 @@ const svgAndGraphIntegrityRule = {
       .map((sz) => issue('GDE-005', 'error', `SVG font-size="${sz}" is below minimum ${config.minSvgFontSize}px.`));
     const graph = collectGraphData(snapshot);
     if (!graph) {
-      return [...syntaxIssues, ...tinyFonts, issue('GDE-005', 'error', 'Could not extract NODES/EDGES/SCENARIOS graph data from guide.')];
+      const msg =
+        snapshot.mode === 'single-file'
+          ? (snapshot.graphExtract?.error ?? 'Missing <script type="application/json" id="guide-data"> JSON data island.')
+          : 'Could not extract nodes/edges/scenarios graph data from guide.';
+      return [...syntaxIssues, ...tinyFonts, issue('GDE-005', 'error', msg)];
     }
     const nodeIds = new Set(graph.nodes.map((n) => n.id));
     const edgeIds = new Set(graph.edges.map((e) => e.id));
@@ -124,20 +173,7 @@ const svgAndGraphIntegrityRule = {
       ...(!nodeIds.has(e.from) ? [issue('GDE-005', 'error', `Edge "${e.id}" has unknown source node "${e.from}".`)] : []),
       ...(!nodeIds.has(e.to) ? [issue('GDE-005', 'error', `Edge "${e.id}" has unknown target node "${e.to}".`)] : []),
     ]);
-    const stepIssues = graph.scenarios.flatMap((sc) =>
-      (sc.steps ?? []).flatMap((st, idx) => {
-        const missingFields = config.requiredStepFields
-          .filter((f) => st[f] === undefined || st[f] === null || st[f] === '')
-          .map((f) => issue('GDE-005', 'error', `Scenario "${sc.id}" step #${idx + 1} missing required field "${f}".`));
-        const badStepNodes = (st.nodes ?? [])
-          .filter((nid) => !nodeIds.has(nid))
-          .map((nid) => issue('GDE-005', 'error', `Scenario "${sc.id}" step #${idx + 1} references unknown node "${nid}".`));
-        const badStepEdges = (st.edges ?? [])
-          .filter((eid) => !edgeIds.has(eid))
-          .map((eid) => issue('GDE-005', 'error', `Scenario "${sc.id}" step #${idx + 1} references unknown edge "${eid}".`));
-        return [...missingFields, ...badStepNodes, ...badStepEdges];
-      }),
-    );
+    const stepIssues = evaluateScenarioSteps(graph, nodeIds, edgeIds, config);
     const totalSteps = graph.scenarios.reduce((acc, sc) => acc + (sc.steps?.length ?? 0), 0);
     const stepCountWarn =
       snapshot.mode === 'single-file' && totalSteps > config.maxSingleFileSteps
@@ -150,13 +186,22 @@ const svgAndGraphIntegrityRule = {
 const verifiedRepoCodeRefsRule = {
   id: 'GDE-006',
   canHandle: ({ snapshot, repoRoot }) => snapshot.exists && Boolean(repoRoot),
-  evaluate: ({ snapshot, repoRoot }) => {
+  evaluate: ({ snapshot, config, repoRoot }) => {
     const graph = collectGraphData(snapshot);
     if (!graph) return [];
+    const fieldAliases = resolveFieldAliases(config);
+    const iacKeys = ['iacOrConfigCode', ...(fieldAliases.iacOrConfigCode ?? [])];
     const cited = new Set([
-      ...graph.nodes.flatMap((n) => [...extractRepoPaths(n.code), ...extractRepoPaths(n.cdk)]),
+      ...graph.nodes.flatMap((n) => [
+        ...extractRepoPaths(n.code, repoRoot),
+        ...extractRepoPaths(n.iacOrConfig, repoRoot),
+        ...extractRepoPaths(n.cdk, repoRoot),
+      ]),
       ...graph.scenarios.flatMap((sc) =>
-        (sc.steps ?? []).flatMap((st) => [...extractRepoPaths(st.runtimeCode), ...extractRepoPaths(st.cdkCode)]),
+        (sc.steps ?? []).flatMap((st) => [
+          ...extractRepoPaths(st?.runtimeCode, repoRoot),
+          ...iacKeys.flatMap((key) => extractRepoPaths(st?.[key], repoRoot)),
+        ]),
       ),
     ]);
     return [...cited]
