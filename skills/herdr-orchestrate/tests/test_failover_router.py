@@ -335,6 +335,65 @@ class FailoverRouterTest(unittest.TestCase):
             self.assertEqual([e["type"] for e in events], ["state.hydrate", "unit.failover", "models.resolve"])
             self.assertEqual([e["seq"] for e in events], [1, 2, 3])
 
+    def test_hydrate_falls_back_to_config_default_fallback_kinds_when_plan_omits_it(self) -> None:
+        base_cfg = model_router.load_routing_config(CONFIG_PATH)
+
+        def fake_probe(kind: str) -> tuple[str, ...]:
+            return {
+                "agy": ("gemini-pro-orchestrator",),
+                "copilot": ("gpt-5", "auto"),
+                "claude": ("opus", "sonnet", "haiku"),
+                "opencode": ("anthropic/claude-sonnet-4-5",),
+            }.get(kind, ())
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            custom_cfg_path = root / "model-routing.json"
+            custom_cfg_path.write_text(
+                json.dumps({**base_cfg, "defaultFallbackKinds": ["copilot", "claude"]}),
+                encoding="utf-8",
+            )
+            plan_omitted = root / "plan-omitted.json"
+            plan_omitted.write_text(
+                json.dumps({
+                    "schemaVersion": "1.0",
+                    "changeSlug": "2026-12-20-m04",
+                    "tier": "M",
+                    "baseBranch": "main",
+                    "defaultKind": "agy",
+                    "units": [
+                        {"id": "u01", "title": "Core", "role": "dev-back", "mode": "write", "dependsOn": [], "ownedPaths": ["src/**"], "readRoute": [], "verifyCmds": ["true"]},
+                    ],
+                }),
+                encoding="utf-8",
+            )
+
+            # 1) Fresh state + plan omitting fallbackKinds -> exposes cfg defaultFallbackKinds in state.json
+            state_path = root / ".orchestrator" / "state.json"
+            res = orch_guard.hydrate_state(plan_omitted, state_path, config_path=custom_cfg_path, probe_fn=fake_probe)
+            self.assertTrue(res["ok"])
+            st = json.loads(state_path.read_text(encoding="utf-8"))
+            self.assertEqual(st["fallbackKinds"], ["copilot", "claude"])
+
+            # 2) Existing state.json fallbackKinds takes precedence over config defaults when plan omits it
+            event_log.record_event(state_path, event_type="state.patch", state_patch={"fallbackKinds": ["opencode"]})
+            orch_guard.hydrate_state(plan_omitted, state_path, config_path=custom_cfg_path, probe_fn=fake_probe)
+            self.assertEqual(json.loads(state_path.read_text(encoding="utf-8"))["fallbackKinds"], ["opencode"])
+
+            # 3) Explicit empty fallbackKinds in plan.json overrides config defaults cleanly
+            plan_explicit_empty = root / "plan-empty.json"
+            plan_explicit_empty.write_text(
+                json.dumps({**json.loads(plan_omitted.read_text(encoding="utf-8")), "fallbackKinds": []}),
+                encoding="utf-8",
+            )
+            orch_guard.hydrate_state(plan_explicit_empty, state_path, config_path=custom_cfg_path, probe_fn=fake_probe)
+            self.assertEqual(json.loads(state_path.read_text(encoding="utf-8"))["fallbackKinds"], [])
+
+            # 4) resolve_models=False (cfg is None) with omitted fallbackKinds does not crash
+            state_no_resolve = root / ".orchestrator2" / "state.json"
+            orch_guard.hydrate_state(plan_omitted, state_no_resolve, resolve_models=False)
+            self.assertEqual(json.loads(state_no_resolve.read_text(encoding="utf-8"))["fallbackKinds"], [])
+
 
 if __name__ == "__main__":
     unittest.main()

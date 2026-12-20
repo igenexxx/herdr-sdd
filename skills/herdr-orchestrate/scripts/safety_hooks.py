@@ -43,8 +43,10 @@ _HOOK_REL_PATHS: Mapping[str, str] = {
 }
 _SANDBOX_FLAGS: Mapping[str, tuple[str, ...]] = {"agy": ("--sandbox",), "codex": ("--sandbox", "workspace-write")}
 _UNIT_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
-_SECTION_RE = re.compile(r"^\s*\[([^\]]+)\]\s*(?:#.*)?$")
-_AUTO_TRACK_RE = re.compile(r"^(\s*auto-track\s*=\s*)([\"'])(.*)\2(\s*(?:#.*)?)$")
+_SECTION_RE = re.compile(r"^\s*\[(\[?)([^\[\]]+)\1\]\s*(?:#.*)?$")
+_AUTO_TRACK_KEY_RE = re.compile(r"^\s*auto-track\s*=")
+_DOTTED_SNAP_RE = re.compile(r"^\s*snapshot\s*(?:(\.\s*auto-track\s*=)|(\.)|=)")
+_AUTO_TRACK_RE = re.compile(r"""^(\s*(?:snapshot\s*\.\s*)?auto-track\s*=\s*)(?:"(?!"")((?:[^"\\]|\\.)*)"|'(?!'')([^']*)')(\s*(?:#.*)?)$""")
 _GUARD_SCRIPT = Path(__file__).resolve().parent / "pre_tool_guard.py"
 _find_repo_root = find_repo_root
 
@@ -89,27 +91,41 @@ def ensure_git_excludes(git_common_dir: Path, entries: Sequence[str] = EXCLUDE_E
     )
 
 
+def _merge_auto_track_line(line: str, norm: Sequence[str], neg_expr: str) -> str | None:
+    if not (m := _AUTO_TRACK_RE.match(line)):
+        return None
+    val = m.group(2).replace('\\"', '"').replace("\\\\", "\\") if m.group(2) is not None else m.group(3)
+    if not (missing := [e for e in norm if f'"{e}"' not in val and f"'{e}'" not in val]):
+        return None
+    add_u = " | ".join(f'"{e}"' for e in missing)
+    new_val = neg_expr if not val.strip() else (f"~({val[2:-1]} | {add_u})" if (val.startswith("~(") and val.endswith(")")) else f"({val}) & ~({add_u})")
+    lit = json.dumps(new_val) if "'" in new_val else f"'{new_val}'"
+    return f"{m.group(1)}{lit}{m.group(4)}"
+
+
 def ensure_jj_excludes(jj_repo_dir: Path, entries: Sequence[str] = EXCLUDE_ENTRIES) -> Path:
     """Atomically write snapshot.auto-track exclusions to <primary>/.jj/repo/config.toml under flock."""
     norm = list(dict.fromkeys(e.strip().rstrip("/") for e in entries if e and e.strip()))
     neg_expr = "~(" + " | ".join(f'"{e}"' for e in norm) + ")"
 
     def _merge(lines: list[str]) -> list[str] | None:
-        snap = next((i for i, ln in enumerate(lines) if (m := _SECTION_RE.match(ln)) and m.group(1).strip() == "snapshot"), -1)
+        first_sec, last_dotted = next((i for i, ln in enumerate(lines) if _SECTION_RE.match(ln)), len(lines)), -1
+        for i in range(first_sec):
+            if dm := _DOTTED_SNAP_RE.match(lines[i]):
+                if dm.group(1):
+                    return [*lines[:i], upd, *lines[i + 1 :]] if (upd := _merge_auto_track_line(lines[i], norm, neg_expr)) else None
+                if not dm.group(2):
+                    return None
+                last_dotted = i
+        snap = next((i for i, ln in enumerate(lines) if (m := _SECTION_RE.match(ln)) and not m.group(1) and m.group(2).strip() == "snapshot"), -1)
         if snap < 0:
-            pref = [*lines, ""] if lines and lines[-1].strip() else list(lines)
-            return [*pref, "[snapshot]", f"auto-track = '{neg_expr}'"]
+            if last_dotted >= 0:
+                return [*lines[: last_dotted + 1], f"snapshot.auto-track = '{neg_expr}'", *lines[last_dotted + 1 :]]
+            return [*(lines if not lines or not lines[-1].strip() else [*lines, ""]), "[snapshot]", f"auto-track = '{neg_expr}'"]
         end = next((i for i in range(snap + 1, len(lines)) if _SECTION_RE.match(lines[i])), len(lines))
         for i in range(snap + 1, end):
-            if m := _AUTO_TRACK_RE.match(lines[i]):
-                val = m.group(3).replace('\\"', '"').replace("\\\\", "\\") if m.group(2) == '"' else m.group(3)
-                missing = [e for e in norm if f'"{e}"' not in val and f"'{e}'" not in val]
-                if not missing:
-                    return None
-                add_u = " | ".join(f'"{e}"' for e in missing)
-                new_val = f"~({val[2:-1]} | {add_u})" if (val.startswith("~(") and val.endswith(")")) else f"({val}) & ~({add_u})"
-                lit = json.dumps(new_val) if "'" in new_val else f"'{new_val}'"
-                return [*lines[:i], f"{m.group(1)}{lit}{m.group(4)}", *lines[i + 1 :]]
+            if _AUTO_TRACK_KEY_RE.match(lines[i]):
+                return [*lines[:i], upd, *lines[i + 1 :]] if (upd := _merge_auto_track_line(lines[i], norm, neg_expr)) else None
         return [*lines[: snap + 1], f"auto-track = '{neg_expr}'", *lines[snap + 1 :]]
 
     return _locked_update_lines(jj_repo_dir / "config.toml", jj_repo_dir / ".config.lock", _merge)
@@ -219,10 +235,9 @@ def _prepare_vcs_layout(
 
 
 def install_safety_hooks(
-    *, worktree: Path, unit: Mapping[str, Any], plan: Mapping[str, Any], kind: str,
-    no_sandbox: bool = False, platform_name: str | None = None,
-    runner: CmdRunnerFn | None = None, sandbox_exec_exists: Callable[[str], bool] | None = None,
-    vcs_mode: str = "auto", vcs_runner: CmdRunnerFn | None = None,
+    *, worktree: Path, unit: Mapping[str, Any], plan: Mapping[str, Any], kind: str, no_sandbox: bool = False,
+    platform_name: str | None = None, runner: CmdRunnerFn | None = None,
+    sandbox_exec_exists: Callable[[str], bool] | None = None, vcs_mode: str = "auto", vcs_runner: CmdRunnerFn | None = None,
 ) -> dict[str, Any]:
     """Install policy outside worktree, configure dialect hook, update excludes, and probe OS sandbox."""
     resolved_vcs, primary_repo, git_dir, jj_dir, linked, extra_paths, note = _prepare_vcs_layout(worktree, vcs_mode, vcs_runner)
@@ -282,13 +297,11 @@ def _create_worktree(
 
 
 def init_worktree(
-    *, plan_path: Path, unit_id: str, worktree: Path, branch: str,
-    base: str | None = None, kind: str | None = None, use_herdr_worktree: bool = False,
-    no_sandbox: bool = False, decisions_path: Path | None = None, state_path: Path | None = None,
-    env: Mapping[str, str] | None = None, platform_name: str | None = None,
-    herdr_runner: CmdRunnerFn | None = None, sandbox_runner: CmdRunnerFn | None = None,
-    sandbox_exec_exists: Callable[[str], bool] | None = None,
-    vcs_mode: str = "auto", vcs_runner: CmdRunnerFn | None = None,
+    *, plan_path: Path, unit_id: str, worktree: Path, branch: str, base: str | None = None,
+    kind: str | None = None, use_herdr_worktree: bool = False, no_sandbox: bool = False,
+    decisions_path: Path | None = None, state_path: Path | None = None, env: Mapping[str, str] | None = None,
+    platform_name: str | None = None, herdr_runner: CmdRunnerFn | None = None, sandbox_runner: CmdRunnerFn | None = None,
+    sandbox_exec_exists: Callable[[str], bool] | None = None, vcs_mode: str = "auto", vcs_runner: CmdRunnerFn | None = None,
 ) -> dict[str, Any]:
     """Create workspace (git/jj/Herdr), install Safety 2.0 hooks/sandbox, and log audit events."""
     env_map, plan = (os.environ if env is None else env), _read_json_optional(plan_path)
@@ -304,14 +317,12 @@ def init_worktree(
     resolved_kind = str(kind or unit.get("kind") or plan.get("defaultKind") or "agy").strip()
 
     wt_method, warnings = _create_worktree(
-        repo_root=repo_root, worktree=worktree, branch=clean_branch, base_branch=base_branch,
-        vcs_mode=resolved_vcs, use_herdr=use_herdr_worktree, env_map=env_map,
-        herdr_runner=herdr_runner, vcs_runner=vcs_runner,
+        repo_root=repo_root, worktree=worktree, branch=clean_branch, base_branch=base_branch, vcs_mode=resolved_vcs,
+        use_herdr=use_herdr_worktree, env_map=env_map, herdr_runner=herdr_runner, vcs_runner=vcs_runner,
     )
     safety = install_safety_hooks(
-        worktree=worktree, unit=unit, plan=plan, kind=resolved_kind, no_sandbox=no_sandbox,
-        platform_name=platform_name, runner=sandbox_runner, sandbox_exec_exists=sandbox_exec_exists,
-        vcs_mode=resolved_vcs, vcs_runner=vcs_runner,
+        worktree=worktree, unit=unit, plan=plan, kind=resolved_kind, no_sandbox=no_sandbox, platform_name=platform_name,
+        runner=sandbox_runner, sandbox_exec_exists=sandbox_exec_exists, vcs_mode=resolved_vcs, vcs_runner=vcs_runner,
     )
     warnings.extend(safety["warnings"])
     wt_real, orch_root = os.path.realpath(str(worktree)), Path(safety["primaryRepo"]) / ".orchestrator"
@@ -331,8 +342,7 @@ def init_worktree(
     )
     return {
         "ok": True, "unitId": unit_id, "kind": resolved_kind, "vcsMode": resolved_vcs, "branch": clean_branch,
-        "baseBranch": base_branch, "worktree": wt_real, "worktreeMethod": wt_method,
-        "gitCommonDir": safety["gitCommonDir"], "jjRepoDir": safety["jjRepoDir"], "policyPath": safety["policyPath"],
-        "hookPath": safety["hookPath"], "hookSupport": safety["hookSupport"], "safetyTier": safety["safetyTier"],
-        "sandbox": safety["sandbox"], "warnings": warnings,
+        "baseBranch": base_branch, "worktree": wt_real, "worktreeMethod": wt_method, "gitCommonDir": safety["gitCommonDir"],
+        "jjRepoDir": safety["jjRepoDir"], "policyPath": safety["policyPath"], "hookPath": safety["hookPath"],
+        "hookSupport": safety["hookSupport"], "safetyTier": safety["safetyTier"], "sandbox": safety["sandbox"], "warnings": warnings,
     }

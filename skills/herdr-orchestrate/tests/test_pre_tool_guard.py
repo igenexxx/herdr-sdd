@@ -523,12 +523,25 @@ class PreToolGuardTest(unittest.TestCase):
                     ("jj operation abandon", "FORBIDDEN_SHELL_CMD"),
                     ("jj --config user.name=Bot --color never undo", "FORBIDDEN_SHELL_CMD"),
                     ("jj --config-file /tmp/c.toml abandon", "FORBIDDEN_SHELL_CMD"),
+                    ("jj --config-toml 'ui.color=\"never\"' git push", "FORBIDDEN_SHELL_CMD"),
+                    ("jj --config-toml 'ui.color=\"never\"' op restore deadbeef", "FORBIDDEN_SHELL_CMD"),
+                    ("jj --config 'aliases.p=[\"git\",\"push\"]' p", "FORBIDDEN_SHELL_CMD"),
+                    ("jj --config='ALIASES.p=[\"git\",\"push\"]' p", "FORBIDDEN_SHELL_CMD"),
+                    ("jj --config-toml 'aliases.p=[\"git\",\"push\"]' p", "FORBIDDEN_SHELL_CMD"),
+                    ("jj --config-toml='aliases.p=[\"git\",\"push\"]' p", "FORBIDDEN_SHELL_CMD"),
+                    ("jj --config-file /tmp/a.toml p", "FORBIDDEN_SHELL_CMD"),
+                    ("jj --config-file=/tmp/a.toml status", "FORBIDDEN_SHELL_CMD"),
+                    ("jj op revert", "FORBIDDEN_SHELL_CMD"),
+                    ("jj op revert deadbeef", "FORBIDDEN_SHELL_CMD"),
+                    ("jj operation revert", "FORBIDDEN_SHELL_CMD"),
+                    ("jj --config-toml 'ui.color=\"never\"' operation revert deadbeef", "FORBIDDEN_SHELL_CMD"),
                     ("jj restore", "FORBIDDEN_SHELL_CMD"),
                     ("jj workspace add ../wt2 --name u03", "FORBIDDEN_SHELL_CMD"),
                     ("jj workspace forget u02", "FORBIDDEN_SHELL_CMD"),
                     ("jj workspace rename newname", "FORBIDDEN_SHELL_CMD"),
                     ("(jj git push)", "FORBIDDEN_SHELL_CMD"),
                     ('bash -c "jj op restore deadbeef"', "FORBIDDEN_SHELL_CMD"),
+                    ('bash -c "jj op revert deadbeef"', "FORBIDDEN_SHELL_CMD"),
                     ("timeout 5 jj undo", "FORBIDDEN_SHELL_CMD"),
                     ("sudo -u root jj workspace forget u02", "FORBIDDEN_SHELL_CMD"),
                     ('jj commit -m "$(jj git push)"', "FORBIDDEN_SHELL_CMD"),
@@ -543,17 +556,36 @@ class PreToolGuardTest(unittest.TestCase):
                 for safe_cmd in (
                     "jj status",
                     "jj -R /tmp/wt diff --summary",
+                    "jj --config-toml 'ui.color=\"never\"' status",
+                    "jj --config 'ui.color=\"never\"' log -n 5",
                     "jj log -n 5",
                     "jj new",
                     "jj workspace list",
                     "jj op log --limit 1",
                     "jj git fetch",
+                    'jj commit -m "fix aliases --config-file"',
                     'jj describe -m "docs: block jj git push, jj op restore, .jj/repo, and .env"',
                     "jj commit -m 'mentions $(jj git push) in single-quoted prose'",
                 ):
                     with self.subTest(dialect=dialect, jj_allowed=safe_cmd):
                         payload = _make_payload(dialect, sh_tool, {c_key: safe_cmd}, stringify_copilot=str_args)
                         self._assert_allowed(_run_guard_cli(super_pol, dialect, payload), dialect)
+
+            # Verify exact reason string for --config aliases / --config-file policy rejections
+            expected_msg = "jj --config aliases / --config-file overrides are blocked for autonomous workers"
+            for alias_cmd in (
+                "jj --config 'aliases.p=[\"git\",\"push\"]' p",
+                "jj --config-toml='aliases.p=[\"git\",\"push\"]' p",
+                "jj --config-file /tmp/a.toml p",
+                "jj status --config-file=/tmp/a.toml",
+                'jj commit -m "ok" --config-file /tmp/a.toml',
+            ):
+                with self.subTest(exact_reason=alias_cmd):
+                    self.assertEqual(ptg.check_shell_command(alias_cmd, str(wt)), ("FORBIDDEN_SHELL_CMD", expected_msg))
+
+            # Double-dash separator protects positional filename arguments from config flag blocking
+            self.assertIsNone(ptg.check_shell_command("jj diff -- --config-file", str(wt)))
+            self.assertIsNone(ptg.check_shell_command('jj --config-toml \'ui.color="never"\' commit -m "fix aliases --config-file"', str(wt)))
 
 
 if __name__ == "__main__":

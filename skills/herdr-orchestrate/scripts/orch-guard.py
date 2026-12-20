@@ -84,7 +84,7 @@ def hydrate_state(
         hydrated = [_merge_plan_unit(pu, existing.get(str(pu["id"]), {})) for pu in plan["units"] if isinstance(pu, Mapping) and pu.get("id")]
         kind = default_kind or state.get("defaultKind") or plan.get("defaultKind")
         merged_blocked = merge_blocked_kinds(state.get("blockedKinds"), blocked_kinds)
-        plan_fallbacks = list(plan["fallbackKinds"]) if "fallbackKinds" in plan else list(state.get("fallbackKinds", []))
+        plan_fallbacks = list(plan["fallbackKinds"]) if "fallbackKinds" in plan else list(state.get("fallbackKinds") or (cfg.get("defaultFallbackKinds", []) if cfg else []))
         vcs_mode = str(plan["vcsMode"]) if "vcsMode" in plan else str(state.get("vcsMode", "auto"))
         failover_events: list[dict[str, Any]] = []
         if resolve_models and cfg is not None:

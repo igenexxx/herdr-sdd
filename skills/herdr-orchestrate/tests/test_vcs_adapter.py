@@ -96,6 +96,18 @@ _FAKE_JJ_SHIM = textwrap.dedent(r"""
             dst.parent.mkdir(parents=True, exist_ok=True)
             dst.write_text(content, encoding="utf-8")
 
+    def ancestors(st, start_cids):
+        seen, stack = set(), [c for c in start_cids if c in st["commits"]]
+        while stack:
+            cid = stack.pop()
+            if cid in seen:
+                continue
+            seen.add(cid)
+            p = st["commits"][cid].get("parent")
+            if p and p in st["commits"]:
+                stack.append(p)
+        return seen
+
     def ws_for_path(st, wt: Path):
         real = os.path.realpath(str(wt))
         for name, info in st["workspaces"].items():
@@ -172,7 +184,7 @@ _FAKE_JJ_SHIM = textwrap.dedent(r"""
             if "~ ::@" in rev:
                 base = rev.split("~ ::@", 1)[0].strip().strip('"')
                 base_cid = st["bookmarks"].get(base, base)
-                if ws["base"] != base_cid:
+                if base_cid not in ancestors(st, [ws["at"]]):
                     print(base_cid)
             elif "& conflict()" in rev:
                 cids = list(ws.get("conflict_commits", []))
@@ -183,12 +195,27 @@ _FAKE_JJ_SHIM = textwrap.dedent(r"""
             elif rev == "@-":
                 print(ws["base"])
             elif "..@" in rev:
-                target = rev.split("..@", 1)[0].strip().strip('"')
+                target = rev.split("..@", 1)[0].strip().lstrip("(").strip().strip('"')
                 target_cid = st["bookmarks"].get(target, target)
-                if ws["at"] != target_cid:
-                    for cid in ws.get("local_commits", [ws["at"]]):
-                        if cid != target_cid:
-                            print(cid)
+                target_anc = ancestors(st, [target_cid])
+                desc, cur = [], ws["at"]
+                while cur and cur in st["commits"] and cur not in target_anc:
+                    desc.append(cur)
+                    cur = st["commits"][cur].get("parent")
+                if "~ ::(" in rev:
+                    prot_roots = []
+                    if "immutable()" in rev:
+                        prot_roots.extend(st.get("immutable", []))
+                    if "bookmarks()" in rev:
+                        prot_roots.extend(st.get("bookmarks", {}).values())
+                    if "remote_bookmarks()" in rev:
+                        prot_roots.extend(st.get("remote_bookmarks", {}).values())
+                    if "working_copies() ~ @" in rev:
+                        prot_roots.extend(info["at"] for n, info in st["workspaces"].items() if n != ws_name)
+                    protected = ancestors(st, prot_roots)
+                    desc = [cid for cid in desc if cid not in protected]
+                for cid in desc:
+                    print(cid)
             else:
                 target = rev.strip().strip('"')
                 cid = st["bookmarks"].get(target, target)
@@ -269,7 +296,13 @@ _FAKE_JJ_SHIM = textwrap.dedent(r"""
 
         if cmd == "file" and argv[1] == "show":
             rev = argv[argv.index("-r") + 1].strip('"')
-            path = argv[-1]
+            if "--" in argv:
+                path = argv[argv.index("--") + 1]
+            else:
+                path = argv[-1]
+                if path.startswith("-"):
+                    print(f"Unexpected flag: {path}", file=sys.stderr)
+                    sys.exit(2)
             cid = st["bookmarks"].get(rev, rev)
             content = st["commits"][cid]["files"].get(path)
             if content is None:
@@ -648,7 +681,10 @@ class VcsAdapterTest(unittest.TestCase):
             adapter.rebase(wt1, "main")
             self.assertTrue(adapter.is_rebased(wt1, "main"))
 
-            # 5) Workspace-isolated rollback resets wt1 to base commit WITHOUT disturbing sibling wt2!
+            # 5) Workspace-isolated rollback after rebase onto new main (c0 -> c1_main -> c2_wt)
+            #    MUST abandon ONLY c2_wt, leaving c1_main (main bookmark) and sibling wt2 intact!
+            fake_before_iso = json.loads((jj_repo / "fake_state.json").read_text(encoding="utf-8"))
+            wt1_commit_before_rb = fake_before_iso["workspaces"]["slice3/u01"]["at"]
             rb_iso = subprocess.run(
                 [
                     sys.executable, str(ORCH_GUARD_SCRIPT), "vcs-rollback",
@@ -665,7 +701,19 @@ class VcsAdapterTest(unittest.TestCase):
             # Sibling wt2 MUST still have its edit!
             self.assertEqual((wt2 / "src" / "u02" / "core.py").read_text(encoding="utf-8"), "y = 2\n")
             fake_after_iso = json.loads((jj_repo / "fake_state.json").read_text(encoding="utf-8"))
-            self.assertTrue(fake_after_iso["abandoned"])
+            self.assertEqual(fake_after_iso["abandoned"], [wt1_commit_before_rb])
+            self.assertIn("bbbb22220000", fake_after_iso["commits"])
+            self.assertNotIn("bbbb22220000", fake_after_iso["abandoned"])
+            expected_rev = '("aaaa11110000"..@) ~ ::(immutable() | bookmarks() | remote_bookmarks() | (working_copies() ~ @))'
+            self.assertTrue(
+                any(entry[:2] == ["log", "--no-graph"] and expected_rev in entry for entry in fake_after_iso["log"]),
+                fake_after_iso["log"],
+            )
+            # Also verify _show_del passed "--" before path during step 3 rename synthesis
+            self.assertTrue(
+                any(entry[:2] == ["file", "show"] and "--" in entry and entry[entry.index("--") + 1] == "tests/test_old.py" for entry in fake_after_iso["log"]),
+                fake_after_iso["log"],
+            )
 
             # 6) Explicit --global-op REFUSED when sibling unit u02 is active in state.json!
             state_path.parent.mkdir(parents=True, exist_ok=True)
@@ -718,6 +766,68 @@ class VcsAdapterTest(unittest.TestCase):
             # 8) remove_workspace forgets and deletes wt1 safely
             adapter.remove_workspace(repo, wt1, "slice3/u01")
             self.assertFalse(wt1.exists())
+
+    def test_jj_resolve_missing_repo_dir_show_del_separator_and_rollback_protects_shared_ancestors(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            # 1) Primary workspace with .jj/ directory but missing .jj/repo directory -> VcsError
+            primary_broken = root / "primary_broken"
+            (primary_broken / ".jj").mkdir(parents=True)
+            with self.assertRaises(vcs_adapter.VcsError) as ctx_pri:
+                vcs_adapter.resolve_jj_repo_dir(primary_broken)
+            self.assertIn("Missing .jj/repo directory", str(ctx_pri.exception))
+
+            # 2) Secondary workspace with .jj/repo pointer targeting nonexistent directory -> VcsError
+            sec_broken = root / "sec_broken"
+            (sec_broken / ".jj").mkdir(parents=True)
+            (sec_broken / ".jj" / "repo").write_text(str(root / "ghost" / ".jj" / "repo") + "\n", encoding="utf-8")
+            with self.assertRaises(vcs_adapter.VcsError) as ctx_sec:
+                vcs_adapter.resolve_jj_repo_dir(sec_broken)
+            self.assertIn("Missing .jj/repo directory", str(ctx_sec.exception))
+
+            # 3) _show_del passes "--" before path even for dash-prefixed filenames
+            seen_cmds: list[list[str]] = []
+
+            def capture_runner(cmd: list[str], _t: float, _c: str | None) -> tuple[int, str, str]:
+                seen_cmds.append(cmd)
+                return (0, "def test_dash():\n    assert True\n", "")
+
+            unit_adapter = vcs_adapter.JjVcsAdapter(runner=capture_runner)
+            diff_out = unit_adapter._show_del(root, "main", "-weird_test.py")
+            self.assertIn("--- a/-weird_test.py", diff_out)
+            self.assertEqual(seen_cmds[0], ["jj", "-R", str(root), "file", "show", "-r", '"main"', "--", "-weird_test.py"])
+
+            # 4) Rebase chain c0 -> c1_main -> c2_sibling_shared -> c3_wt: rollback protects both main & sibling/immutable commits
+            repo, jj_repo, _env = _create_fake_jj_env(root, {"src/a.py": "v = 0\n"})
+            wt1, wt2 = root / "wt1", root / "wt2"
+            shim_adapter = vcs_adapter.JjVcsAdapter(
+                runner=lambda cmd, t, cwd: vcs_adapter.exec_vcs_cmd(
+                    [str(root / "bin" / "jj") if cmd[0] == "jj" else cmd[0], *cmd[1:]], timeout=t, cwd=cwd,
+                ),
+            )
+            shim_adapter.create_workspace(repo, wt1, "u01", "main")
+            shim_adapter.create_workspace(repo, wt2, "u02", "main")
+
+            # Construct c0 (aaaa11110000) -> c1_main -> c_sib_shared (parent of wt2) -> c2_wt (wt1)
+            st = json.loads((jj_repo / "fake_state.json").read_text(encoding="utf-8"))
+            c0 = "aaaa11110000"
+            c1_main = "1111bbbb0000"
+            c_sib = "2222cccc0000"
+            c2_wt = st["workspaces"]["u01"]["at"]
+            st["commits"][c1_main] = {"parent": c0, "files": {"src/a.py": "v = 1\n"}, "conflict": False}
+            st["commits"][c_sib] = {"parent": c1_main, "files": {"src/a.py": "v = 1\n"}, "conflict": False}
+            st["bookmarks"]["main"] = c1_main
+            st["commits"][st["workspaces"]["u02"]["at"]]["parent"] = c_sib
+            st["commits"][c2_wt]["parent"] = c_sib
+            (jj_repo / "fake_state.json").write_text(json.dumps(st, indent=2), encoding="utf-8")
+
+            res = shim_adapter.rollback(wt1, c0)
+            self.assertTrue(res["ok"])
+            st_after = json.loads((jj_repo / "fake_state.json").read_text(encoding="utf-8"))
+            self.assertEqual(st_after["abandoned"], [c2_wt])
+            self.assertIn(c1_main, st_after["commits"])
+            self.assertIn(c_sib, st_after["commits"])
+            self.assertNotIn(c2_wt, st_after["commits"])
 
 
 if __name__ == "__main__":

@@ -442,6 +442,83 @@ class SafetyHooksTest(unittest.TestCase):
             self.assertTrue((coloc / ".git" / "info" / "exclude").is_file())
             self.assertTrue((coloc_jj_repo / "config.toml").is_file())
 
+    def test_ensure_jj_excludes_toml_safety_dotted_keys_and_triple_quoted_strings(self) -> None:
+        def parse_toml(raw: str) -> dict[str, Any] | None:
+            if sys.version_info >= (3, 11):
+                import tomllib
+
+                return tomllib.loads(raw)
+            return None
+
+        # _AUTO_TRACK_RE MUST reject triple-quoted basic and literal strings
+        for triple_line in (
+            'auto-track = """',
+            "auto-track = '''",
+            'auto-track = """all()"""',
+            "auto-track = '''all()'''",
+            'snapshot.auto-track = """',
+            "snapshot.auto-track = '''all()'''",
+        ):
+            with self.subTest(rejected_triple=triple_line):
+                self.assertIsNone(safety_hooks._AUTO_TRACK_RE.match(triple_line))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            jj_repo = Path(tmp) / ".jj" / "repo"
+            jj_repo.mkdir(parents=True)
+            cfg = jj_repo / "config.toml"
+
+            # 1) Top-level single-line dotted key snapshot.auto-track updates in place without adding [snapshot]
+            for label, initial, expected_sub in (
+                ("single_quoted_dotted", "snapshot.auto-track = 'glob:\"*.rs\"'\n\n[user]\nname = \"Dev\"\n", 'glob:"*.rs"'),
+                ("double_quoted_dotted", 'snapshot.auto-track = "glob:\'*.rs\'" # keep\n\n[user]\nname = "Dev"\n', "glob:'*.rs'"),
+            ):
+                with self.subTest(case=label):
+                    cfg.write_text(initial, encoding="utf-8")
+                    safety_hooks.ensure_jj_excludes(jj_repo)
+                    out = cfg.read_text(encoding="utf-8")
+                    self.assertNotIn("[snapshot]", out)
+                    self.assertEqual(out.count("auto-track"), 1)
+                    self.assertIn(expected_sub, out)
+                    for entry in safety_hooks.EXCLUDE_ENTRIES:
+                        self.assertIn(entry.rstrip("/"), out)
+                    if (parsed := parse_toml(out)) is not None:
+                        self.assertEqual(parsed["user"]["name"], "Dev")
+                        self.assertIn(expected_sub, parsed["snapshot"]["auto-track"])
+                        self.assertIn(".agents/hooks.json", parsed["snapshot"]["auto-track"])
+                    # Idempotent on second call
+                    safety_hooks.ensure_jj_excludes(jj_repo)
+                    self.assertEqual(cfg.read_text(encoding="utf-8"), out)
+
+            # 2) Top-level dotted sibling key (snapshot.max-new-file-size) inserts dotted snapshot.auto-track, never [snapshot]
+            cfg.write_text('snapshot.max-new-file-size = 1048576\n\n[user]\nname = "Dev"\n', encoding="utf-8")
+            safety_hooks.ensure_jj_excludes(jj_repo)
+            out_sibling = cfg.read_text(encoding="utf-8")
+            self.assertNotIn("[snapshot]", out_sibling)
+            self.assertIn("snapshot.auto-track = ", out_sibling)
+            if (parsed := parse_toml(out_sibling)) is not None:
+                self.assertEqual(parsed["snapshot"]["max-new-file-size"], 1048576)
+                self.assertIn(".agents/hooks.json", parsed["snapshot"]["auto-track"])
+
+            # 3) Multiline & single-line triple-quoted auto-track (inside [snapshot] or top-level dotted) and inline table
+            #    MUST NOT be corrupted or receive a duplicate auto-track key or duplicate [snapshot] section!
+            untouched_cases = (
+                ("table_multiline_dq", '[snapshot]\nauto-track = """\nglob:"*.rs"\n"""\n'),
+                ("table_multiline_sq", "[snapshot]\nauto-track = '''\nglob:\"*.rs\"\n'''\n"),
+                ("table_singleline_dq", '[snapshot]\nauto-track = """all()"""\n'),
+                ("table_singleline_sq", "[snapshot]\nauto-track = '''all()'''\n"),
+                ("dotted_multiline_dq", 'snapshot.auto-track = """\nglob:"*.rs"\n"""\n'),
+                ("dotted_multiline_sq", "snapshot.auto-track = '''\nglob:\"*.rs\"\n'''\n"),
+                ("inline_table_snapshot", 'snapshot = { max-new-file-size = 1048576 }\n'),
+            )
+            for label, initial in untouched_cases:
+                with self.subTest(untouched=label):
+                    cfg.write_text(initial, encoding="utf-8")
+                    safety_hooks.ensure_jj_excludes(jj_repo)
+                    out = cfg.read_text(encoding="utf-8")
+                    self.assertEqual(out, initial)
+                    if (parsed := parse_toml(out)) is not None:
+                        self.assertIn("snapshot", parsed)
+
 
 if __name__ == "__main__":
     unittest.main()

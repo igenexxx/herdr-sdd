@@ -12,11 +12,12 @@ __all__ = ["PathCheckerFn", "check_shell_command", "expand_home"]
 PathCheckerFn = Callable[[str, str], tuple[str, str] | None]
 
 _GIT_VAL_FLAGS = frozenset({"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env", "--exec-path"})
-_JJ_VAL_FLAGS = frozenset({"-R", "--repository", "--at-op", "--at-operation", "--config", "--config-file", "--color"})
+_JJ_VAL_FLAGS = frozenset({"-R", "--repository", "--at-op", "--at-operation", "--config", "--config-toml", "--config-file", "--color"})
 _JJ_BLOCKED_SINGLES = frozenset({"undo", "abandon", "restore"})
 _JJ_BLOCKED_PAIRS = frozenset({
-    ("git", "push"), ("op", "restore"), ("op", "undo"), ("op", "abandon"), ("operation", "restore"),
-    ("operation", "undo"), ("operation", "abandon"), ("workspace", "add"), ("workspace", "forget"), ("workspace", "rename"),
+    ("git", "push"), ("op", "restore"), ("op", "undo"), ("op", "abandon"), ("op", "revert"),
+    ("operation", "restore"), ("operation", "undo"), ("operation", "abandon"), ("operation", "revert"),
+    ("workspace", "add"), ("workspace", "forget"), ("workspace", "rename"),
 })
 _GH_VAL_FLAGS = frozenset({"-R", "--repo", "-H", "--hostname"})
 _SHELL_EXECUTORS, _SHELL_VAL_FLAGS = frozenset({"sh", "bash", "zsh", "dash"}), frozenset({"-o", "+o"})
@@ -263,6 +264,15 @@ def _extract_nested_script(core: Sequence[str]) -> str | None:
     return None
 
 
+def _has_blocked_jj_config(core: Sequence[str]) -> bool:
+    args = core[1 : core.index("--", 1)] if "--" in core[1:] else core[1:]
+    for i, tok in enumerate(args):
+        val = args[i + 1] if (tok in {"--config", "--config-toml"} and i + 1 < len(args)) else (tok.split("=", 1)[1] if tok.startswith(("--config=", "--config-toml=")) else "")
+        if tok == "--config-file" or tok.startswith("--config-file=") or "aliases" in val.lower():
+            return True
+    return False
+
+
 def _check_cmd_policy(core: Sequence[str]) -> tuple[str, str] | None:
     cmd = os.path.basename(core[0])
     if cmd == "git":
@@ -272,6 +282,8 @@ def _check_cmd_policy(core: Sequence[str]) -> tuple[str, str] | None:
         if sub == "reset" and "--hard" in core[sub_idx + 1 :]:
             return ("FORBIDDEN_SHELL_CMD", "git reset --hard is blocked for autonomous workers")
     elif cmd == "jj":
+        if _has_blocked_jj_config(core):
+            return ("FORBIDDEN_SHELL_CMD", "jj --config aliases / --config-file overrides are blocked for autonomous workers")
         sub, sub_idx = _next_pos(core, _JJ_VAL_FLAGS)
         if sub in _JJ_BLOCKED_SINGLES:
             return ("FORBIDDEN_SHELL_CMD", f"jj {sub} is blocked for autonomous workers")

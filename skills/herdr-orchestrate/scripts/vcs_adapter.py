@@ -81,10 +81,13 @@ def resolve_jj_repo_dir(worktree: Path) -> tuple[Path, Path, bool]:
         if not raw:
             raise VcsError(f"Empty .jj/repo pointer file in {worktree}")
         jj_repo = Path(os.path.realpath(str(Path(raw) if Path(raw).is_absolute() else (jj_dir / raw))))
-        primary = jj_repo.parent.parent if (jj_repo.name == "repo" and jj_repo.parent.name == ".jj") else jj_repo.parent
-        return (primary, jj_repo, True)
-    real_jj = Path(os.path.realpath(str(jj_dir)))
-    return (real_jj.parent, real_jj / "repo", False)
+        primary, secondary = (jj_repo.parent.parent if (jj_repo.name == "repo" and jj_repo.parent.name == ".jj") else jj_repo.parent), True
+    else:
+        real_jj = Path(os.path.realpath(str(jj_dir)))
+        primary, jj_repo, secondary = real_jj.parent, real_jj / "repo", False
+    if not jj_repo.is_dir():
+        raise VcsError(f"Missing .jj/repo directory: {jj_repo}")
+    return (primary, jj_repo, secondary)
 
 
 def resolve_git_common_dir(worktree: Path, *, runner: VcsRunnerFn | None = None) -> Path:
@@ -284,7 +287,7 @@ class JjVcsAdapter(_BaseAdapter):
         return list(dict.fromkeys(paths)) if paths else [f"conflict:{cid}" for cid in commits]
 
     def _show_del(self, wt: Path, base: str, path: str) -> str:
-        frc, fout, _ = exec_vcs_cmd(self._cmd(wt, ["file", "show", "-r", f'"{base}"', path]), runner=self._runner)
+        frc, fout, _ = exec_vcs_cmd(self._cmd(wt, ["file", "show", "-r", f'"{base}"', "--", path]), runner=self._runner)
         return _synth_del_diff(path, fout) if (frc == 0 and fout) else ""
 
     def unified_diff(self, wt: Path, base: str, files: Sequence[str]) -> str:
@@ -321,7 +324,8 @@ class JjVcsAdapter(_BaseAdapter):
         t = validate_vcs_ref(target, label="target commit")
         if not self._ok(self._cmd(wt, ["log", "--no-graph", "-r", f'"{t}"', "-T", "commit_id"]), "jj verify target").strip():
             raise VcsError(f"Unknown jj target commit: {t!r}")
-        local = self._ok(self._cmd(wt, ["log", "--no-graph", "-r", f'"{t}"..@', "-T", 'commit_id ++ "\\n"']), "jj local descendants").split()
+        rev = f'("{t}"..@) ~ ::(immutable() | bookmarks() | remote_bookmarks() | (working_copies() ~ @))'
+        local = self._ok(self._cmd(wt, ["log", "--no-graph", "-r", rev, "-T", 'commit_id ++ "\\n"']), "jj local descendants").split()
         self._ok(self._cmd(wt, ["new", f'"{t}"']), "jj new")
         if local:
             self._ok(self._cmd(wt, ["abandon", *local]), "jj abandon")
