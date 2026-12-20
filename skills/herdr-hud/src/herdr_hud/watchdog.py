@@ -155,9 +155,9 @@ class MarathonWatchdog:
                 self._unit_progress[uid] = UnitProgress(rev, gfp, now, now)
                 continue
             last_act = now if (rev != prev.revision or gfp != prev.git_fp) else prev.last_activity_at
-            last_git = now if (gfp != prev.git_fp or not wt) else prev.last_git_change_at
+            last_git = now if (gfp != prev.git_fp or not wt or not gfp) else prev.last_git_change_at
             self._unit_progress[uid] = UnitProgress(rev, gfp, last_act, last_git)
-            if (now - last_act) >= stall_sec or (wt and (now - last_git) >= stall_sec * 2):
+            if (now - last_act) >= stall_sec or (wt and gfp and (now - last_git) >= stall_sec * 2):
                 return uid, pane_id
         return "", ""
 

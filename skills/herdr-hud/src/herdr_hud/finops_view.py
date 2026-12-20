@@ -313,7 +313,10 @@ def build_budget_prompt(ev: Mapping[str, Any]) -> str:
 
 def build_failover_prompt(target: str, failed_kind: str, fallback_kind: str) -> str:
     """Build Lead wakeup prompt instructing cross-provider quota failover."""
+    safe_target = sanitize_label(target, max_len=32) or "?"
+    safe_failed = sanitize_label(failed_kind, max_len=32) or "?"
+    safe_fallback = sanitize_label(fallback_kind, max_len=32) or "?"
     return (
-        f"[watchdog] Worker {target} ({failed_kind}) hit 429 quota limit. "
-        f"Run orch-guard.py resolve-models --blocked-kind {failed_kind} to failover to {fallback_kind} and relaunch queued units."
+        f"[watchdog] Worker {safe_target} ({safe_failed}) hit 429 quota limit. "
+        f"Run orch-guard.py resolve-models --blocked-kind {safe_failed} to failover to {safe_fallback} and relaunch queued units."
     )

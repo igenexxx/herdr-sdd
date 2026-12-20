@@ -4,14 +4,17 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import tempfile
 import unittest
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 from herdr_hud.ansi import strip_ansi
 from herdr_hud.config import HudConfigurationError, default_config_path, load_config
+from herdr_hud.finops_view import build_failover_prompt
 from herdr_hud.herdr_client import HerdrCommandError, PaneRect
 from herdr_hud.sdd import (
     _format_unit_row,
@@ -20,7 +23,7 @@ from herdr_hud.sdd import (
     render_sdd_dashboard,
 )
 from herdr_hud.watchdog import MarathonWatchdog, lead_is_wakeable
-from herdr_hud.watchdog_filters import filter_non_diff_lines
+from herdr_hud.watchdog_filters import default_git_fingerprint, filter_non_diff_lines
 
 
 class FakeWatchHerdr:
@@ -955,6 +958,164 @@ class SddAndWatchdogTest(unittest.TestCase):
             wd = json.loads((session_dir / "state.json").read_text(encoding="utf-8"))["watchdog"]
             self.assertEqual(wd["status"], "quota_cooldown")
             self.assertEqual(wd["target"], "w9:p1")
+
+    def test_default_git_fingerprint_pure_jj_workspace_and_unreadable_vcs(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            # Plain non-VCS directory (no .git, no .jj): git rev-parse HEAD returns non-zero -> ""
+            plain_dir = root / "not-a-repo"
+            plain_dir.mkdir()
+            self.assertEqual(default_git_fingerprint(str(plain_dir)), "")
+            self.assertEqual(default_git_fingerprint(""), "")
+            self.assertEqual(default_git_fingerprint(str(root / "missing")), "")
+
+            # Pure .jj workspace without .git
+            jj_wt = root / "jj-only"
+            checkout = jj_wt / ".jj" / "working_copy" / "checkout"
+            checkout.parent.mkdir(parents=True)
+            checkout.write_bytes(b"state-v1")
+
+            seen_cmds: list[list[str]] = []
+
+            def _fake_jj_ok(cmd: list[str], **_kw: Any) -> subprocess.CompletedProcess[str]:
+                seen_cmds.append(cmd)
+                return subprocess.CompletedProcess(cmd, 0, stdout="deadbeef0001\n", stderr="")
+
+            with mock.patch("herdr_hud.watchdog_filters.subprocess.run", side_effect=_fake_jj_ok):
+                fp1 = default_git_fingerprint(str(jj_wt))
+            self.assertEqual(len(fp1), 12)
+            self.assertEqual(
+                seen_cmds[-1],
+                ["jj", "-R", str(jj_wt), "--ignore-working-copy", "log", "--no-graph", "-r", "@", "-T", "commit_id"],
+            )
+
+            # Updating @ commit_id changes fingerprint
+            with mock.patch(
+                "herdr_hud.watchdog_filters.subprocess.run",
+                return_value=subprocess.CompletedProcess(["jj"], 0, stdout="deadbeef0002\n", stderr=""),
+            ):
+                fp2 = default_git_fingerprint(str(jj_wt))
+            self.assertNotEqual(fp1, fp2)
+
+            # Updating .jj/working_copy/checkout size/mtime changes fingerprint even with same commit_id
+            checkout.write_bytes(b"state-v2-longer")
+            st = checkout.stat()
+            os.utime(checkout, ns=(st.st_atime_ns, st.st_mtime_ns + 5_000_000))
+            with mock.patch(
+                "herdr_hud.watchdog_filters.subprocess.run",
+                return_value=subprocess.CompletedProcess(["jj"], 0, stdout="deadbeef0002\n", stderr=""),
+            ):
+                fp3 = default_git_fingerprint(str(jj_wt))
+            self.assertNotEqual(fp2, fp3)
+
+            # When jj CLI is missing, readable checkout metadata still fingerprints; empty .jj returns ""
+            with mock.patch("herdr_hud.watchdog_filters.subprocess.run", side_effect=FileNotFoundError("jj")):
+                fp_checkout_only = default_git_fingerprint(str(jj_wt))
+                self.assertEqual(len(fp_checkout_only), 12)
+
+                empty_jj = root / "empty-jj"
+                (empty_jj / ".jj").mkdir(parents=True)
+                self.assertEqual(default_git_fingerprint(str(empty_jj)), "")
+
+            # Broken git worktree (rev-parse HEAD non-zero or status non-zero) returns ""
+            git_wt = root / "broken-git"
+            git_wt.mkdir()
+            with mock.patch(
+                "herdr_hud.watchdog_filters.subprocess.run",
+                return_value=subprocess.CompletedProcess(["git"], 128, stdout="", stderr="fatal"),
+            ):
+                self.assertEqual(default_git_fingerprint(str(git_wt)), "")
+
+    def test_watchdog_no_false_stall_on_unreadable_vcs_and_tracks_pure_jj_workspace(self) -> None:
+        stall_sec = self.cfg.watchdog.stall_timeout_sec
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            plain_wt = root / "unreadable-vcs"
+            plain_wt.mkdir()
+            session_dir = self._setup_watchdog_env(
+                root,
+                [{"id": "u01", "status": "running", "paneId": "w9:p2", "worktree": str(plain_wt)}],
+            )
+            fake = FakeWatchHerdr()
+            now = [12000.0]
+            dog = MarathonWatchdog(
+                cfg=self.cfg,
+                herdr=fake,
+                session_dir=session_dir,
+                clock=lambda: now[0],
+                git_fingerprint_fn=default_git_fingerprint,
+            )
+
+            # Worker actively streams beyond stall_sec * 2 while VCS fingerprint is "" -> no false stall
+            self.assertEqual(dog.step()["action"], "watching")
+            for _ in range(4):
+                now[0] += stall_sec * 0.75
+                fake.worker_revision += 1
+                self.assertEqual(dog.step()["action"], "watching")
+            self.assertEqual(len(fake.prompts), 0)
+
+            # Genuine stall (no pane revision updates for >= stall_sec) STILL wakes Lead
+            now[0] += stall_sec + 5
+            self.assertEqual(dog.step()["action"], "stall_woke")
+            self.assertEqual(len(fake.prompts), 1)
+
+        # Pure .jj workspace: changing checkout keeps unit alive; frozen non-empty jj fp triggers 2x stall
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            jj_wt = root / "jj-wt"
+            checkout = jj_wt / ".jj" / "working_copy" / "checkout"
+            checkout.parent.mkdir(parents=True)
+            checkout.write_bytes(b"step0")
+            session_dir = self._setup_watchdog_env(
+                root,
+                [{"id": "u02", "status": "running", "paneId": "w9:p2", "worktree": str(jj_wt)}],
+            )
+            fake = FakeWatchHerdr()
+            now = [13000.0]
+            dog = MarathonWatchdog(
+                cfg=self.cfg,
+                herdr=fake,
+                session_dir=session_dir,
+                clock=lambda: now[0],
+                git_fingerprint_fn=default_git_fingerprint,
+            )
+            with mock.patch("herdr_hud.watchdog_filters.subprocess.run", side_effect=FileNotFoundError("jj")):
+                self.assertEqual(dog.step()["action"], "watching")
+                now[0] += stall_sec * 1.5
+                fake.worker_revision += 1
+                checkout.write_bytes(b"step1-updated")
+                st = checkout.stat()
+                os.utime(checkout, ns=(st.st_atime_ns, st.st_mtime_ns + 10_000_000))
+                self.assertEqual(dog.step()["action"], "watching")
+
+                # Freeze checkout while pane keeps spinning beyond 2 * stall_sec -> detected as stall
+                now[0] += stall_sec * 1.2
+                fake.worker_revision += 1
+                self.assertEqual(dog.step()["action"], "watching")
+                now[0] += stall_sec * 1.0
+                fake.worker_revision += 1
+                self.assertEqual(dog.step()["action"], "stall_woke")
+                self.assertEqual(len(fake.prompts), 1)
+
+    def test_build_failover_prompt_strips_ansi_and_control_characters(self) -> None:
+        prompt = build_failover_prompt(
+            "\x1b[31mw9:p2\x1b[0m\r\n",
+            "\x1b[1magy\x07\x00\n",
+            "copilot\x1b]0;title\x07\t",
+        )
+        self.assertNotIn("\x1b", prompt)
+        self.assertNotIn("\r", prompt)
+        self.assertNotIn("\n", prompt)
+        self.assertNotIn("\x07", prompt)
+        self.assertNotIn("\x00", prompt)
+        self.assertNotIn("\t", prompt)
+        self.assertIn("Worker w9:p2 (agy)", prompt)
+        self.assertIn("--blocked-kind agy to failover to copilot", prompt)
+
+        # Length capped at 32 chars and empty/control-only inputs fall back to "?"
+        long_prompt = build_failover_prompt("p" * 50, "\x00\x1b[31m\x1b[0m", "k" * 50)
+        self.assertIn(f"Worker {'p' * 32} (?)", long_prompt)
+        self.assertIn(f"--blocked-kind ? to failover to {'k' * 32}", long_prompt)
 
 
 if __name__ == "__main__":

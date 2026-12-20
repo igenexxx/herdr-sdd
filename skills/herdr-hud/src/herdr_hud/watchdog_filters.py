@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 import subprocess
 from collections.abc import Mapping
@@ -144,14 +145,52 @@ def _parse_quota_cooldown_sec(text: str, *, default_sec: int, max_sec: int) -> i
     return default_sec
 
 
-def default_git_fingerprint(worktree: str) -> str:
-    """Compute a compact SHA-1 fingerprint of HEAD + porcelain status for a worktree."""
-    if not worktree or not Path(worktree).is_dir():
+def _jj_fingerprint(wt_path: Path) -> str:
+    """Compute a compact SHA-1 fingerprint for a Jujutsu (.jj) workspace."""
+    commit_id = ""
+    try:
+        proc = subprocess.run(
+            ["jj", "-R", str(wt_path), "--ignore-working-copy", "log", "--no-graph", "-r", "@", "-T", "commit_id"],
+            capture_output=True, text=True, timeout=0.5, check=False,
+        )
+        if proc.returncode == 0:
+            commit_id = proc.stdout.strip()
+    except (subprocess.TimeoutExpired, OSError):
+        pass
+    checkout_meta = ""
+    checkout_path = wt_path / ".jj" / "working_copy" / "checkout"
+    try:
+        if checkout_path.is_file() and os.access(checkout_path, os.R_OK):
+            st = checkout_path.stat()
+            checkout_meta = f"{st.st_mtime_ns}:{st.st_size}"
+    except OSError:
+        pass
+    if not commit_id and not checkout_meta:
         return ""
+    return hashlib.sha1(f"{commit_id}\n{checkout_meta}".encode("utf-8", errors="ignore")).hexdigest()[:12]
+
+
+def default_git_fingerprint(worktree: str) -> str:
+    """Compute a compact SHA-1 fingerprint of HEAD + porcelain status (git) or @ + checkout (jj)."""
+    if not worktree:
+        return ""
+    wt_path = Path(worktree)
+    try:
+        if not wt_path.is_dir():
+            return ""
+        is_jj = (wt_path / ".jj").is_dir()
+    except (OSError, ValueError):
+        return ""
+    if is_jj:
+        return _jj_fingerprint(wt_path)
     try:
         head = subprocess.run(["git", "-C", worktree, "rev-parse", "HEAD"], capture_output=True, text=True, timeout=0.5, check=False)
+        if head.returncode != 0 or not head.stdout.strip():
+            return ""
         stat = subprocess.run(["git", "-C", worktree, "status", "--porcelain"], capture_output=True, text=True, timeout=0.5, check=False)
     except (subprocess.TimeoutExpired, OSError):
+        return ""
+    if stat.returncode != 0:
         return ""
     return hashlib.sha1(f"{head.stdout.strip()}\n{stat.stdout}".encode("utf-8", errors="ignore")).hexdigest()[:12]
 

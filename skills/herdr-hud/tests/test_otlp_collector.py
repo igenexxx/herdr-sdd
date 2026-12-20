@@ -630,6 +630,98 @@ class OtlpCollectorSecurityAndMathTest(unittest.TestCase):
             self.assertEqual(snap["finops"]["total_usd"], 2.34)
             self.assertEqual((sdir / "state.json").read_text(encoding="utf-8"), state_raw)
 
+    def test_cross_provider_failover_claude_to_genai_accumulates_spend(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            sdir = Path(tmp)
+            acc = FinOpsAccumulator(session_dir=sdir, cfg=self.cfg.finops)
+
+            # 1. Unit u01 starts on Claude: token estimate ($0.03) superseded by explicit cost ($0.05)
+            acc.ingest_metrics(
+                _metrics_payload(
+                    unit_id="u01",
+                    metric_name="claude_code.token.usage",
+                    value="10000",
+                    token_type="input",
+                    model="claude-sonnet-4-5-20250929",
+                )
+            )
+            snap_est = acc.snapshot()
+            self.assertAlmostEqual(snap_est["by_unit"]["u01"]["cost_usd"], 0.03, places=6)
+
+            acc.ingest_metrics(
+                _metrics_payload(
+                    unit_id="u01",
+                    metric_name="claude_code.cost.usage",
+                    value=0.05,
+                    as_double=True,
+                )
+            )
+            snap_claude = acc.snapshot()
+            self.assertAlmostEqual(snap_claude["by_unit"]["u01"]["cost_usd"], 0.05, places=6)
+
+            # 2. u01 fails over under the same herdr.unit_id to Gemini exporting gen_ai.client.token.usage
+            # Gemini rates: input $1.25/MTok (100k = $0.125), output $5.00/MTok (10k = $0.05) -> +$0.175
+            acc.ingest_metrics(
+                _metrics_payload(
+                    unit_id="u01",
+                    metric_name="gen_ai.client.token.usage",
+                    value=100_000,
+                    token_type="input",
+                    model="gemini-2.5-pro",
+                    histogram=True,
+                    token_attr_key="gen_ai.token.type",
+                )
+            )
+            acc.ingest_metrics(
+                _metrics_payload(
+                    unit_id="u01",
+                    metric_name="gen_ai.client.token.usage",
+                    value=10_000,
+                    token_type="output",
+                    model="gemini-2.5-pro",
+                    histogram=True,
+                    token_attr_key="gen_ai.token.type",
+                )
+            )
+            snap_failover = acc.snapshot()
+            self.assertAlmostEqual(snap_failover["by_unit"]["u01"]["cost_usd"], 0.225, places=6)
+            self.assertAlmostEqual(snap_failover["total_usd"], 0.225, places=6)
+
+            # 3. Reverse direction on u02: GenAI ($0.125) -> Claude token ($0.03) -> Claude explicit ($0.04)
+            acc.ingest_metrics(
+                _metrics_payload(
+                    unit_id="u02",
+                    metric_name="gen_ai.client.token.usage",
+                    value=100_000,
+                    token_type="input",
+                    model="gemini-2.5-pro",
+                    histogram=True,
+                    token_attr_key="gen_ai.token.type",
+                )
+            )
+            acc.ingest_metrics(
+                _metrics_payload(
+                    unit_id="u02",
+                    metric_name="claude_code.token.usage",
+                    value="10000",
+                    token_type="input",
+                    model="claude-sonnet-4-5-20250929",
+                )
+            )
+            self.assertAlmostEqual(acc.snapshot()["by_unit"]["u02"]["cost_usd"], 0.155, places=6)
+
+            acc.ingest_metrics(
+                _metrics_payload(
+                    unit_id="u02",
+                    metric_name="claude_code.cost.usage",
+                    value=0.04,
+                    as_double=True,
+                )
+            )
+            snap_both = acc.snapshot()
+            self.assertAlmostEqual(snap_both["by_unit"]["u02"]["cost_usd"], 0.165, places=6)
+            self.assertAlmostEqual(snap_both["total_usd"], 0.39, places=6)
+
 
 if __name__ == "__main__":
     unittest.main()

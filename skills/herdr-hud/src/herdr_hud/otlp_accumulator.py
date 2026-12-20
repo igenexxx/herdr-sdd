@@ -89,10 +89,11 @@ class _TokenBucket:
     explicit_cost_usd: float = 0.0
     has_explicit_cost: bool = False
     estimated_cost_usd: float = 0.0
+    genai_cost_usd: float = 0.0
     model: str = ""
 
     def cost_usd(self) -> float:
-        return self.explicit_cost_usd if self.has_explicit_cost else self.estimated_cost_usd
+        return (self.explicit_cost_usd if self.has_explicit_cost else self.estimated_cost_usd) + self.genai_cost_usd
 
 
 @dataclass
@@ -258,7 +259,10 @@ class FinOpsAccumulator:
                 model, input_tokens=toks["input"], output_tokens=toks["output"],
                 cache_read_tokens=toks["cache_read"], cache_creation_tokens=toks["cache_creation"], pricing=self._cfg.pricing_per_mtok,
             )
-            b.estimated_cost_usd += cost_usd
+            if name == "gen_ai.client.token.usage":
+                b.genai_cost_usd += cost_usd
+            else:
+                b.estimated_cost_usd += cost_usd
         if delta <= 0:
             return None
         return _trace_record(
