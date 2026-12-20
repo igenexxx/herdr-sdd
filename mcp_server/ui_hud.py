@@ -105,6 +105,25 @@ def render_hud_app_html(bridge_js: str) -> str:
         return el;
       }}
 
+      function fmtTokens(n) {{
+        if (typeof n !== "number" || !Number.isFinite(n) || n <= 0) {{ return ""; }}
+        if (n >= 1000000) {{ return (n / 1000000).toFixed(1) + "M"; }}
+        if (n >= 1000) {{ return (n / 1000).toFixed(1) + "k"; }}
+        return String(Math.round(n));
+      }}
+
+      function fmtDuration(sec) {{
+        if (typeof sec !== "number" || !Number.isFinite(sec) || sec < 0) {{ return ""; }}
+        const total = Math.floor(sec);
+        if (total < 60) {{ return total + "s"; }}
+        const mins = Math.floor(total / 60);
+        const remSec = total % 60;
+        if (mins < 60) {{ return mins + "m" + String(remSec).padStart(2, "0") + "s"; }}
+        const hrs = Math.floor(mins / 60);
+        const remMin = mins % 60;
+        return hrs + "h" + String(remMin).padStart(2, "0") + "m";
+      }}
+
       function renderDashboard(data) {{
         if (!data || typeof data !== "object") {{ return; }}
         const slug = String(data.changeSlug || "Active Workspace");
@@ -122,7 +141,12 @@ def render_hud_app_html(bridge_js: str) -> str:
         const fin = data.finops && typeof data.finops === "object" ? data.finops : null;
         if (fin && typeof fin.total_usd === "number" && Number.isFinite(fin.total_usd)) {{
           const cachePct = typeof fin.cache_hit_ratio === "number" ? Math.round(fin.cache_hit_ratio * 100) + "% cache" : "n/a";
-          finopsBadge.textContent = "$" + fin.total_usd.toFixed(2) + " (" + cachePct + ")";
+          const totTok = typeof fin.total_tokens === "number" && Number.isFinite(fin.total_tokens)
+            ? fin.total_tokens
+            : (Number(fin.total_input_tokens || 0) + Number(fin.total_output_tokens || 0)
+              + Number(fin.total_cache_read_tokens || 0) + Number(fin.total_cache_creation_tokens || 0));
+          const tokStr = fmtTokens(totTok);
+          finopsBadge.textContent = (tokStr ? ("Σ " + tokStr + " tok · ") : "") + "$" + fin.total_usd.toFixed(2) + " (" + cachePct + ")";
         }} else {{
           finopsBadge.textContent = "FinOps: $0.00";
         }}
@@ -142,10 +166,29 @@ def render_hud_app_html(bridge_js: str) -> str:
           top.appendChild(makeEl("span", "pill " + statusClass(st), st));
           card.appendChild(top);
           card.appendChild(makeEl("div", "unit-title", String(u.title || "")));
+          const durText = (typeof u.durationSec === "number" && Number.isFinite(u.durationSec) && u.durationSec >= 0)
+            ? fmtDuration(u.durationSec)
+            : "";
+          let finText = "";
+          const uFin = fin && fin.by_unit && typeof fin.by_unit === "object" ? fin.by_unit[String(u.id || "")] : null;
+          if (uFin && typeof uFin === "object") {{
+            const uTok = typeof uFin.total_tokens === "number" && Number.isFinite(uFin.total_tokens)
+              ? uFin.total_tokens
+              : (Number(uFin.input_tokens || 0) + Number(uFin.output_tokens || 0)
+                + Number(uFin.cache_read_tokens || 0) + Number(uFin.cache_creation_tokens || 0));
+            const uTokStr = fmtTokens(uTok);
+            const uUsdStr = (typeof uFin.cost_usd === "number" && Number.isFinite(uFin.cost_usd) && uFin.cost_usd > 0)
+              ? ("$" + uFin.cost_usd.toFixed(2))
+              : "";
+            if (uTokStr && uUsdStr) {{ finText = uTokStr + "/" + uUsdStr; }}
+            else {{ finText = uTokStr || uUsdStr; }}
+          }}
           const info = [
             u.role ? ("role=" + String(u.role)) : "",
             u.modelTier ? ("tier=" + String(u.modelTier)) : "",
-            u.machine ? ("@" + String(u.machine)) : ""
+            u.machine ? ("@" + String(u.machine)) : "",
+            durText,
+            finText
           ].filter(Boolean).join(" | ");
           if (info) {{ card.appendChild(makeEl("div", "mono", info)); }}
           unitsGrid.appendChild(card);

@@ -9,11 +9,16 @@ import os
 import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from branch_guard import _read_json_optional
 from harness_probe import _write_json_atomic
+
+_ACTIVE_UNIT_STATUSES = frozenset({"running"})
+_STAGED_RETRY_STATUSES = frozenset({"pending", "briefed"})
+_TERMINAL_UNIT_STATUSES = frozenset({"done", "merged", "failed", "skipped"})
 
 __all__ = [
     "append_event",
@@ -161,15 +166,85 @@ def append_event(
         )
 
 
-def _apply_unit_patch(state: dict[str, Any], uid: str, unit_patch: Mapping[str, Any]) -> None:
+def _parse_iso_ts(raw: Any) -> float | None:
+    """Parse an ISO-8601 UTC timestamp string into epoch seconds, or None if invalid."""
+    if not isinstance(raw, str):
+        return None
+    text = raw.strip()
+    if not text:
+        return None
+    if text.endswith(("Z", "z")):
+        text = text[:-1] + "+00:00"
+    try:
+        dt = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.timestamp()
+
+
+def _stamp_unit_lifecycle(
+    merged: dict[str, Any],
+    had_prior_end: bool,
+    unit_patch: Mapping[str, Any],
+    event_ts: str | None,
+) -> None:
+    """Deterministically stamp startedAt and freeze endedAt/durationSec from event_ts."""
+    if "status" not in unit_patch or _parse_iso_ts(event_ts) is None:
+        return
+    new_status = str(unit_patch.get("status", ""))
+    if new_status in _STAGED_RETRY_STATUSES:
+        if had_prior_end:
+            for key in ("startedAt", "endedAt", "durationSec"):
+                if key not in unit_patch:
+                    merged.pop(key, None)
+    elif new_status in _ACTIVE_UNIT_STATUSES:
+        if had_prior_end:
+            if "startedAt" not in unit_patch:
+                merged["startedAt"] = event_ts
+            if "endedAt" not in unit_patch:
+                merged.pop("endedAt", None)
+            if "durationSec" not in unit_patch:
+                merged.pop("durationSec", None)
+        elif not merged.get("startedAt") and "startedAt" not in unit_patch:
+            merged["startedAt"] = event_ts
+    elif new_status in _TERMINAL_UNIT_STATUSES:
+        if not merged.get("endedAt") and "endedAt" not in unit_patch:
+            merged["endedAt"] = event_ts
+        if "durationSec" not in unit_patch and (
+            merged.get("durationSec") is None or "endedAt" in unit_patch
+        ):
+            start_ep = _parse_iso_ts(merged.get("startedAt"))
+            end_ep = _parse_iso_ts(merged.get("endedAt"))
+            if start_ep is not None and end_ep is not None:
+                merged["durationSec"] = max(0, int(end_ep - start_ep))
+
+
+def _apply_unit_patch(
+    state: dict[str, Any],
+    uid: str,
+    unit_patch: Mapping[str, Any],
+    *,
+    event_ts: str | None = None,
+) -> None:
     raw_units = state.get("units")
     units: list[dict[str, Any]] = [dict(u) for u in raw_units if isinstance(u, Mapping)] if isinstance(raw_units, list) else []
     for idx, unit in enumerate(units):
         if str(unit.get("id", "")) == uid:
-            units[idx] = _deep_merge(unit, unit_patch)
+            had_prior_end = (
+                str(unit.get("status", "")) in _TERMINAL_UNIT_STATUSES
+                or unit.get("endedAt") is not None
+                or unit.get("durationSec") is not None
+            )
+            merged = _deep_merge(unit, unit_patch)
+            _stamp_unit_lifecycle(merged, had_prior_end, unit_patch, event_ts)
+            units[idx] = merged
             state["units"] = units
             return
-    units.append(_deep_merge({"id": uid}, unit_patch))
+    merged = _deep_merge({"id": uid}, unit_patch)
+    _stamp_unit_lifecycle(merged, False, unit_patch, event_ts)
+    units.append(merged)
     state["units"] = units
 
 
@@ -190,7 +265,8 @@ def materialize_state(
         if isinstance(payload.get("unitPatch"), Mapping):
             uid = ev.get("unitId") or payload.get("unitId") or payload["unitPatch"].get("id")
             if uid:
-                _apply_unit_patch(state, str(uid), payload["unitPatch"])
+                ev_ts = ev.get("ts") if isinstance(ev.get("ts"), str) else None
+                _apply_unit_patch(state, str(uid), payload["unitPatch"], event_ts=ev_ts)
         seq = ev.get("seq")
         if isinstance(seq, int) and not isinstance(seq, bool):
             state["lastEventSeq"] = seq

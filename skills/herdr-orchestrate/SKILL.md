@@ -73,7 +73,7 @@ hud_json=$(herdr-hud start --goal "<short delivery title>" --sdd)
 - On `>= 28` rows, splits a `20%` top strip keeping `$HERDR_PANE_ID` below at 100% width; on `< 28` rows, uses native Herdr sidebar mode (`$goal`, `$progress`, `$task`).
 - Save `session_dir`, `hud_pane_id`, `mode`, and `renderer_path` under `state.json` `hud`. **Never close `hud.hudPaneId` until §8 wrap-up.**
 - **Custom HUD First:** when `mode == "top-hud"`, write and smoke-check a fast (`< 200 ms`, `1 Hz`, `$0` tokens) interactive `<session_dir>/render.py` (or `full_render.py`) **before Wave 1** — skip only for `sidebar-only`, tiny 1-unit fixes, or zero-signal tasks (rules in [phase-playbooks.md](references/phase-playbooks.md)).
-- **Optional OTLP FinOps Collector (`cmd:otlp`):** when tracking USD spend or enforcing `budgetUsd`, run `herdr-hud otlp --port 0 --session-dir "$session_dir" --plan <plan.json>` (record `otlpPaneId` in `state.json`), pass `build_otlp_env(endpoint, unit_id)` to workers, and unpause `⚠ BUDGET` after human approval via `herdr-hud update --state-json '{"budget_override_usd": N}'` (see [phase-playbooks.md](references/phase-playbooks.md)).
+- **Embedded OTLP FinOps Collector:** `herdr-hud start` auto-starts the loopback `127.0.0.1` OTLP collector by default (exposing `otlp_endpoint` in JSON output and `<session_dir>/otlp.json`; `--no-otlp` disables; standalone `herdr-hud otlp` is only needed in `sidebar-only` mode). Unpause `⚠ BUDGET` after human approval via `herdr-hud update --state-json '{"budget_override_usd": N}'` (see [phase-playbooks.md](references/phase-playbooks.md)).
 - **Watchdog (`Tier L` / `> 2h`):** run `herdr-hud watch --session-dir "$session_dir"` in `cmd:watchdog` (`watchdogPaneId` excluded from orphan cleanup until §8) for `budget_exceeded` pauses, worker `429` `quota_failover` wakeups, cooldown resume, and stall detection.
 - **Sync:** call `herdr-hud update --phase "<p>" --progress "<n/m>" --worker "<pane_id>=<role>:<unit> <mandate>" --track-tab "<tab_id>"` on every state change (`--clear-worker` on close; `--phase "⚠ APPROVAL: ..."` on human gates; self-heal via `herdr-hud start` if `hud_pane_live == false`).
 
@@ -111,8 +111,10 @@ init_json=$(python3 "$SKILLS_DIR/herdr-orchestrate/scripts/orch-guard.py" init-w
   --plan context/changes/<slug>/plan.json --unit "<unit>" \
   --worktree "<worktree>" --branch "<branch>" [--kind "<kind>"] [--vcs-mode auto|git|jj] [--use-herdr-worktree] [--no-sandbox])
 
-# 2. Label pane, launch with unit.launchFlags + unit.autoApproveFlags + sandbox.flags (+ optional build_otlp_env), register in HUD
+# 2. Label pane, export unified OTLP telemetry env, launch agent, register in HUD
 herdr pane rename "<pane-id>" "<role>:<unit>"
+otlp_cmd=$(herdr-hud otlp-env --unit "<unit>" --slice "<slug>" --session-dir "$session_dir" --format shell 2>/dev/null || true)
+[ -n "$otlp_cmd" ] && herdr pane run "<pane-id>" "$otlp_cmd"
 herdr agent start "<agent>" --kind "<kind>" --pane "<pane-id>" -- <unit.launchFlags> <unit.autoApproveFlags> <sandbox.flags>
 herdr-hud update --worker "<pane-id>=<role>:<unit> [<model>] <short mandate>" --track-tab "<tab-id>"
 

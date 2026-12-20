@@ -257,6 +257,174 @@ class EventLogTest(unittest.TestCase):
             self.assertTrue((state_path.parent / ".state.lock").is_file())
             self.assertEqual(event_log.materialize_state(events), final_state)
 
+    def test_unit_lifecycle_timestamps_and_frozen_duration_determinism(self) -> None:
+        base_snapshot = {
+            "units": [
+                {"id": "u01", "status": "pending"},
+                {"id": "u02", "status": "pending"},
+                {"id": "u03", "status": "pending"},
+                {"id": "u04", "status": "pending"},
+            ]
+        }
+        events = [
+            {"ts": "2026-12-20T10:00:00Z", "seq": 1, "type": "state.hydrate", "payload": {"snapshot": base_snapshot}},
+            # u01: running -> done -> merged (merged MUST preserve done endedAt & durationSec)
+            {"ts": "2026-12-20T10:01:00Z", "seq": 2, "type": "u.start", "unitId": "u01", "payload": {"unitPatch": {"status": "running"}}},
+            {"ts": "2026-12-20T10:03:05Z", "seq": 3, "type": "u.done", "unitId": "u01", "payload": {"unitPatch": {"status": "done"}}},
+            {"ts": "2026-12-20T10:10:00Z", "seq": 4, "type": "u.merge", "unitId": "u01", "payload": {"unitPatch": {"status": "merged"}}},
+            # u02: running -> failed -> retry running (clears endedAt/durationSec) -> done (freezes new durationSec)
+            {"ts": "2026-12-20T10:00:10Z", "seq": 5, "type": "u.start", "unitId": "u02", "payload": {"unitPatch": {"status": "running"}}},
+            {"ts": "2026-12-20T10:00:55Z", "seq": 6, "type": "u.fail", "unitId": "u02", "payload": {"unitPatch": {"status": "failed"}}},
+            {"ts": "2026-12-20T10:02:00Z", "seq": 7, "type": "u.retry", "unitId": "u02", "payload": {"unitPatch": {"status": "running"}}},
+            # u03: skipped without prior running stamps endedAt without durationSec
+            {"ts": "2026-12-20T10:02:30Z", "seq": 8, "type": "u.skip", "unitId": "u03", "payload": {"unitPatch": {"status": "skipped"}}},
+            # u04: clock skew (endedAt before startedAt) clamps durationSec to 0
+            {"ts": "2026-12-20T10:05:00+00:00", "seq": 9, "type": "u.start", "unitId": "u04", "payload": {"unitPatch": {"status": "running"}}},
+            {"ts": "2026-12-20T10:04:00+00:00", "seq": 10, "type": "u.done", "unitId": "u04", "payload": {"unitPatch": {"status": "done"}}},
+        ]
+
+        mid = event_log.materialize_state(events)
+        by_id = {u["id"]: u for u in mid["units"]}
+
+        # u01 froze at done (125s) and merged preserved original endedAt/durationSec
+        self.assertEqual(by_id["u01"]["startedAt"], "2026-12-20T10:01:00Z")
+        self.assertEqual(by_id["u01"]["endedAt"], "2026-12-20T10:03:05Z")
+        self.assertEqual(by_id["u01"]["durationSec"], 125)
+
+        # u02 retry cleared prior endedAt/durationSec and stamped fresh startedAt
+        self.assertEqual(by_id["u02"]["status"], "running")
+        self.assertEqual(by_id["u02"]["startedAt"], "2026-12-20T10:02:00Z")
+        self.assertNotIn("endedAt", by_id["u02"])
+        self.assertNotIn("durationSec", by_id["u02"])
+
+        # Completing u02 retry freezes new durationSec (180s)
+        events.append({"ts": "2026-12-20T10:05:00Z", "seq": 11, "type": "u.done", "unitId": "u02", "payload": {"unitPatch": {"status": "done"}}})
+        final = event_log.materialize_state(events)
+        by_id_final = {u["id"]: u for u in final["units"]}
+        self.assertEqual(by_id_final["u02"]["endedAt"], "2026-12-20T10:05:00Z")
+        self.assertEqual(by_id_final["u02"]["durationSec"], 180)
+
+        # u03 skipped has endedAt, no startedAt/durationSec
+        self.assertEqual(by_id_final["u03"]["endedAt"], "2026-12-20T10:02:30Z")
+        self.assertNotIn("durationSec", by_id_final["u03"])
+
+        # u04 clock skew clamped to 0
+        self.assertEqual(by_id_final["u04"]["durationSec"], 0)
+
+        # rebuild_state from events.jsonl reproduces identical timestamps & durationSec
+        with tempfile.TemporaryDirectory() as tmp:
+            state_path = Path(tmp) / ".orchestrator" / "state.json"
+            ev_path = state_path.parent / "events.jsonl"
+            ev_path.parent.mkdir(parents=True, mode=0o700)
+            ev_path.write_text("\n".join(json.dumps(e) for e in events) + "\n", encoding="utf-8")
+            event_log.rebuild_state(state_path, ev_path)
+            rebuilt = json.loads(state_path.read_text(encoding="utf-8"))
+            self.assertEqual(rebuilt, final)
+
+    def test_unit_lifecycle_explicit_overrides_and_malformed_timestamps(self) -> None:
+        events = [
+            {
+                "ts": "2026-12-20T11:00:00Z",
+                "seq": 1,
+                "type": "u.start",
+                "unitId": "u01",
+                "payload": {"unitPatch": {"status": "running", "startedAt": "2026-12-20T10:50:00Z"}},
+            },
+            {
+                "ts": "2026-12-20T11:05:00Z",
+                "seq": 2,
+                "type": "u.done",
+                "unitId": "u01",
+                "payload": {"unitPatch": {"status": "done", "endedAt": "2026-12-20T10:55:00Z", "durationSec": 42}},
+            },
+            # Transitioning to merged preserves caller-supplied endedAt and durationSec
+            {
+                "ts": "2026-12-20T11:10:00Z",
+                "seq": 3,
+                "type": "u.merge",
+                "unitId": "u01",
+                "payload": {"unitPatch": {"status": "merged"}},
+            },
+            # Malformed / missing / non-string ts must never crash or inject garbage
+            {"ts": "not-a-timestamp", "seq": 4, "type": "u.bad1", "unitId": "u02", "payload": {"unitPatch": {"status": "running"}}},
+            {"ts": 12345, "seq": 5, "type": "u.bad2", "unitId": "u02", "payload": {"unitPatch": {"status": "done"}}},
+            {"seq": 6, "type": "u.bad3", "unitId": "u03", "payload": {"unitPatch": {"status": "running"}}},
+        ]
+        state = event_log.materialize_state(events)
+        by_id = {u["id"]: u for u in state["units"]}
+        self.assertEqual(by_id["u01"]["startedAt"], "2026-12-20T10:50:00Z")
+        self.assertEqual(by_id["u01"]["endedAt"], "2026-12-20T10:55:00Z")
+        self.assertEqual(by_id["u01"]["durationSec"], 42)
+        self.assertNotIn("startedAt", by_id["u02"])
+        self.assertNotIn("endedAt", by_id["u02"])
+        self.assertNotIn("durationSec", by_id["u02"])
+        self.assertEqual(by_id["u03"], {"id": "u03", "status": "running"})
+
+    def test_indirect_unit_retry_through_briefed_pending_and_blocked(self) -> None:
+        base_snapshot = {
+            "units": [
+                {"id": "u_brief", "status": "pending"},
+                {"id": "u_pend", "status": "pending"},
+                {"id": "u_block", "status": "pending"},
+            ]
+        }
+        events = [
+            {"ts": "2026-12-20T12:00:00Z", "seq": 1, "type": "state.hydrate", "payload": {"snapshot": base_snapshot}},
+            # Attempt 1 fails on all three units (30s, 40s, 50s)
+            {"ts": "2026-12-20T12:00:10Z", "seq": 2, "type": "u.run", "unitId": "u_brief", "payload": {"unitPatch": {"status": "running"}}},
+            {"ts": "2026-12-20T12:00:40Z", "seq": 3, "type": "u.fail", "unitId": "u_brief", "payload": {"unitPatch": {"status": "failed"}}},
+            {"ts": "2026-12-20T12:01:00Z", "seq": 4, "type": "u.run", "unitId": "u_pend", "payload": {"unitPatch": {"status": "running"}}},
+            {"ts": "2026-12-20T12:01:40Z", "seq": 5, "type": "u.fail", "unitId": "u_pend", "payload": {"unitPatch": {"status": "failed"}}},
+            {"ts": "2026-12-20T12:02:00Z", "seq": 6, "type": "u.run", "unitId": "u_block", "payload": {"unitPatch": {"status": "running"}}},
+            {"ts": "2026-12-20T12:02:50Z", "seq": 7, "type": "u.fail", "unitId": "u_block", "payload": {"unitPatch": {"status": "failed"}}},
+            # Stage retries: failed -> briefed, failed -> pending, failed -> blocked
+            {"ts": "2026-12-20T12:05:00Z", "seq": 8, "type": "u.stage", "unitId": "u_brief", "payload": {"unitPatch": {"status": "briefed"}}},
+            {"ts": "2026-12-20T12:05:10Z", "seq": 9, "type": "u.stage", "unitId": "u_pend", "payload": {"unitPatch": {"status": "pending"}}},
+            {"ts": "2026-12-20T12:05:20Z", "seq": 10, "type": "u.block", "unitId": "u_block", "payload": {"unitPatch": {"status": "blocked"}}},
+        ]
+
+        staged = event_log.materialize_state(events)
+        by_staged = {u["id"]: u for u in staged["units"]}
+        # Staged retries (briefed/pending) MUST NOT retain Attempt 1's stale endedAt/durationSec/startedAt
+        for uid in ("u_brief", "u_pend"):
+            self.assertNotIn("startedAt", by_staged[uid])
+            self.assertNotIn("endedAt", by_staged[uid])
+            self.assertNotIn("durationSec", by_staged[uid])
+
+        # Attempt 2 runs and finishes on all three
+        events.extend([
+            {"ts": "2026-12-20T12:10:00Z", "seq": 11, "type": "u.run2", "unitId": "u_brief", "payload": {"unitPatch": {"status": "running"}}},
+            {"ts": "2026-12-20T12:11:15Z", "seq": 12, "type": "u.done2", "unitId": "u_brief", "payload": {"unitPatch": {"status": "done"}}},
+            {"ts": "2026-12-20T12:12:00Z", "seq": 13, "type": "u.run2", "unitId": "u_pend", "payload": {"unitPatch": {"status": "running"}}},
+            {"ts": "2026-12-20T12:14:00Z", "seq": 14, "type": "u.done2", "unitId": "u_pend", "payload": {"unitPatch": {"status": "done"}}},
+            {"ts": "2026-12-20T12:15:00Z", "seq": 15, "type": "u.run2", "unitId": "u_block", "payload": {"unitPatch": {"status": "running"}}},
+            {"ts": "2026-12-20T12:15:25Z", "seq": 16, "type": "u.done2", "unitId": "u_block", "payload": {"unitPatch": {"status": "done"}}},
+        ])
+
+        final = event_log.materialize_state(events)
+        by_final = {u["id"]: u for u in final["units"]}
+        self.assertEqual(by_final["u_brief"]["startedAt"], "2026-12-20T12:10:00Z")
+        self.assertEqual(by_final["u_brief"]["endedAt"], "2026-12-20T12:11:15Z")
+        self.assertEqual(by_final["u_brief"]["durationSec"], 75)
+
+        self.assertEqual(by_final["u_pend"]["startedAt"], "2026-12-20T12:12:00Z")
+        self.assertEqual(by_final["u_pend"]["endedAt"], "2026-12-20T12:14:00Z")
+        self.assertEqual(by_final["u_pend"]["durationSec"], 120)
+
+        self.assertEqual(by_final["u_block"]["startedAt"], "2026-12-20T12:15:00Z")
+        self.assertEqual(by_final["u_block"]["endedAt"], "2026-12-20T12:15:25Z")
+        self.assertEqual(by_final["u_block"]["durationSec"], 25)
+
+        # Deterministic rebuild_state round-trip
+        with tempfile.TemporaryDirectory() as tmp:
+            state_path = Path(tmp) / ".orchestrator" / "state.json"
+            ev_path = state_path.parent / "events.jsonl"
+            ev_path.parent.mkdir(parents=True, mode=0o700)
+            ev_path.write_text("\n".join(json.dumps(e) for e in events) + "\n", encoding="utf-8")
+            event_log.rebuild_state(state_path, ev_path)
+            rebuilt = json.loads(state_path.read_text(encoding="utf-8"))
+            self.assertEqual(rebuilt, final)
+
 
 if __name__ == "__main__":
     unittest.main()

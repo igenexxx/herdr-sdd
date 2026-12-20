@@ -1278,6 +1278,107 @@ callPromise.then((res) => {
         finally:
             engine.close()
 
+    def test_hud_dashboard_app_renders_tokens_by_unit_and_frozen_duration(self) -> None:
+        engine = _make_engine()
+        try:
+            resp = engine.handle_message({"jsonrpc": "2.0", "id": 1, "method": "resources/read", "params": {"uri": HUD_DASHBOARD_URI}})
+            assert resp is not None
+            html = resp["result"]["contents"][0]["text"]
+            for forbidden in ("http://", "https://", "//", "innerHTML", "outerHTML"):
+                self.assertNotIn(forbidden, html)
+            for token in ("total_tokens", "by_unit", "durationSec", "fmtTokens", "fmtDuration"):
+                self.assertIn(token, html)
+
+            scripts = re.findall(r"<script[^>]*>(.*?)</script>", html, re.DOTALL | re.IGNORECASE)
+            self.assertEqual(len(scripts), 2)
+            app_js = scripts[1]
+
+            harness = r"""
+const appSrc = process.argv[1];
+function makeNode(tag) {
+  return {
+    tag, className: "", textContent: "", style: {}, disabled: false, children: [],
+    get firstChild() { return this.children[0] || null; },
+    removeChild(c) { const i = this.children.indexOf(c); if (i >= 0) this.children.splice(i, 1); },
+    appendChild(c) { this.children.push(c); return c; },
+    addEventListener() {}
+  };
+}
+const nodes = {
+  slugTitle: makeNode("strong"),
+  headerMeta: makeNode("div"),
+  finopsBadge: makeNode("span"),
+  barFill: makeNode("div"),
+  unitsGrid: makeNode("section"),
+  btnRefresh: makeNode("button"),
+};
+let onResultCb = null;
+globalThis.document = {
+  getElementById: (id) => nodes[id],
+  createElement: (tag) => makeNode(tag),
+};
+globalThis.window = {
+  HERDR_MCP_BRIDGE: {
+    onToolResult: (cb) => { onResultCb = cb; },
+    init: () => {},
+    callTool: () => Promise.resolve({}),
+  }
+};
+new Function(appSrc)();
+onResultCb({
+  changeSlug: "otlp-fix",
+  tier: "S",
+  leadShift: 1,
+  summary: { done: 2, total: 3, progressPct: 67 },
+  finops: {
+    total_usd: 1.25,
+    total_tokens: 154200,
+    cache_hit_ratio: 0.6,
+    by_unit: {
+      u01: { total_tokens: 412000, cost_usd: 0.85 },
+      u02: { input_tokens: 600, output_tokens: 250, cost_usd: 0 },
+      u03: { cost_usd: 0.1 },
+    }
+  },
+  units: [
+    { id: "u01", title: "Collector", status: "done", role: "dev-back", durationSec: 125 },
+    { id: "u02", title: "Event log", status: "merged", role: "dev-back", durationSec: 3900 },
+    { id: "u03", title: "Short task", status: "running", role: "qa", durationSec: 45 },
+    { id: "u04", title: "Bad dur", status: "pending", durationSec: -5 },
+  ]
+});
+function collectText(n) {
+  return [n.textContent].concat(n.children.map(collectText)).filter(Boolean).join(" || ");
+}
+const out = {
+  badge: nodes.finopsBadge.textContent,
+  cards: nodes.unitsGrid.children.map(collectText),
+};
+// Also verify fallback when total_tokens is 0
+onResultCb({
+  changeSlug: "zero-tok",
+  summary: { done: 0, total: 0, progressPct: 0 },
+  finops: { total_usd: 0.5, total_tokens: 0, cache_hit_ratio: 0.2 },
+  units: []
+});
+out.badgeZeroTok = nodes.finopsBadge.textContent;
+console.log(JSON.stringify(out));
+"""
+            run_js = subprocess.run(["node", "-e", harness, app_js], capture_output=True, text=True, timeout=10, check=False)
+            self.assertEqual(run_js.returncode, 0, run_js.stderr)
+            rendered = json.loads(run_js.stdout)
+            self.assertEqual(rendered["badge"], "Σ 154.2k tok · $1.25 (60% cache)")
+            self.assertEqual(rendered["badgeZeroTok"], "$0.50 (20% cache)")
+            self.assertIn("2m05s", rendered["cards"][0])
+            self.assertIn("412.0k/$0.85", rendered["cards"][0])
+            self.assertIn("1h05m", rendered["cards"][1])
+            self.assertIn("850", rendered["cards"][1])
+            self.assertIn("45s", rendered["cards"][2])
+            self.assertIn("$0.10", rendered["cards"][2])
+            self.assertNotIn("-5", rendered["cards"][3])
+        finally:
+            engine.close()
+
 
 if __name__ == "__main__":
     unittest.main()
