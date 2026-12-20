@@ -5,6 +5,17 @@ REPO_URL="${HERDR_SDD_REPO_URL:-https://github.com/igenexxx/herdr-sdd.git}"
 DEFAULT_HOME="${HERDR_SDD_HOME:-$HOME/.local/share/herdr-sdd}"
 WIN_MOUNT="${HERDR_SDD_WIN_MOUNT_PREFIX:-/mnt}"
 SKILLS=(herdr-hud herdr-orchestrate repo-context interactive-architecture-guide)
+HARNESS_SKILL_MAP=(
+  "$HOME/.claude:$HOME/.claude/skills"
+  "$HOME/.gemini:$HOME/.gemini/config/skills"
+  "$HOME/.codex:$HOME/.codex/skills"
+  "$HOME/.copilot:$HOME/.copilot/skills"
+  "$HOME/.cursor:$HOME/.cursor/skills"
+  "$HOME/.config/opencode:$HOME/.config/opencode/skills"
+  "$HOME/.hermes:$HOME/.hermes/skills"
+  "$HOME/.kiro:$HOME/.kiro/skills"
+  "$HOME/.pi:$HOME/.pi/agent/skills"
+)
 
 UNINSTALL=0; DRY_RUN=0; NO_MODIFY_PATH=0; NO_SIDEBAR=0
 EXPLICIT_REPO_DIR=""; PLATFORM=""; REPO_DIR=""
@@ -63,31 +74,34 @@ detect_platform() {
 }
 
 find_native_bin() {
-  local cmd="$1" dir old_ifs="$IFS"
-  IFS=':'
-  for dir in $PATH; do
+  local cmd="$1" rest="${PATH:-}:" dir
+  while [ -n "$rest" ]; do
+    dir="${rest%%:*}"
+    rest="${rest#*:}"
     [ -n "$dir" ] || continue
     if [ "$PLATFORM" = "wsl" ]; then
       case "$dir" in "$WIN_MOUNT"/[a-zA-Z]|"$WIN_MOUNT"/[a-zA-Z]/*) continue ;; esac
     fi
     if [ -f "$dir/$cmd" ] && [ -x "$dir/$cmd" ]; then
-      IFS="$old_ifs"; printf '%s\n' "$dir/$cmd"; return 0
+      printf '%s\n' "$dir/$cmd"; return 0
     fi
   done
-  IFS="$old_ifs"; return 1
+  return 1
 }
 
 find_windows_exe() {
-  local cmd="$1" dir old_ifs="$IFS"
+  local cmd="$1" rest="${PATH:-}:" dir
   [ "$PLATFORM" = "wsl" ] || return 1
-  IFS=':'
-  for dir in $PATH; do
+  while [ -n "$rest" ]; do
+    dir="${rest%%:*}"
+    rest="${rest#*:}"
+    [ -n "$dir" ] || continue
     case "$dir" in "$WIN_MOUNT"/[a-zA-Z]|"$WIN_MOUNT"/[a-zA-Z]/*)
-      if [ -f "$dir/$cmd.exe" ]; then IFS="$old_ifs"; printf '%s\n' "$dir/$cmd.exe"; return 0; fi
-      if [ -f "$dir/$cmd" ]; then IFS="$old_ifs"; printf '%s\n' "$dir/$cmd"; return 0; fi
+      if [ -f "$dir/$cmd.exe" ]; then printf '%s\n' "$dir/$cmd.exe"; return 0; fi
+      if [ -f "$dir/$cmd" ]; then printf '%s\n' "$dir/$cmd"; return 0; fi
     ;; esac
   done
-  IFS="$old_ifs"; return 1
+  return 1
 }
 
 resolve_repo_dir() {
@@ -152,10 +166,7 @@ fix_bin_permissions() {
 
 harness_skill_dirs() {
   local pair root dir
-  for pair in "$HOME/.claude:$HOME/.claude/skills" \
-              "$HOME/.gemini:$HOME/.gemini/config/skills" \
-              "$HOME/.codex:$HOME/.codex/skills" \
-              "$HOME/.copilot:$HOME/.copilot/skills"; do
+  for pair in "${HARNESS_SKILL_MAP[@]}"; do
     root="${pair%%:*}"; dir="${pair#*:}"
     [ -d "$root" ] && printf '%s\n' "$dir"
   done
@@ -192,7 +203,7 @@ install_links() {
 ensure_local_bin_on_path() {
   case ":$PATH:" in *":$HOME/.local/bin:"*) return 0 ;; esac
   if [ "$NO_MODIFY_PATH" = "1" ]; then
-    warn "~/.local/bin is not on PATH. Add: export PATH=\"\$HOME/.local/bin:\$PATH\""; return 0
+    warn "Local bin ($HOME/.local/bin) is not on PATH. Add: export PATH=\"\$HOME/.local/bin:\$PATH\""; return 0
   fi
   local rc="$HOME/.profile"
   case "${SHELL:-}" in
@@ -207,7 +218,10 @@ ensure_local_bin_on_path() {
   if [ -f "$rc" ] && grep -q '# >>> herdr-sdd >>>' "$rc"; then return 0; fi
   log "Adding ~/.local/bin to $rc"
   if [ "$DRY_RUN" = "1" ]; then printf '[dry-run] append PATH block to %s\n' "$rc"; return 0; fi
-  printf '\n# >>> herdr-sdd >>>\ncase ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) export PATH="$HOME/.local/bin:$PATH" ;; esac\n# <<< herdr-sdd <<<\n' >> "$rc"
+  printf '\n%s\n%s\n%s\n' \
+    '# >>> herdr-sdd >>>' \
+    "case \":\$PATH:\" in *\":\$HOME/.local/bin:\"*) ;; *) export PATH=\"\$HOME/.local/bin:\$PATH\" ;; esac" \
+    '# <<< herdr-sdd <<<' >> "$rc"
 }
 
 configure_herdr() {
@@ -238,7 +252,11 @@ configure_herdr() {
 }
 
 check_egm() {
-  if [ -d "$HOME/.gemini/config/plugins/egm" ] || find "$HOME/.claude/plugins" -maxdepth 3 -name 'egm' 2>/dev/null | grep -q . || [ -d "$HOME/.codex/plugins/egm" ]; then
+  local claude_egm=""
+  if [ -d "$HOME/.claude/plugins" ]; then
+    claude_egm="$(find "$HOME/.claude/plugins" -maxdepth 3 -name 'egm' 2>/dev/null || true)"
+  fi
+  if [ -d "$HOME/.gemini/config/plugins/egm" ] || [ -n "$claude_egm" ] || [ -d "$HOME/.codex/plugins/egm" ]; then
     log "egm plugin detected."; return 0
   fi
   warn "egm (google/elephant-goldfish-model) not detected (required for Tier M/L spec reviews):"
@@ -249,9 +267,13 @@ check_egm() {
 }
 
 do_uninstall() {
-  local s hdir
+  local s pair hdir
+  local -a dirs=("$HOME/.agents/skills")
+  for pair in "${HARNESS_SKILL_MAP[@]}"; do
+    dirs+=("${pair#*:}")
+  done
   [ -L "$HOME/.local/bin/herdr-hud" ] && run_cmd rm -f "$HOME/.local/bin/herdr-hud"
-  for hdir in "$HOME/.agents/skills" "$HOME/.claude/skills" "$HOME/.gemini/config/skills" "$HOME/.codex/skills" "$HOME/.copilot/skills"; do
+  for hdir in "${dirs[@]}"; do
     for s in "${SKILLS[@]}"; do [ -L "$hdir/$s" ] && run_cmd rm -f "$hdir/$s"; done
   done
   log "Removed managed herdr-sdd symlinks."

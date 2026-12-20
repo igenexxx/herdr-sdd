@@ -8,6 +8,11 @@ description: >-
   when unspecified) and zero-server single-file index.html delivery (splitting into multi-file JSON datasets
   served via `npx -y http-server` when large). Trigger whenever asked to build an interactive architecture guide,
   animated AWS/cloud/system diagram, step-by-step architecture walkthrough, or visual codebase explorer.
+license: MIT
+compatibility: "Requires Node.js 20+ (ESM stdlib only) for validation; generated single-file guides open offline in modern browsers."
+metadata:
+  author: igenexxx
+  version: "1.0.0"
 ---
 
 # Interactive Architecture Guide Skill
@@ -31,18 +36,18 @@ Choose the simplest topology that fits the dataset size:
 
 | Mode | When to Use | Layout & Entrypoint | Launch Command | Hard Technical Rules |
 |---|---|---|---|---|
-| **`single-file` (Default / Preferred)** | `<= 220 KB` total HTML+SVG+data, `<= ~6` scenarios, `<= 35` steps | Self-contained `guide/index.html` (or `guide/<slug>.html`) | Double-click or `open guide/index.html` (**zero web server**, `file://` protocol) | **Zero** external CDN `<script>`/`<link>`, zero `fetch()`, zero `<script type="module" src="./...">`, zero external `<use href="other.svg#id">`. Inline CSS, inline SVG `<defs>`, inline classic `<script>`. |
+| **`single-file` (Default / Preferred)** | `<= 220 KB` total HTML+SVG+data, `<= ~6` scenarios, `<= 35` steps | Self-contained `guide/index.html` (or `guide/<slug>.html`) | Double-click or `open guide/index.html` (**zero web server**, `file://` protocol) | **Zero** external CDN `<script>`/`<link>`, zero `fetch()`, zero `<script type="module" src="./...">`, zero external `<use href="other.svg#id">`. Store graph data (`nodes`, `edges`, `scenarios`) in `<script type="application/json" id="guide-data">` parsed via `JSON.parse()` (never raw `</script` inside JSON strings), alongside inline CSS, inline SVG `<defs>`, and inline classic `<script>`. |
 | **`multi-file` (Large Data Split)** | `> 220 KB`, `> 35` steps, or many rich datasets / code snapshots | `guide/index.html`, `guide/styles.css`, `guide/app.mjs`, `guide/data/manifest.json`, `guide/data/scenarios/<id>.json` | `npx -y http-server guide -p 8080 -c-1 -o` (add `guide:serve` in `package.json` / `Taskfile.yml`) | **Mandatory `file:` Protocol Guard Banner:** if `window.location.protocol === 'file:'`, render a clear copy-pasteable banner with `npx -y http-server guide -p 8080 -c-1 -o` instead of failing with a blank page. |
 
 ## 3. Hard Invariants (Never Violate)
 
 1. **English default unless explicitly overridden:** Verify `<html lang="...">` matches `--lang` (default `en`).
-2. **Classic vector SVG with authentic service icons:** Render a classic cloud/system architecture diagram (`<svg viewBox="0 0 1480 900">`) with crisp `64x64` vector icon tiles in `<defs>`, cloud/region/VPC/tier boundaries, and rounded orthogonal connectors. **Never** use experimental `html-in-canvas` (`drawElementImage`, `content="drawable"`) or box-only abstract swimlanes.
+2. **Classic vector SVG with authentic service icons:** Render a classic cloud/system architecture diagram (`<svg viewBox="0 0 1480 900">`) with crisp `64x64` vector icon tiles in `<defs>`, cloud/region/VPC/tier boundaries, and rounded orthogonal connectors. **Never** use experimental `html-in-canvas` (`drawElementImage`, `content="drawable"`) — disallowing it preserves cross-browser (`Safari`/`Firefox`) and offline `file://` portability — or box-only abstract swimlanes.
 3. **Animated active services & edges:** Highlight active nodes with a pulsing halo and numbered execution-order badges (`1`, `2`, ...); animate active orthogonal edges with flowing dashes, directional arrowheads, glowing travelling packet orbs (`SVGGeometryElement.prototype.getPointAtLength()`), and a floating protocol callout pill.
 4. **5-part verified engineering narrative per step:** Every step MUST include:
    - `what` — concrete runtime mechanics (caller -> callee, protocol, behavior)
    - `why` — architectural rationale and problem solved
-   - `runtimeCode` & `cdkCode` (or IaC/config equivalent) — **verified** repository file paths and symbols (never invent paths)
+   - `runtimeCode` & `iacOrConfigCode` (canonical; legacy `cdkCode` alias is still accepted) — **verified** repository file paths and symbols (never invent paths)
    - `gotcha` — production invariant, limit, IAM quirk, or failure protection
    - `payload` — realistic wire frame, SDK command, policy, or state snippet
 5. **Accessibility, theming & battery hygiene:**
@@ -58,7 +63,7 @@ Choose the simplest topology that fits the dataset size:
 2. **Discover verified architecture facts:** Inspect the repository using `codebase-memory-mcp` (`get_architecture`, `search_graph`, `check_index_coverage`), IaC stacks/constructs, and entrypoints so every node, edge, IAM rule, and cited file path is 100% real.
 3. **Design non-overlapping SVG layout:** Copy the icon symbols from [templates/svg-aws-icons-defs.svg](templates/svg-aws-icons-defs.svg) (adding custom service icons as needed) and place nodes onto a tiered grid following [references/architecture-and-animation-spec.md](references/architecture-and-animation-spec.md).
 4. **Build the guide:**
-   - For `single-file`: start from [templates/single-file-starter.html](templates/single-file-starter.html), populate `NODES`, `EDGES`, `SCENARIOS`, optional feature-flag toggles, and localized `UI_STRINGS`, and write `guide/index.html`.
+   - For `single-file`: start from [templates/single-file-starter.html](templates/single-file-starter.html), populate `<script type="application/json" id="guide-data">` (`nodes`, `edges`, `scenarios`, using `iacOrConfigCode` or legacy `cdkCode`), optional feature-flag toggles, and localized `UI_STRINGS`, and write `guide/index.html`.
    - For `multi-file`: split scenarios into `guide/data/manifest.json` + `guide/data/scenarios/*.json` and wire [templates/multi-file-loader.mjs](templates/multi-file-loader.mjs) with the `file:` guard banner.
 5. **Wire launch ergonomics:** Update `guide/README.md` and add a convenient command in `Taskfile.yml` or `package.json` (`open guide/index.html` for `single-file`, or `npx -y http-server guide -p 8080 -c-1 -o` for `multi-file`).
 6. **Run the deterministic validator** (Section 5) and fix every reported error before replying.

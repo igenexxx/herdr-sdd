@@ -8,8 +8,8 @@ import stat
 import subprocess
 import tempfile
 import unittest
+from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Mapping, Sequence
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 INSTALL_SH = REPO_ROOT / "install.sh"
@@ -105,6 +105,91 @@ class InstallScriptTests(unittest.TestCase):
             self.assertIn("Only Windows Herdr found", res.stderr)
             self.assertIn("herdr.exe", res.stderr)
             self.assertIn("# >>> herdr-sdd >>>", (home / ".bashrc").read_text(encoding="utf-8"))
+
+    def test_nine_harness_install_uninstall_and_real_dir_preservation(self) -> None:
+        new_harnesses: tuple[tuple[str, str], ...] = (
+            (".cursor", ".cursor/skills"),
+            (".config/opencode", ".config/opencode/skills"),
+            (".hermes", ".hermes/skills"),
+            (".kiro", ".kiro/skills"),
+            (".pi", ".pi/agent/skills"),
+        )
+        with tempfile.TemporaryDirectory() as raw:
+            tmp = Path(raw)
+            home = tmp / "home"
+            for detect_rel, _ in new_harnesses:
+                (home / detect_rel).mkdir(parents=True)
+
+            # Pre-seed an unrelated custom skill directory inside one new harness root.
+            unrelated_marker = home / ".pi" / "agent" / "skills" / "custom-skill" / "keep.txt"
+            unrelated_marker.parent.mkdir(parents=True)
+            unrelated_marker.write_text("keep", encoding="utf-8")
+
+            env = {
+                "HOME": str(home),
+                "PATH": str(_make_clean_bin(tmp, include_herdr=True)),
+                "SHELL": "/bin/bash",
+                "HERDR_SDD_PLATFORM": "linux",
+            }
+            res = _run_installer(["--repo-dir", str(REPO_ROOT), "--no-sidebar", "--no-modify-path"], env)
+            self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
+
+            # All 5 newly added harnesses must receive symlinks for all 4 skills + herdr.
+            for _, skills_rel in new_harnesses:
+                skills_dir = home / skills_rel
+                for skill in SKILLS:
+                    link = skills_dir / skill
+                    self.assertTrue(link.is_symlink(), f"Missing symlink {link}")
+                    self.assertEqual(link.resolve(), (REPO_ROOT / "skills" / skill).resolve())
+                self.assertTrue((skills_dir / "herdr").is_symlink(), f"Missing herdr link in {skills_dir}")
+
+            # Absent harnesses (e.g., .codex, .copilot) must NOT have skill directories created.
+            self.assertFalse((home / ".codex" / "skills").exists())
+            self.assertFalse((home / ".copilot" / "skills").exists())
+
+            # Replace one managed symlink with a real directory to prove --uninstall never deletes real dirs.
+            real_dir_skill = home / ".cursor" / "skills" / "herdr-hud"
+            real_dir_skill.unlink()
+            real_dir_skill.mkdir()
+            real_marker = real_dir_skill / "user-owned.txt"
+            real_marker.write_text("do-not-delete", encoding="utf-8")
+
+            res_un = _run_installer(["--uninstall"], env)
+            self.assertEqual(res_un.returncode, 0, res_un.stderr + res_un.stdout)
+
+            self.assertFalse((home / ".local" / "bin" / "herdr-hud").exists())
+            for skill in SKILLS:
+                self.assertFalse((home / ".agents" / "skills" / skill).exists())
+            for _, skills_rel in new_harnesses:
+                skills_dir = home / skills_rel
+                for skill in SKILLS:
+                    entry = skills_dir / skill
+                    if entry == real_dir_skill:
+                        continue
+                    self.assertFalse(entry.exists() or entry.is_symlink(), f"Stale symlink left: {entry}")
+
+            self.assertTrue(real_dir_skill.is_dir() and not real_dir_skill.is_symlink())
+            self.assertEqual(real_marker.read_text(encoding="utf-8"), "do-not-delete")
+            self.assertEqual(unrelated_marker.read_text(encoding="utf-8"), "keep")
+
+    def test_dry_run_makes_no_filesystem_changes(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            tmp = Path(raw)
+            home = tmp / "home"
+            (home / ".cursor").mkdir(parents=True)
+            env = {
+                "HOME": str(home),
+                "PATH": str(_make_clean_bin(tmp)),
+                "SHELL": "/bin/bash",
+                "HERDR_SDD_PLATFORM": "linux",
+            }
+            res = _run_installer(["--repo-dir", str(REPO_ROOT), "--no-sidebar", "--dry-run"], env)
+            self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
+            self.assertIn("[dry-run]", res.stdout)
+            self.assertFalse((home / ".local" / "bin" / "herdr-hud").exists())
+            self.assertFalse((home / ".agents" / "skills").exists())
+            self.assertFalse((home / ".cursor" / "skills").exists())
+            self.assertFalse((home / ".bashrc").exists())
 
 
 if __name__ == "__main__":

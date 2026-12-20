@@ -41,7 +41,8 @@
 ┌─────────────────────────────────────────────────────────────────────────────┐
 │ 4. ВИЗУАЛЬНАЯ ДОКУМЕНТАЦИЯ ПОСЛЕ СБОРКИ — interactive-architecture-guide    │
 │    • Генерирует zero-server анимированный SVG-гайд guide/index.html         │
-│    • Проверяет реальные пути к коду и IaC в репозитории (validate-guide.mjs)│
+│      с JSON-островом <script type="application/json" id="guide-data">       │
+│    • Проверяет реальные пути runtimeCode и iacOrConfigCode (alias: cdkCode) │
 └─────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -54,6 +55,8 @@
 | Фича/рефакторинг на `30м–2ч` (`3–6` юнитов), меняющая API/схемы | **`herdr-orchestrate`** (сам вызовет `repo-context` при нехватке контекста) | **Tier M** | Автоматически поднимает `repo-context bootstrap`/`change` + `CTX-016` + кросс-таб `egm`; перед Wave 1 пишется интерактивный `render.py`; финальный `fold` держит `context/` свежим. |
 | Новый проект с нуля или многодневный рефакторинг (`7+` юнитов / `> 2 ч`) | **`repo-context init`** (`roadmap.md`) → Slice-by-Slice **`herdr-orchestrate`** + **`herdr-hud watch`** | **Tier L (Marathon)** | Переживает ночные `429`/квоты, зависания воркеров, Compaction Cliff Лида (через `handoff.md`) и держит `main` зелёным 100% времени. |
 | Поделиться архитектурой готовой системы с командой / для онбординга | **`interactive-architecture-guide`** | `single-file` (или `multi-file`) | Живая SVG-диаграмма с анимацией пакетов и реальными путями к файлам, открывается двойным кликом. |
+
+> **Скоуп автозапуска `rules/AGENTS.md`:** внутри Herdr (`HERDR_ENV=1`) правило автоматически включает `herdr-orchestrate` только для **мутирующих** фич, многофайловых багфиксов, рефакторингов, миграций и многошаговых поставок. Чисто read-only исследования/аудиты, Q&A, тривиальные однофайловые правки и самостоятельные `/egm:*` ревью **явно исключены** (если пользователь сам не попросил параллельные вкладки).
 
 ---
 
@@ -71,7 +74,7 @@ cd herdr-sdd && ./install.sh
 # curl -fsSL https://raw.githubusercontent.com/igenexxx/herdr-sdd/main/install.sh | bash
 ```
 
-Скрипт `install.sh` сам определит платформу (`macos` / `wsl` / `linux`), проверит нативные `python3 >= 3.10` и `node >= 20` (на **WSL** отфильтрует Windows `/mnt/c/.../*.exe` и предупредит, если установлен только Windows `herdr.exe`), пробросит `herdr-hud` в `~/.local/bin`, разложит симлинки 4 скиллов в `~/.agents/skills` и во все найденные харнесы (`~/.claude`, `~/.gemini/config`, `~/.codex`, `~/.copilot`), добавит `~/.local/bin` в `~/.zshrc` / `~/.bashrc` и настроит сайдбар Herdr (`setup-sidebar`). Поддерживаются флаги `--dry-run`, `--no-modify-path`, `--no-sidebar`, `--uninstall`.
+Скрипт `install.sh` сам определит платформу (`macos` / `wsl` / `linux`), проверит нативные `python3 >= 3.10` и `node >= 20` (на **WSL** отфильтрует Windows `/mnt/c/.../*.exe` и предупредит, если установлен только Windows `herdr.exe`), пробросит `herdr-hud` в `~/.local/bin`, разложит симлинки 4 скиллов в `~/.agents/skills` и во все найденные харнесы из единой таблицы 9 харнесов (`~/.claude`, `~/.gemini/config`, `~/.codex`, `~/.copilot`, `~/.cursor`, `~/.config/opencode`, `~/.hermes`, `~/.kiro`, `~/.pi/agent`), добавит `~/.local/bin` в `~/.zshrc` / `~/.bashrc` и настроит сайдбар Herdr (`setup-sidebar`). Поддерживаются флаги `--dry-run`, `--no-modify-path`, `--no-sidebar`, `--uninstall` (использует ту же таблицу и удаляет только симлинки, не трогая реальные директории).
 
 > **Для WSL:** запускай установщик и сам `herdr` внутри Linux-дистрибутива WSL (не в PowerShell/Git Bash), храни репозитории в `~/...` (ext4, не `/mnt/c/...`) и ставь нативный Linux `herdr` командой `curl -fsSL https://herdr.dev/install.sh | sh`. `.gitattributes` фиксирует `LF`, чтобы `core.autocrlf=true` не ломал shebang'и.
 
@@ -165,7 +168,7 @@ herdr server reload-config
 
 > Через `interactive-architecture-guide` построй интерактивный архитектурный гайд (на русском) по текущему репозиторию и проверь его через `validate-guide.mjs --repo .`.
 
-*(Если не написать «на русском», гайд по умолчанию сгенерируется на чистом техническом английском `lang="en"`.)*
+*(Если не написать «на русском», гайд по умолчанию сгенерируется на чистом техническом английском `lang="en"`. В режиме `single-file` данные графа хранятся в `<script type="application/json" id="guide-data">` и разбираются через `JSON.parse()` без `node:vm`, шаги используют каноническое поле `iacOrConfigCode` с обратной совместимостью по алиасу `cdkCode`, а `html-in-canvas` запрещён ради кросс-браузерной совместимости с Safari/Firefox и работы офлайн по `file://`.)*
 
 ---
 
@@ -176,13 +179,14 @@ herdr server reload-config
 `plan.json` — это контракт между планировщиком (`repo-context`), исполнителем (`herdr-orchestrate`) и визуализатором (`herdr-hud`). Правило **`CTX-016`** валидирует его **до запуска первого воркера**:
 
 - **`dependsOn`:** проверяется отсутствие неизвестных ID и циклов в графе.
-- **`ownedPaths`:** для каждой пары параллельных `write`-юнитов (не упорядоченных через `dependsOn`) математически проверяется, что их глобы файлов **не пересекаются** — это исключает git-конфликты ещё до создания worktree.
+- **`ownedPaths`:** для каждой пары параллельных `write`-юнитов (не упорядоченных через `dependsOn`) математически проверяется точное пересечение глобов (`{**, **/, *, ?}`, без интерпретации `[` как класса символов) — это исключает git-конфликты ещё до создания worktree.
 - **`readRoute`:** проверяется существование каждого указанного файла в репозитории; воркер читает только 3–5 нужных документов вместо всего проекта.
-- **`immutablePaths`:** файлы спеки, гейтов и guardrails (`spec.md`, `gates.md`, `plan.json`, `guardrails-and-nfr.md`), которые воркерам запрещено менять во время реализации.
+- **`immutablePaths`:** файлы спеки, гейтов и guardrails (`spec.md`, `gates.md`, `plan.json`, `guardrails-and-nfr.md`), которые воркерам запрещено менять во время реализации (юнит-флаг `"allowImmutableEdits": true` сохраняется при `hydrate` для `docs:fold`).
 - **`verifyCmds`:** точные команды сборки/тестов, которые выполняются из чистой панели.
+- **`allowTestSkips`, `allowLintSuppressions`, `allowTestDeletions` (опциональные boolean-флаги плана):** позволяют точечно ослабить соответствующую проверку `verify-branch` на уровне плана (валидируются `CTX-016` и `change-plan.schema.json`).
 - **`defaultKind`, `kind`, `modelTier`, `model`, `effort`, `subagentPolicy` (опционально):** подсказки маршрутизации моделей и субагентов на уровне плана и каждого юнита (валидируются `CTX-016`).
 
-### 4.2. Четыре проверки `orch-guard.py verify-branch` (Refinery + Anti-Reward-Hacking)
+### 4.2. Шесть проверок `orch-guard.py verify-branch` (Refinery + Anti-Reward-Hacking)
 
 Перед каждым локальным squash-merge в базовую ветку Лид обязан прогнать `orch-guard.py verify-branch`. Код возврата `1` жёстко блокирует мерж при любом нарушении:
 
@@ -191,23 +195,25 @@ herdr server reload-config
 | `REBASE_REQUIRED` | `HEAD` ветки не содержит последний коммит `<base-branch>` | Исключает семантические регрессии при параллельном мерже нескольких веток. |
 | `IMMUTABLE_MODIFIED` | Воркер отредактировал файл из `immutablePaths` (`spec.md`, `gates.md`, `guardrails-and-nfr.md`) | Не даёт агенту «подогнать спеку под баг» и предотвращает конфликты в `gates.md`. Для авторизованных юнитов `docs:context` / `docs:fold` (с `ownedPaths: ["context/**"]`) передаётся `--allow-immutable` (или `"allowImmutableEdits": true`). |
 | `OUT_OF_SCOPE_EDIT` | Изменён файл вне `ownedPaths` юнита | Гарантирует строгую изоляцию параллельных разработчиков. |
-| `TEST_SKIP_INJECTED` | В диффе тестов появились новые `it.skip(`, `test.skip(`, `t.Skip(`, `@unittest.skip`, `@pytest.mark.skip`, `#[ignore]` | Прямая защита от reward hacking на длинных автономных прогонах. |
+| `TEST_SKIP_INJECTED` | В диффе кодовых тестовых файлов (`.py`, `.js`, `.mjs`, `.ts`, `.go`, `.rs` — без ложных срабатываний на `spec.md`) появились новые `it.skip(`, `test.skip(`, `t.Skip(`, `@unittest.skip`, `@pytest.mark.skip`, `#[ignore]` | Прямая защита от reward hacking на длинных автономных прогонах. |
+| `LINT_SUPPRESSION_INJECTED` | В нетестовых исходниках появились новые комментированные подавления линтера (`eslint-disable`, `noqa`, `nolint`, `@ts-ignore`, `@ts-nocheck`) | Не даёт заглушать ошибки качества вместо исправления (отключается только через `"allowLintSuppressions": true` в `plan.json`). |
+| `TEST_DELETED` | Суммарное число объявлений тестов (`def test_`, `func Test*`, `it(`, `test(`) в кодовых тестовых файлах ветки уменьшилось | Предотвращает «починку CI» путём удаления падающих тестов (отключается только через `"allowTestDeletions": true` в `plan.json`). |
 
 ### 4.3. Как работает `herdr-hud watch` (Zero-LLM Watchdog)
 
-- **Никогда не портит ввод пользователя и активного Лида:** промпт через `herdr agent prompt` разрешён **только** когда статус Лида в `herdr api snapshot` строго `idle` или `done` (никогда при `working` или `blocked`), с минимальным интервалом `wake_cooldown_sec` (`180` с).
-- **Детекция квот (`429` / `rate limit` / `usage limit`):** читает хвосты панелей, дедуплицирует уже виденные строки, выставляет в HUD таймер `⏸ QUOTA <mm:ss>` и будит Лида по истечении окна.
+- **Безопасное пробуждение Лида с проверкой фоновой работы:** промпт через `herdr agent prompt` разрешён **только** когда статус Лида в `herdr api snapshot` строго `idle` или `done` (никогда при `working` или `blocked`), **и** дополнительная fail-closed проверка `pane_read_detection` подтверждает `bg_shells == 0` и `subagent_count == 0` (чтобы таймер простоя никогда не срабатывал, пока у Лида работают фоновые шеллы или субагенты), с минимальным интервалом `wake_cooldown_sec` (`180` с).
+- **Квоты vs биллинг и динамический cooldown:** читает хвосты панелей (игнорируя строки git diff `+`/`-`), дедуплицирует уже виденные строки и разделяет временные лимиты (`429`, `rate limit`, `usage limit`, `resource_exhausted`, `5-hour limit`, `retry-after`, `hit your limit`, `status: 429`) от жёсткого исчерпания биллинга (`credit balance`, `insufficient_quota`, `billing hard limit`). Для временной квоты парсит относительное время (`retry in ...`, `retry-after: <N>`, ограничено `[30s, max_quota_cooldown_sec=21600s]`, по умолчанию `1800` с), показывает в HUD таймер `⏸ QUOTA <mm:ss>` и будит Лида после открытия окна; при биллинг-блокировке переходит в непробуждаемый статус `billing_blocked` без бесконечного цикла ретраев.
 - **Детекция зависаний (`stall` / `thrash`):** отслеживает `(pane.revision, git_fingerprint)` по каждому `running`-юниту. Если нет движения `>= 25 мин` (или `>= 50 мин` нет изменений в `git status/HEAD` при вращающемся выводе), будит Лида для срабатывания **Circuit Breaker** (откат к зелёному коммиту + запись `negativeConstraints` + перезапуск в чистой сессии; после 3 неудач юнит переводится в `blocked`, а независимые ветки DAG продолжают выполняться).
-- **Защита от потерянного `herdr agent wait`:** если все воркеры завершились, Лид простаивает, а в `state.json` остались незавершённые юниты — сторож мягко будит Лида на sweep.
+- **Защита от потерянного `herdr agent wait`:** если все воркеры завершились, Лид простаивает (без активных `bg_shells`/`subagents`), а в `state.json` остались незавершённые юниты — сторож мягко будит Лида на sweep.
 
 ### 4.4. Тёплое переиспользование сессий, выбор моделей и особенности харнесов
 
-- **Динамический выбор моделей и субагентов (`config/model-routing.json`):** все ID моделей, флаги запуска и политики субагентов вынесены из кода в конфиг (fail-closed при отсутствии/ошибке; переопределяется через `HERDR_ORCH_MODEL_CONFIG`). Роли распределяются по 4 когнитивным тирам (`fast → balanced → paired → frontier`):
+- **Динамический выбор моделей и субагентов (`config/model-routing.json`):** все ID моделей, флаги запуска и политики субагентов вынесены из кода в конфиг (fail-closed при отсутствии/ошибке; переопределяется через `HERDR_ORCH_MODEL_CONFIG`). В `harnesses.agy.subagentPolicy` вместо захардкоженных литералов моделей используются динамические токены `@tier:<tier>` (`swarmWorker`, `swarmVerifier`), которые во время маршрутизации разрешаются в лучшую доступную (незаблокированную) модель соответствующего тира из `classifiedTiers[tier]` (с откатом на имя тира офлайн). Роли распределяются по 4 когнитивным тирам (`fast → balanced → paired → frontier`):
   - `frontier`: `arch`, `sec`, `rev`, `spike`, `sre` (глубокий анализ, безопасность, ревью);
   - `paired`: `dev-back`, `dev-front`, `dev-infra`, `dev-agent`, `perf` (реализация; для `agy` — оркестраторные пары вроде `gemini-pro-orchestrator`);
   - `balanced`: `dev`, `design`, `qa`, `docs` (базовый тир по умолчанию);
   - `fast`: `scout`, `browser` (быстрый поиск и браузерные проверки).
-- **Живая интроспекция харнесов и классификация новых моделей:** при `orch-guard.py hydrate` / `resolve-models` / `probe-harness` роутер сам вызывает `<kind> --help` и (если есть в справке) `<kind> models` (а для CLI без подкоманды `models`, вроде `claude` и `copilot`, парсит инлайн-алиасы и `[possible values: ...]` прямо из блока `--model` и допустимые уровни `--effort`). Работает с **любым** `--kind` из `herdr agent start --help` (даже не перечисленным в конфиге), кеширует результат в `.orchestrator/harness-capabilities.json` (с TTL и `--refresh`), сам собирает `launchFlags` и `autoApproveFlags`, классифицирует даже новые ещё не прописанные модели с сортировкой по версии (`5-5` выше `4-5`), фильтрует `embedding`/`lyria`/`tts`/`whisper`, занижает `-free`/`lmstudio/`, авто-эскалирует незакреплённый юнит при повторе (`attempts >= 1` или `--escalate`) и обходит квотные модели через `--blocked-model`. В `herdr-hud` на каждой строке юнита отображается компактный бейдж `[role·model]` / `[role·tier]`.
+- **Живая интроспекция харнесов и классификация новых моделей:** при `orch-guard.py hydrate` / `resolve-models` / `probe-harness` роутер сам вызывает `<kind> --help` и (если в справке найдена именно подкоманда `models`) `<kind> models` (для `opencode` поддерживается `opencode models` + фолбэк `opencode run --help`; для `copilot` приоритет `["--allow-all", "--no-ask-user"]` выше `["--allow-all"]`; для `cursor` проверяются `cursor-agent` и `cursor`, а IDE-бинарник `cursor` с `--merge`/`--list-extensions` помечается `usable: false`, чтобы `-m --merge` не путался с флагом модели; для CLI без подкоманды `models` парсятся инлайн-алиасы и `[possible values: ...]`). Работает с **любым** `--kind` из `herdr agent start --help`, кеширует результат в `.orchestrator/harness-capabilities.json` (с TTL и `--refresh`), сам собирает `launchFlags` и `autoApproveFlags`, классифицирует даже новые модели с сортировкой по версии (`5-5` выше `4-5`), фильтрует `embedding`/`lyria`/`tts`/`whisper`, занижает `-free`/`lmstudio/`, авто-эскалирует незакреплённый юнит при повторе (`attempts >= 1` или `--escalate`) и обходит квотные модели через `--blocked-model`. В `herdr-hud` на каждой строке юнита отображается компактный бейдж `[role·model]` / `[role·tier]`.
 - **Субагенты внутри панели:** в каждый бриф подрядчика (`.orchestrator/brief-<unit>-<role>.md`) автоматически подставляется `Model Policy: <subagentPolicy>` — задаёт уровни для `agy` `invoke_subagent` (`flash_lite|flash|pro`), `/swarm` (воркер vs верификатор) и `claude` `Agent` (`haiku|sonnet|opus`).
 - **3 политики сессий:** `REUSE_WARM` (`< 60%` контекста, дельта-бриф с сохранением prompt cache; требуется совпадение `kind`, `modelTier`/`model` и флагов) → `COMPACT_AND_REUSE` (`/compact` с сохранением инвариантов) → `START_FRESH` (при смене стека, модели/тира, после `/swarm`/`agent-team` или дрейфе).
 - **Независимость ролей:** разработчик никогда не ревьюит и не принимает сам себя — правки всегда возвращаются в его же тёплую `dev-*` сессию, а перепроверка идёт в ту же тёплую `qa`/`sec`/`rev` сессию.

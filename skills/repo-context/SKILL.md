@@ -9,6 +9,11 @@ description: >-
   Trigger whenever creating project context, exploring or planning an architecture/feature iteration,
   bootstrapping documentation for an existing codebase, verifying or consolidating docs after a build,
   or auditing repositories for context drift, missing guardrails, or OpenSpec conflicts.
+license: MIT
+compatibility: "Requires Node.js 20+ (ESM stdlib only) on macOS, WSL2, or Linux."
+metadata:
+  author: igenexxx
+  version: "1.0.0"
 ---
 
 # Repo Context Lifecycle Skill

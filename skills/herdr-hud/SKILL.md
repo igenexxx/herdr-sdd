@@ -1,6 +1,11 @@
 ---
 name: herdr-hud
 description: "Adaptive Top Horizontal Generative HUD, Native Sidebar telemetry, and Zero-LLM watchdog CLI for Herdr. Covers starting, designing custom render.py/full_render.py views, updating HUD state/worker badges, running herdr-hud watch, and stopping. Does NOT orchestrate agents or worker tabs — use herdr-orchestrate for spawning and managing agents. Requires HERDR_ENV=1."
+license: MIT
+compatibility: "Requires Herdr 0.9.5+ (HERDR_ENV=1) and Python 3.10+ stdlib on macOS, WSL2, or Linux."
+metadata:
+  author: igenexxx
+  version: "1.0.0"
 ---
 
 # Herdr HUD (Generative Top Bar + Native Sidebar)

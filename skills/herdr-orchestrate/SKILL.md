@@ -1,6 +1,11 @@
 ---
 name: herdr-orchestrate
 description: "Run any plan, feature, or multi-hour/multi-day SDLC delivery as a Team Lead and Delivery Manager in the main Herdr tab, compiling repo-context change packs (plan.json) into isolated git worktree waves, orchestrating specialist SDLC roles (arch, design, dev-*, qa + live Browser gate, sec, rev, docs:fold) across Herdr 0.9.5+ tabs/panes with right-sized tiers (S/M/L), live herdr-hud SDD Top HUD + Native Sidebar telemetry, Zero-LLM herdr-hud watch supervisor (quota cooldown auto-resume & stall detection), Refinery rebase + anti-reward-hacking orch-guard verification, episodic Lead shift rotation, adaptive warm-session reuse, and timed macOS caffeinate guard. Requires HERDR_ENV=1."
+license: MIT
+compatibility: "Requires Herdr 0.9.5+ (HERDR_ENV=1), git, Python 3.10+ stdlib, Node.js 20+, and herdr-hud on macOS, WSL2, or Linux."
+metadata:
+  author: igenexxx
+  version: "1.0.0"
 ---
 
 # Team Lead & Delivery Manager SDLC Orchestration (`Herdr` + `herdr-hud`)
