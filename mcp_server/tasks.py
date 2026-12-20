@@ -279,7 +279,7 @@ class TaskManager:
             if action == "accept":
                 try:
                     validated = validate_against_schema(content, schema if isinstance(schema, Mapping) else {})
-                except (ValueError, TypeError) as exc:
+                except (ValueError, TypeError, OverflowError) as exc:
                     raise TaskError(str(exc)) from exc
                 rec.result = build_elicitation_result(rec.elicitation, action="accept", content=validated)
                 rec.status = "completed"

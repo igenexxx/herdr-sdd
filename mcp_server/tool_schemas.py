@@ -95,17 +95,25 @@ def resolve_repo_file(repo_root: Path, raw_path: Any, *, max_bytes: int = MAX_FI
     return resolved
 
 
-def _git_common_dir(directory: str, run_cmd: CmdRunner) -> str | None:
-    rc, out, _ = run_cmd(["git", "-C", directory, "rev-parse", "--git-common-dir"], directory, 5.0)
-    if rc != 0 or not out.strip():
-        return None
-    raw = Path(out.strip())
-    resolved = os.path.realpath(str(raw if raw.is_absolute() else (Path(directory) / raw)))
-    return resolved if os.path.isdir(resolved) else None
+_WORKTREE_ESCAPE_MSG = "Worktree escapes repository and is not a linked worktree"
+
+
+def _registered_git_worktrees(real_repo: str, run_cmd: CmdRunner) -> frozenset[str]:
+    """Query git from the trusted repository root for all registered worktree realpaths."""
+    rc, out, _ = run_cmd(["git", "-C", real_repo, "worktree", "list", "--porcelain"], real_repo, 5.0)
+    if rc != 0 or not out:
+        return frozenset()
+    worktrees: set[str] = set()
+    for line in out.splitlines():
+        if line.startswith("worktree "):
+            raw_path = line[len("worktree ") :]
+            if raw_path.strip():
+                worktrees.add(os.path.realpath(raw_path))
+    return frozenset(worktrees)
 
 
 def resolve_worktree_dir(repo_root: Path, raw_worktree: Any, run_cmd: CmdRunner) -> Path:
-    """Resolve a worktree directory inside repo_root OR sharing the exact same git common dir."""
+    """Resolve a worktree directory inside repo_root OR registered via git worktree list."""
     if not isinstance(raw_worktree, str):
         raise ToolInputError("worktree argument must be a string")
     cleaned = raw_worktree.strip()
@@ -115,23 +123,22 @@ def resolve_worktree_dir(repo_root: Path, raw_worktree: Any, run_cmd: CmdRunner)
     raw_p = Path(cleaned).expanduser()
     cand = raw_p if raw_p.is_absolute() else (Path(real_repo) / raw_p)
     real_wt = os.path.realpath(str(cand))
-    if not os.path.isdir(real_wt):
-        raise ToolInputError(f"Worktree directory does not exist: {raw_worktree!r}")
-    if Path(real_wt).name.startswith("-"):
-        raise ToolInputError(f"Rejected unsafe worktree basename: {raw_worktree!r}")
     try:
         inside = os.path.commonpath([real_repo, real_wt]) == real_repo
     except ValueError:
         inside = False
     if inside:
+        if not os.path.isdir(real_wt):
+            raise ToolInputError(f"Worktree directory does not exist: {raw_worktree!r}")
+        if Path(real_wt).name.startswith("-"):
+            raise ToolInputError(f"Rejected unsafe worktree basename: {raw_worktree!r}")
         return Path(real_wt)
-    repo_common = _git_common_dir(real_repo, run_cmd)
-    wt_common = _git_common_dir(real_wt, run_cmd)
-    if repo_common is not None and wt_common is not None and repo_common == wt_common:
+    registered_worktrees = _registered_git_worktrees(real_repo, run_cmd)
+    if real_wt in registered_worktrees and os.path.isdir(real_wt):
+        if Path(real_wt).name.startswith("-"):
+            raise ToolInputError(f"Rejected unsafe worktree basename: {raw_worktree!r}")
         return Path(real_wt)
-    raise ToolInputError(
-        f"Worktree escapes repository and does not share git common directory: {raw_worktree!r}"
-    )
+    raise ToolInputError(_WORKTREE_ESCAPE_MSG)
 
 
 def list_tool_definitions() -> list[dict[str, Any]]:

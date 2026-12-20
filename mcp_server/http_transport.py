@@ -27,8 +27,8 @@ MAX_SESSIONS = 64
 MAX_CONCURRENT_REQUESTS = 16
 HANDLER_TIMEOUT_SEC = 5.0
 
-_HOST_RE = re.compile(r"^(?:127\.0\.0\.1|localhost)(?::([0-9]{1,5}))?\Z", re.ASCII)
-_ORIGIN_RE = re.compile(r"^https?://(?:127\.0\.0\.1|localhost)(?::([0-9]{1,5}))?\Z", re.ASCII)
+_HOST_RE = re.compile(r"^(?:127\.0\.0\.1|localhost)(?::([0-9]{1,5}))?\Z", re.ASCII | re.IGNORECASE)
+_ORIGIN_RE = re.compile(r"^https?://(?:127\.0\.0\.1|localhost)(?::([0-9]{1,5}))?\Z", re.ASCII | re.IGNORECASE)
 _CONTENT_LENGTH_RE = re.compile(r"^[0-9]+\Z", re.ASCII)
 
 

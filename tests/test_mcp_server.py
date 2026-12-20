@@ -8,6 +8,7 @@ import io
 import json
 import os
 import re
+import shutil
 import signal
 import socket
 import subprocess
@@ -349,6 +350,7 @@ class TestLoopbackHttpSecurityAndSessions(unittest.TestCase):
                     ("dup_host", f"POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/json\r\nContent-Length: {len(init_bytes)}\r\n\r\n"),
                     ("evil_host", f"POST /mcp HTTP/1.1\r\nHost: evil.com\r\nContent-Type: application/json\r\nContent-Length: {len(init_bytes)}\r\n\r\n"),
                     ("localhost_evil", f"POST /mcp HTTP/1.1\r\nHost: localhost.evil.com\r\nContent-Type: application/json\r\nContent-Length: {len(init_bytes)}\r\n\r\n"),
+                    ("upper_localhost_evil", f"POST /mcp HTTP/1.1\r\nHost: LOCALHOST.EVIL.COM\r\nContent-Type: application/json\r\nContent-Length: {len(init_bytes)}\r\n\r\n"),
                     ("port_zero", f"POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:0\r\nContent-Type: application/json\r\nContent-Length: {len(init_bytes)}\r\n\r\n"),
                     ("port_overflow", f"POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:99999\r\nContent-Type: application/json\r\nContent-Length: {len(init_bytes)}\r\n\r\n"),
                 )
@@ -357,10 +359,27 @@ class TestLoopbackHttpSecurityAndSessions(unittest.TestCase):
                         st, _, _ = _raw_http(port, head.encode() + init_bytes)
                         self.assertEqual(st, 403)
 
+                # RFC 9110 case-insensitive Host/Origin loopback hostnames -> 200 with zero CORS headers
+                for upper_host, upper_origin in (
+                    (f"LOCALHOST:{port}", "HTTP://LOCALHOST:3000"),
+                    (f"LocalHost:{port}", "HTTPS://LocalHost:8443"),
+                ):
+                    with self.subTest(upper_host=upper_host, upper_origin=upper_origin):
+                        req = (
+                            f"POST /mcp HTTP/1.1\r\nHost: {upper_host}\r\nOrigin: {upper_origin}\r\n"
+                            f"Content-Type: application/json\r\nContent-Length: {len(init_bytes)}\r\n\r\n"
+                        ).encode() + init_bytes
+                        st_u, hdrs_u, _ = _raw_http(port, req)
+                        self.assertEqual(st_u, 200)
+                        for cors_hdr in hdrs_u:
+                            self.assertFalse(cors_hdr.startswith("access-control-"), cors_hdr)
+
                 # Origin attacks -> 403; absent or valid loopback http/https Origin -> 200 with ZERO CORS headers
                 for bad_origin in (
                     "Origin: null",
                     "Origin: http://localhost.evil.com",
+                    "Origin: HTTP://LOCALHOST.EVIL.COM",
+                    "Origin: HTTPS://LOCALHOST.EVIL.COM:3000",
                     "Origin: https://127.0.0.1.evil.com:8080",
                     "Origin: http://127.0.0.1:8080/path",
                     "Origin: http://127.0.0.1:0",
@@ -375,7 +394,15 @@ class TestLoopbackHttpSecurityAndSessions(unittest.TestCase):
                         st, _, _ = _raw_http(port, req)
                         self.assertEqual(st, 403)
 
-                for good_origin in (None, f"http://127.0.0.1:{port}", "https://127.0.0.1:8443", "http://localhost", "https://localhost:3000"):
+                for good_origin in (
+                    None,
+                    f"http://127.0.0.1:{port}",
+                    "https://127.0.0.1:8443",
+                    "http://localhost",
+                    "https://localhost:3000",
+                    "HTTP://LOCALHOST:3000",
+                    "HTTPS://LocalHost:8443",
+                ):
                     with self.subTest(good_origin=good_origin):
                         hdrs = {"Origin": good_origin} if good_origin is not None else {}
                         st, resp_hdrs, _ = _http_post_rpc(port, _init_msg(), headers=hdrs)
@@ -671,6 +698,8 @@ class TestTasksAndElicitation(unittest.TestCase):
                 ("bool_as_number", {"approved": True, "rationale": "ok", "budgetLimitUsd": True}),
                 ("nan_float", {"approved": True, "rationale": "ok", "budgetLimitUsd": float("nan")}),
                 ("inf_float", {"approved": True, "rationale": "ok", "budgetLimitUsd": float("inf")}),
+                ("huge_int_overflow", {"approved": True, "rationale": "ok", "budgetLimitUsd": 10**400}),
+                ("neg_huge_int_overflow", {"approved": True, "rationale": "ok", "budgetLimitUsd": -(10**400)}),
                 ("zero_budget", {"approved": True, "rationale": "ok", "budgetLimitUsd": 0}),
                 ("neg_budget", {"approved": True, "rationale": "ok", "budgetLimitUsd": -5.0}),
                 ("int_as_bool", {"approved": 1, "rationale": "ok", "budgetLimitUsd": 25}),
@@ -748,6 +777,97 @@ class TestTasksAndElicitation(unittest.TestCase):
             self.assertEqual(len(seen), 1)
             self.assertTrue(direct["result"]["structuredContent"]["approved"])
             self.assertNotIn("task", direct["result"])
+        finally:
+            engine_cb.close()
+
+    def test_huge_integer_overflow_returns_invalid_params(self) -> None:
+        huge = 10**400
+        engine = _make_engine()
+        try:
+            # 1. proposedBudgetUsd = 10**400 / -10**400 (including JSON round-trip) -> -32602 (never -32603)
+            for label, val in (("pos_huge", huge), ("neg_huge", -huge)):
+                with self.subTest(case=f"proposedBudgetUsd_{label}"):
+                    raw_msg = json.loads(
+                        json.dumps({
+                            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                            "params": {
+                                "name": "sdd_request_approval",
+                                "arguments": {
+                                    "actionKind": "budget_override_usd",
+                                    "summary": "Huge budget test",
+                                    "proposedBudgetUsd": val,
+                                },
+                            },
+                        })
+                    )
+                    resp = engine.handle_message(raw_msg)
+                    assert resp is not None
+                    self.assertEqual(resp["error"]["code"], -32602)
+
+            # 2. tasks/update budgetLimitUsd = 10**400 -> -32602 and task remains input_required
+            created = engine.handle_message(
+                {
+                    "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                    "params": {
+                        "name": "sdd_request_approval",
+                        "arguments": {"actionKind": "budget_override_usd", "summary": "Cap check", "proposedBudgetUsd": 10},
+                    },
+                }
+            )
+            assert created is not None
+            tid = created["result"]["task"]["taskId"]
+            upd_msg = json.loads(
+                json.dumps({
+                    "jsonrpc": "2.0", "id": 3, "method": "tasks/update",
+                    "params": {
+                        "taskId": tid,
+                        "action": "accept",
+                        "content": {"approved": True, "rationale": "huge", "budgetLimitUsd": huge},
+                    },
+                })
+            )
+            upd_resp = engine.handle_message(upd_msg)
+            assert upd_resp is not None
+            self.assertEqual(upd_resp["error"]["code"], -32602)
+            self.assertEqual(engine.tasks.get_task(tid)["status"], "input_required")
+
+            # 3. tasks/result timeoutMs = 10**400 / -10**400 -> -32602
+            for label, val in (("pos_huge", huge), ("neg_huge", -huge)):
+                with self.subTest(case=f"timeoutMs_{label}"):
+                    res_msg = json.loads(
+                        json.dumps({
+                            "jsonrpc": "2.0", "id": 4, "method": "tasks/result",
+                            "params": {"taskId": tid, "timeoutMs": val},
+                        })
+                    )
+                    res_resp = engine.handle_message(res_msg)
+                    assert res_resp is not None
+                    self.assertEqual(res_resp["error"]["code"], -32602)
+        finally:
+            engine.close()
+
+        # 4. Interactive elicitation callback returning budgetLimitUsd = 10**400 -> -32602
+        engine_cb = _make_engine(
+            elicitation_callback=lambda _p: {
+                "action": "accept",
+                "content": {"approved": True, "rationale": "huge", "budgetLimitUsd": huge},
+            }
+        )
+        try:
+            sess = SessionState()
+            engine_cb.handle_message(_init_msg(1, capabilities={"elicitation": {}}), session=sess)
+            cb_resp = engine_cb.handle_message(
+                {
+                    "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                    "params": {
+                        "name": "sdd_request_approval",
+                        "arguments": {"actionKind": "budget_override_usd", "summary": "Interactive huge"},
+                    },
+                },
+                session=sess,
+            )
+            assert cb_resp is not None
+            self.assertEqual(cb_resp["error"]["code"], -32602)
         finally:
             engine_cb.close()
 
@@ -839,14 +959,86 @@ class TestToolsContainmentAndWorktrees(unittest.TestCase):
 
             from mcp_server.tools import _default_run_cmd
 
-            # Linked worktree outside main_repo shares exact common .git dir -> ALLOWED!
-            resolved_linked = resolve_worktree_dir(main_repo, str(linked_wt), _default_run_cmd)
-            self.assertEqual(resolved_linked, linked_wt.resolve())
+            # Linked worktree outside main_repo registered via git worktree list -> ALLOWED!
+            git_calls: list[tuple[list[str], str | None]] = []
 
-            # Unrelated git repo, plain non-git dir, and flag injection -> REJECTED!
-            for bad_wt in (str(other_repo), str(plain_dir), "--upload-pack=evil", "/nonexistent-wt-xyz"):
-                with self.subTest(bad_wt=bad_wt), self.assertRaises(ToolInputError):
-                    resolve_worktree_dir(main_repo, bad_wt, _default_run_cmd)
+            def _audited_run(argv: Any, cwd: Any, timeout: Any) -> tuple[int, str, str]:
+                git_calls.append((list(argv), cwd))
+                return _default_run_cmd(argv, cwd, timeout)
+
+            resolved_linked = resolve_worktree_dir(main_repo, str(linked_wt), _audited_run)
+            self.assertEqual(resolved_linked, linked_wt.resolve())
+            self.assertEqual(resolve_worktree_dir(main_repo, "../linked-wt", _audited_run), linked_wt.resolve())
+
+            # In-repo subdir is allowed without invoking git at all
+            in_repo_sub = main_repo / "sub"
+            in_repo_sub.mkdir()
+            calls_before_in_repo = len(git_calls)
+            self.assertEqual(resolve_worktree_dir(main_repo, "sub", _audited_run), in_repo_sub.resolve())
+            self.assertEqual(len(git_calls), calls_before_in_repo)
+
+            # Forged external dirs with fake .git pointers pointing at main_repo/.git (or its worktrees dir) -> REJECTED!
+            forged_main_ptr = base / "forged-main-ptr"
+            forged_main_ptr.mkdir()
+            (forged_main_ptr / ".git").write_text(f"gitdir: {main_repo.resolve() / '.git'}\n", encoding="utf-8")
+
+            forged_wt_ptr = base / "forged-wt-ptr"
+            forged_wt_ptr.mkdir()
+            (forged_wt_ptr / ".git").write_text(
+                f"gitdir: {main_repo.resolve() / '.git' / 'worktrees' / 'linked-wt'}\n",
+                encoding="utf-8",
+            )
+
+            # External regular file, nonexistent path, and in-repo symlinks to existing vs nonexistent external paths
+            ext_file = base / "outside-file.txt"
+            ext_file.write_text("x", encoding="utf-8")
+            nonexistent_ext = base / "definitely-does-not-exist-xyz"
+            (main_repo / "sym-existing").symlink_to(plain_dir)
+            (main_repo / "sym-missing").symlink_to(nonexistent_ext)
+
+            expected_uniform_msg = "Worktree escapes repository and is not a linked worktree"
+            external_rejected = (
+                ("other_repo", str(other_repo)),
+                ("plain_dir", str(plain_dir)),
+                ("forged_main_ptr", str(forged_main_ptr)),
+                ("forged_wt_ptr", str(forged_wt_ptr)),
+                ("ext_file", str(ext_file)),
+                ("nonexistent_abs", str(nonexistent_ext)),
+                ("nonexistent_root", "/nonexistent-wt-xyz"),
+                ("symlink_existing", "sym-existing"),
+                ("symlink_missing", "sym-missing"),
+            )
+            error_messages: dict[str, str] = {}
+            for label, bad_wt in external_rejected:
+                with self.subTest(bad_wt=label):
+                    with self.assertRaises(ToolInputError) as exc_ctx:
+                        resolve_worktree_dir(main_repo, bad_wt, _audited_run)
+                    self.assertIsInstance(exc_ctx.exception, ValueError)
+                    error_messages[label] = str(exc_ctx.exception)
+                    self.assertEqual(error_messages[label], expected_uniform_msg)
+            # Nonexistent vs existing unrelated dirs MUST yield the exact same uniform error message
+            self.assertEqual(error_messages["plain_dir"], error_messages["nonexistent_abs"])
+            self.assertEqual(error_messages["forged_main_ptr"], error_messages["nonexistent_root"])
+            self.assertEqual(error_messages["symlink_existing"], error_messages["symlink_missing"])
+
+            # Git MUST ONLY ever have been invoked against main_repo (NEVER against any external/forged dir!)
+            real_main_str = os.path.realpath(str(main_repo))
+            self.assertGreater(len(git_calls), 0)
+            for argv_call, cwd_call in git_calls:
+                self.assertEqual(argv_call[:3], ["git", "-C", real_main_str])
+                self.assertEqual(cwd_call, real_main_str)
+
+            # Flag injection -> REJECTED!
+            with self.assertRaises(ToolInputError):
+                resolve_worktree_dir(main_repo, "--upload-pack=evil", _audited_run)
+
+            # Deleted/prunable registered worktree -> REJECTED with uniform error!
+            prunable_wt = base / "prunable-wt"
+            _git(main_repo, "worktree", "add", "-b", "feat/prunable", str(prunable_wt))
+            shutil.rmtree(prunable_wt)
+            with self.assertRaises(ToolInputError) as prunable_ctx:
+                resolve_worktree_dir(main_repo, str(prunable_wt), _audited_run)
+            self.assertEqual(str(prunable_ctx.exception), expected_uniform_msg)
 
             # Verify sdd_verify_branch forwards linked worktree cleanly via ToolContext
             recorded: list[list[str]] = []
@@ -870,6 +1062,18 @@ class TestToolsContainmentAndWorktrees(unittest.TestCase):
                 self.assertEqual(len(recorded), 1)
                 self.assertIn("--worktree", recorded[0])
                 self.assertIn(str(linked_wt.resolve()), recorded[0])
+
+                # Forged external worktree via RPC -> -32602 with uniform error (never invokes orch-guard)
+                forged_call = engine.handle_message(
+                    {
+                        "jsonrpc": "2.0", "id": 3, "method": "tools/call",
+                        "params": {"name": "sdd_verify_branch", "arguments": {"base": "main", "unit": "u01", "worktree": str(forged_main_ptr)}},
+                    }
+                )
+                assert forged_call is not None
+                self.assertEqual(forged_call["error"]["code"], -32602)
+                self.assertEqual(forged_call["error"]["message"], expected_uniform_msg)
+                self.assertEqual(len(recorded), 1)
 
                 # Unsafe base/unit rejected with -32602
                 bad_call = engine.handle_message(

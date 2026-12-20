@@ -271,7 +271,7 @@ class McpProtocolEngine:
     ) -> dict[str, Any]:
         try:
             elicitation = build_approval_elicitation(arguments)
-        except ValueError as exc:
+        except (ValueError, TypeError, OverflowError) as exc:
             raise ToolInputError(str(exc)) from exc
         if session.client_supports_elicitation and self._elicitation_callback is not None:
             reply = self._elicitation_callback(dict(elicitation))
@@ -281,7 +281,7 @@ class McpProtocolEngine:
             if action == "accept":
                 try:
                     validated = validate_against_schema(reply.get("content"), elicitation["requestedSchema"])
-                except (ValueError, TypeError) as exc:
+                except (ValueError, TypeError, OverflowError) as exc:
                     raise _RpcError(-32602, str(exc)) from exc
                 return build_elicitation_result(elicitation, action="accept", content=validated)
             if action in ("decline", "cancel"):
@@ -312,9 +312,15 @@ class McpProtocolEngine:
         raw_timeout = params.get("timeoutMs")
         timeout_sec = MAX_WAIT_SEC
         if raw_timeout is not None:
-            if isinstance(raw_timeout, bool) or not isinstance(raw_timeout, (int, float)) or not math.isfinite(float(raw_timeout)):
+            if isinstance(raw_timeout, bool) or not isinstance(raw_timeout, (int, float)):
                 raise _RpcError(-32602, "timeoutMs must be a finite number")
-            timeout_sec = max(0.0, min(float(raw_timeout) / 1000.0, MAX_WAIT_SEC))
+            try:
+                timeout_ms = float(raw_timeout)
+            except (ValueError, TypeError, OverflowError) as exc:
+                raise _RpcError(-32602, "timeoutMs must be a finite number") from exc
+            if not math.isfinite(timeout_ms):
+                raise _RpcError(-32602, "timeoutMs must be a finite number")
+            timeout_sec = max(0.0, min(timeout_ms / 1000.0, MAX_WAIT_SEC))
         return self._tasks.get_result(task_id, timeout_sec=timeout_sec)
 
     def _handle_tasks_update(self, params: Mapping[str, Any]) -> dict[str, Any]:

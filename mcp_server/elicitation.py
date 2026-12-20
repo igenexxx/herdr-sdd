@@ -24,6 +24,18 @@ APPROVAL_ACTION_KINDS: frozenset[str] = frozenset({
 VALID_ELICITATION_ACTIONS: frozenset[str] = frozenset({"accept", "decline", "cancel"})
 
 
+def _to_finite_float(val: Any, field: str) -> float:
+    if isinstance(val, bool) or not isinstance(val, (int, float)):
+        raise TypeError(f"Field '{field}' must be a number")
+    try:
+        num = float(val)
+    except (ValueError, TypeError, OverflowError) as exc:
+        raise ValueError(f"Field '{field}' must be a finite number") from exc
+    if not math.isfinite(num):
+        raise ValueError(f"Field '{field}' must be a finite number")
+    return num
+
+
 def _validate_property_value(key: str, val: Any, prop: Mapping[str, Any]) -> None:
     expected = prop.get("type")
     if expected == "boolean":
@@ -33,18 +45,14 @@ def _validate_property_value(key: str, val: Any, prop: Mapping[str, Any]) -> Non
         if isinstance(val, bool) or not isinstance(val, int):
             raise TypeError(f"Field '{key}' must be an integer")
     elif expected == "number":
-        if isinstance(val, bool) or not isinstance(val, (int, float)):
-            raise TypeError(f"Field '{key}' must be a number")
-        num = float(val)
-        if not math.isfinite(num):
-            raise ValueError(f"Field '{key}' must be a finite number")
-        if "minimum" in prop and num < float(prop["minimum"]):
+        num = _to_finite_float(val, key)
+        if "minimum" in prop and num < _to_finite_float(prop["minimum"], key):
             raise ValueError(f"Field '{key}' must be >= {prop['minimum']}")
-        if "exclusiveMinimum" in prop and num <= float(prop["exclusiveMinimum"]):
+        if "exclusiveMinimum" in prop and num <= _to_finite_float(prop["exclusiveMinimum"], key):
             raise ValueError(f"Field '{key}' must be > {prop['exclusiveMinimum']}")
-        if "maximum" in prop and num > float(prop["maximum"]):
+        if "maximum" in prop and num > _to_finite_float(prop["maximum"], key):
             raise ValueError(f"Field '{key}' must be <= {prop['maximum']}")
-        if "exclusiveMaximum" in prop and num >= float(prop["exclusiveMaximum"]):
+        if "exclusiveMaximum" in prop and num >= _to_finite_float(prop["exclusiveMaximum"], key):
             raise ValueError(f"Field '{key}' must be < {prop['exclusiveMaximum']}")
     elif expected == "string":
         if not isinstance(val, str):
@@ -91,14 +99,12 @@ def build_approval_elicitation(arguments: Mapping[str, Any]) -> dict[str, Any]:
     proposed_budget = arguments.get("proposedBudgetUsd")
     budget_val: float | None = None
     if proposed_budget is not None:
-        if (
-            isinstance(proposed_budget, bool)
-            or not isinstance(proposed_budget, (int, float))
-            or not math.isfinite(float(proposed_budget))
-            or float(proposed_budget) <= 0.0
-        ):
+        try:
+            budget_val = _to_finite_float(proposed_budget, "proposedBudgetUsd")
+        except (ValueError, TypeError, OverflowError) as exc:
+            raise ValueError("proposedBudgetUsd must be a positive finite number") from exc
+        if budget_val <= 0.0:
             raise ValueError("proposedBudgetUsd must be a positive finite number")
-        budget_val = float(proposed_budget)
 
     props: dict[str, Any] = {
         "approved": {
