@@ -8,16 +8,49 @@ const TABLE_SEP_RE = /^\s*\|(?:\s*:?-+:?\s*\|)+\s*$/;
 
 const stripQuotes = (raw) => {
   const trimmed = raw.trim();
-  const quoted = (trimmed.startsWith('"') && trimmed.endsWith('"')) || (trimmed.startsWith("'") && trimmed.endsWith("'"));
-  return quoted && trimmed.length >= 2 ? trimmed.slice(1, -1) : trimmed;
+  if (trimmed.length >= 2 && trimmed.startsWith('"') && trimmed.endsWith('"')) {
+    return trimmed.slice(1, -1).replace(/\\(["\\])/g, '$1');
+  }
+  if (trimmed.length >= 2 && trimmed.startsWith("'") && trimmed.endsWith("'")) {
+    return trimmed.slice(1, -1).replace(/''/g, "'");
+  }
+  return trimmed;
 };
 
-const parseInlineArray = (raw) =>
-  raw
-    .slice(1, -1)
-    .split(',')
-    .map((item) => stripQuotes(item))
-    .filter((item) => item.length > 0);
+const stepInlineChar = (state, ch, idx, chars) => {
+  if (state.skipNext) {
+    return { ...state, skipNext: false, current: `${state.current}${ch}` };
+  }
+  if (state.escaped) {
+    return { ...state, escaped: false, current: `${state.current}${ch}` };
+  }
+  if (state.quote === '"') {
+    if (ch === '\\') {
+      return { ...state, escaped: true, current: `${state.current}${ch}` };
+    }
+    const nextQuote = ch === '"' ? null : state.quote;
+    return { ...state, quote: nextQuote, current: `${state.current}${ch}` };
+  }
+  if (state.quote === "'") {
+    if (ch === "'" && chars[idx + 1] === "'") {
+      return { ...state, skipNext: true, current: `${state.current}${ch}` };
+    }
+    const nextQuote = ch === "'" ? null : state.quote;
+    return { ...state, quote: nextQuote, current: `${state.current}${ch}` };
+  }
+  if (ch === ',') {
+    return { ...state, current: '', items: [...state.items, state.current] };
+  }
+  const openingQuote = state.current.trim().length === 0 && (ch === '"' || ch === "'") ? ch : null;
+  return { ...state, quote: openingQuote, current: `${state.current}${ch}` };
+};
+
+const parseInlineArray = (raw) => {
+  const chars = Array.from(raw.slice(1, -1));
+  const initial = { quote: null, escaped: false, skipNext: false, current: '', items: [] };
+  const reduced = chars.reduce((state, ch, idx) => stepInlineChar(state, ch, idx, chars), initial);
+  return [...reduced.items, reduced.current].map(stripQuotes).filter((item) => item.length > 0);
+};
 
 const reduceYamlLine = (state, rawLine) => {
   const trimmed = rawLine.trim();
@@ -32,7 +65,7 @@ const reduceYamlLine = (state, rawLine) => {
       entries: { ...state.entries, [state.currentKey]: [...prev, stripQuotes(listItemMatch[1])] },
     };
   }
-  const keyMatch = rawLine.match(/^([A-Za-z0-9_]+):\s*(.*)$/);
+  const keyMatch = rawLine.match(/^([A-Za-z0-9_-]+):\s*(.*)$/);
   if (!keyMatch) {
     return state;
   }

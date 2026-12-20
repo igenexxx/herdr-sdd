@@ -1,9 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { globsOverlap } from './glob-overlap.mjs';
 import { makeIssue } from './issue.mjs';
 
 const UNIT_ID_RE = /^[a-z][a-z0-9_-]{0,31}$/;
-const GLOB_META_RE = /[*?[]/;
+const BOOLEAN_ROOT_FIELDS = ['allowTestSkips', 'allowLintSuppressions', 'allowTestDeletions'];
 
 const isNonEmptyStr = (v) => typeof v === 'string' && v.trim().length > 0;
 const isStrArray = (v) => Array.isArray(v) && v.every(isNonEmptyStr);
@@ -25,21 +26,6 @@ const extractExpectedSlug = (relPath, changesSubdir, planFileName) => {
   return relPath.slice(prefix.length, relPath.length - suffix.length);
 };
 
-const globPrefixSegments = (pattern) => {
-  const parts = String(pattern).replace(/^\.\//, '').replace(/\/+/g, '/').split('/').filter(Boolean);
-  const firstWild = parts.findIndex((seg) => GLOB_META_RE.test(seg));
-  return firstWild < 0 ? parts : parts.slice(0, firstWild);
-};
-
-const isPrefixOf = (shortList, longList) =>
-  shortList.length <= longList.length && shortList.every((seg, idx) => seg === longList[idx]);
-
-const globsOverlap = (patA, patB) => {
-  const segA = globPrefixSegments(patA);
-  const segB = globPrefixSegments(patB);
-  return isPrefixOf(segA, segB) || isPrefixOf(segB, segA);
-};
-
 const canReach = (adj, start, target, visited = new Set()) =>
   (adj[start] ?? []).some(
     (next) => next === target || (!visited.has(next) && canReach(adj, next, target, new Set([...visited, next]))),
@@ -57,6 +43,9 @@ const validateRootFields = (ctx, plan, expectedSlug) => [
   ...(!isNonEmptyStrArray(plan.immutablePaths) ? ['plan.json must declare non-empty "immutablePaths" string[]'] : []),
   ...(!Array.isArray(plan.units) || plan.units.length === 0 ? ['plan.json must declare non-empty "units" array'] : []),
   ...(plan.defaultKind !== undefined && !isNonEmptyStr(plan.defaultKind) ? ['plan.json "defaultKind" must be a non-empty string'] : []),
+  ...BOOLEAN_ROOT_FIELDS.filter((key) => plan[key] !== undefined && typeof plan[key] !== 'boolean').map(
+    (key) => `plan.json "${key}" must be a boolean`,
+  ),
 ];
 
 const validateSingleUnit = (ctx, unit, index) => {

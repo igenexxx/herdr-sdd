@@ -27,6 +27,8 @@
       "items": { "type": "string", "minLength": 1 }
     },
     "allowTestSkips": { "type": "boolean" },
+    "allowLintSuppressions": { "type": "boolean" },
+    "allowTestDeletions": { "type": "boolean" },
     "defaultKind": { "type": "string", "minLength": 1 },
     "units": {
       "type": "array",

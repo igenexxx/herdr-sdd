@@ -7,6 +7,8 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { loadValidatorConfig } from './lib/config-loader.mjs';
 import { ContextConfigError } from './lib/errors.mjs';
+import { parseMarkdownDocument } from './lib/frontmatter.mjs';
+import { globsOverlap } from './lib/glob-overlap.mjs';
 import { validateRepo } from './validate-context.mjs';
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -537,6 +539,237 @@ test('CTX-016 validates change plan.json DAG, disjoint ownedPaths, and readRoute
       assert.ok(report.issues.some((i) => i.ruleId === 'CTX-016' && i.message.includes('allowImmutableEdits')));
     });
   });
+
+  await t.test('root boolean guards (allowTestSkips, allowLintSuppressions, allowTestDeletions) validate in CTX-016 and schema', (subT) => {
+    const schema = JSON.parse(fs.readFileSync(path.join(SKILL_ROOT, 'schemas/change-plan.schema.json'), 'utf8'));
+    assert.equal(schema.additionalProperties, false);
+    ['allowTestSkips', 'allowLintSuppressions', 'allowTestDeletions'].forEach((prop) => {
+      assert.deepEqual(schema.properties[prop], { type: 'boolean' }, `Schema missing boolean "${prop}"`);
+    });
+
+    const validFlags = basePlan();
+    validFlags.allowTestSkips = false;
+    validFlags.allowLintSuppressions = true;
+    validFlags.allowTestDeletions = false;
+    withTempRepo(subT, makeChangePack(validFlags), (dir) => {
+      const report = validateRepo(dir, { mode: 'active' });
+      assert.equal(report.errors, 0, JSON.stringify(report.issues));
+    });
+
+    const invalidFlags = basePlan();
+    invalidFlags.allowTestSkips = 'false';
+    invalidFlags.allowLintSuppressions = 1;
+    invalidFlags.allowTestDeletions = null;
+    withTempRepo(subT, makeChangePack(invalidFlags), (dir) => {
+      const report = validateRepo(dir, { mode: 'active' });
+      ['allowTestSkips', 'allowLintSuppressions', 'allowTestDeletions'].forEach((prop) => {
+        assert.ok(
+          report.issues.some((i) => i.ruleId === 'CTX-016' && i.message.includes(`"${prop}" must be a boolean`)),
+          `Expected CTX-016 boolean error for ${prop}: ${JSON.stringify(report.issues)}`,
+        );
+      });
+    });
+  });
+
+  await t.test('exact glob intersection in CTX-016 distinguishes disjoint and overlapping parallel ownedPaths', (subT) => {
+    const disjointCases = [
+      ['src/*.ts', 'src/*.css'],
+      ['src/*/auth/**', 'src/*/billing/**'],
+      ['src/**/auth/*.ts', 'src/**/billing/*.css'],
+      ['src/[a-z].ts', 'src/a.ts'],
+    ];
+    disjointCases.forEach(([patA, patB]) => {
+      const plan = basePlan();
+      plan.units[0].ownedPaths = [patA];
+      plan.units[1].ownedPaths = [patB];
+      withTempRepo(subT, makeChangePack(plan), (dir) => {
+        const report = validateRepo(dir, { mode: 'active' });
+        assert.equal(report.errors, 0, `Expected disjoint (${patA} vs ${patB}), got: ${JSON.stringify(report.issues)}`);
+      });
+    });
+
+    const overlapCases = [
+      ['src/**/auth/**', 'src/**/billing/**'],
+      ['src/*.ts', 'src/a.ts'],
+      ['src/?oo.ts', 'src/foo.ts'],
+      ['src/**/a.ts', 'src/a.ts'],
+      ['src/[a-z].ts', 'src/*.ts'],
+    ];
+    overlapCases.forEach(([patA, patB]) => {
+      const plan = basePlan();
+      plan.units[0].ownedPaths = [patA];
+      plan.units[1].ownedPaths = [patB];
+      withTempRepo(subT, makeChangePack(plan), (dir) => {
+        const report = validateRepo(dir, { mode: 'active' });
+        assert.ok(
+          report.issues.some((i) => i.ruleId === 'CTX-016' && i.message.includes('overlapping ownedPaths')),
+          `Expected overlap (${patA} vs ${patB}), got: ${JSON.stringify(report.issues)}`,
+        );
+      });
+    });
+  });
+});
+
+test('globsOverlap implements exact memoized {**, **/, *, ?} intersection with literal [', () => {
+  const globToRegex = (pattern) => {
+    const norm = pattern.trim().replace(/\\/g, '/').replace(/^(?:\.\/)+/, '').replace(/^\/+/, '').replace(/\/+/g, '/');
+    let out = '^';
+    for (let i = 0; i < norm.length; ) {
+      if (norm.startsWith('**/', i)) {
+        out += '(?:.*/)?';
+        i += 3;
+      } else if (norm.startsWith('**', i)) {
+        out += '.*';
+        i += 2;
+      } else if (norm[i] === '*') {
+        out += '[^/]*';
+        i += 1;
+      } else if (norm[i] === '?') {
+        out += '[^/]';
+        i += 1;
+      } else {
+        out += norm[i].replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        i += 1;
+      }
+    }
+    return new RegExp(`${out}$`);
+  };
+
+  const disjointPairs = [
+    ['src/*.ts', 'src/*.css'],
+    ['src/*/auth/**', 'src/*/billing/**'],
+    ['src/**/auth/*.ts', 'src/**/billing/*.css'],
+    ['src/**/auth/*.ts', 'src/**/billing/*.ts'],
+    ['skills/herdr-hud/**', 'skills/repo-context/**'],
+    ['src/[a-z].ts', 'src/a.ts'],
+    ['src/*', 'src/a/b'],
+    ['src/a/**', 'src/a'],
+    ['src/*/**', 'src/a.ts'],
+    ['src/?oo.ts', 'src/oo.ts'],
+    ['src/?oo.ts', 'src/ffoo.ts'],
+    ['src/a/**/b', 'src/a/xb'],
+    ['src/**.ts', 'src/a/b.css'],
+    ['.github/**', 'github/**'],
+    ['src/a+b.ts', 'src/aab.ts'],
+    ['', 'src/**'],
+    ['src/auth/', 'src/auth/**'],
+    ['src/*', 'src/**/'],
+  ];
+
+  disjointPairs.forEach(([a, b]) => {
+    assert.equal(globsOverlap(a, b), false, `Expected disjoint: "${a}" vs "${b}"`);
+    assert.equal(globsOverlap(b, a), false, `Expected symmetric disjoint: "${b}" vs "${a}"`);
+  });
+
+  const overlappingPairsWithWitness = [
+    ['src/**/auth/**', 'src/**/billing/**', 'src/auth/billing/index.ts'],
+    ['src/**', 'src/api/**', 'src/api/index.ts'],
+    ['src/*.ts', 'src/a.ts', 'src/a.ts'],
+    ['src/?oo.ts', 'src/foo.ts', 'src/foo.ts'],
+    ['src/**/a.ts', 'src/a.ts', 'src/a.ts'],
+    ['**/a.ts', 'a.ts', 'a.ts'],
+    ['**/a.ts', 'x/y/a.ts', 'x/y/a.ts'],
+    ['src/[a-z].ts', 'src/*.ts', 'src/[a-z].ts'],
+    ['src/[a-z].ts', 'src/[a-z].ts', 'src/[a-z].ts'],
+    ['src/*a', 'src/b*', 'src/ba'],
+    ['src/**/x/**', 'src/**/y/*', 'src/x/y/z.ts'],
+    ['src/**.ts', 'src/a/b.ts', 'src/a/b.ts'],
+    ['./src/a.ts', 'src/a.ts', 'src/a.ts'],
+    ['src\\*.ts', 'src/a.ts', 'src/a.ts'],
+    ['.github/**', '.github/workflows/ci.yml', '.github/workflows/ci.yml'],
+    ['**', 'install.sh', 'install.sh'],
+  ];
+
+  overlappingPairsWithWitness.forEach(([a, b, witness]) => {
+    assert.equal(globToRegex(a).test(witness), true, `Witness "${witness}" must match "${a}"`);
+    assert.equal(globToRegex(b).test(witness), true, `Witness "${witness}" must match "${b}"`);
+    assert.equal(globsOverlap(a, b), true, `Expected overlap: "${a}" vs "${b}" (witness: ${witness})`);
+    assert.equal(globsOverlap(b, a), true, `Expected symmetric overlap: "${b}" vs "${a}"`);
+  });
+
+  const startedAt = Date.now();
+  assert.equal(
+    globsOverlap('a*a*a*a*a*a*a*a*a*a*a*a*b', 'a*a*a*a*a*a*a*a*a*a*a*a*c'),
+    false,
+  );
+  assert.equal(
+    globsOverlap('**/**/**/**/**/**/**/x.ts', '**/**/**/**/**/**/**/y.ts'),
+    false,
+  );
+  assert.ok(Date.now() - startedAt < 500, 'Memoized glob intersection should finish well under 500ms');
+});
+
+test('codeDirectoryNames detects skills and standard top-level code directories', (t) => {
+  const newDirs = ['skills', 'internal', 'pkg', 'services', 'apps', 'plugins', 'api', 'web'];
+  newDirs.forEach((dirName) => {
+    const files = makeCleanFiles('draft');
+    delete files['src/index.ts'];
+    files['context/architecture/guardrails-and-nfr.md'] = files['context/architecture/guardrails-and-nfr.md'].replace(
+      'code_refs: [src/index.ts]',
+      `code_refs: [${dirName}/mod.js]`,
+    );
+    files[`${dirName}/mod.js`] = 'export const v = 1;\n';
+
+    withTempRepo(t, files, (dir) => {
+      const report = validateRepo(dir, { mode: 'active' });
+      assert.equal(report.hasCode, true, `Expected hasCode=true for "${dirName}/"`);
+      assert.ok(
+        report.issues.some((i) => i.ruleId === 'CTX-006'),
+        `Expected CTX-006 draft-with-code error when "${dirName}/" exists`,
+      );
+    });
+  });
+
+  const docsOnly = makeCleanFiles('draft');
+  delete docsOnly['src/index.ts'];
+  docsOnly['context/architecture/guardrails-and-nfr.md'] = docsOnly['context/architecture/guardrails-and-nfr.md'].replace(
+    'code_refs: [src/index.ts]',
+    'code_refs: []',
+  );
+  docsOnly['docs/guide.md'] = '# Guide\n';
+  withTempRepo(t, docsOnly, (dir) => {
+    const report = validateRepo(dir, { mode: 'active' });
+    assert.equal(report.hasCode, false);
+  });
+});
+
+test('frontmatter parser supports hyphenated keys, quoted commas in inline arrays, and empty-value keys', () => {
+  const doc = [
+    '---',
+    'id: sample',
+    'kind: canonical',
+    'status: active',
+    'updated_at: "2026-12-20"',
+    'schema-version: "1.0"',
+    'custom-tags: ["a, b", \'c, d\', plain, "say \\"hi, there\\"", \'it\'\'s, fine\', "a, \'b\'", \'c, "d"\']',
+    'apostrophe-unquoted: [don\'t, plain]',
+    'empty-inline: []',
+    'empty-before-key:',
+    'block-list-key:',
+    '  - "first, item"',
+    '  - second',
+    'trailing-empty:',
+    '---',
+    '# Body',
+  ].join('\n');
+
+  const parsed = parseMarkdownDocument(doc);
+  assert.equal(parsed.hasFrontmatter, true);
+  assert.equal(parsed.frontmatter['schema-version'], '1.0');
+  assert.deepEqual(parsed.frontmatter['custom-tags'], [
+    'a, b',
+    'c, d',
+    'plain',
+    'say "hi, there"',
+    "it's, fine",
+    "a, 'b'",
+    'c, "d"',
+  ]);
+  assert.deepEqual(parsed.frontmatter['apostrophe-unquoted'], ["don't", 'plain']);
+  assert.deepEqual(parsed.frontmatter['empty-inline'], []);
+  assert.deepEqual(parsed.frontmatter['empty-before-key'], []);
+  assert.deepEqual(parsed.frontmatter['block-list-key'], ['first, item', 'second']);
+  assert.deepEqual(parsed.frontmatter['trailing-empty'], []);
 });
 
 test('CLI executes properly when invoked through a symlinked skill directory', (t) => {
