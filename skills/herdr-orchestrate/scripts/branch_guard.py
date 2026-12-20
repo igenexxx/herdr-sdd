@@ -269,6 +269,9 @@ def verify_branch(
     unit_id: str | None = None, allow_immutable: bool = False,
 ) -> dict[str, Any]:
     """Verify rebase freshness, dirty worktree, plan/unit scope, symlinks, and anti-reward-hacking rules."""
+    if not isinstance(base, str) or not base.strip() or base.strip().startswith("-"):
+        raise ValueError(f"Invalid base ref: {base!r}")
+    base = base.strip()
     violations: list[dict[str, str]] = []
     plan_missing = plan_path is not None and not plan_path.is_file()
     if plan_missing:
@@ -289,7 +292,7 @@ def verify_branch(
     unit: Mapping[str, Any] | None = None
     if not plan_missing and unit_id:
         unit = next((u for u in (plan.get("units") or []) if isinstance(u, Mapping) and str(u.get("id", "")) == unit_id), None)
-        if plan and unit is None:
+        if unit is None:
             violations.append({"code": "UNKNOWN_UNIT", "file": str(plan_path or ""), "message": f"Unit '{unit_id}' not found in plan"})
 
     if isinstance(unit, Mapping) and str(unit.get("mode", "")) == "readonly" and (changed or dirty):

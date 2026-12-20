@@ -899,6 +899,54 @@ class OrchGuardTest(unittest.TestCase):
             self.assertIn("LINT_SUPPRESSION_INJECTED", by_code, res)
             self.assertEqual(by_code["LINT_SUPPRESSION_INJECTED"], "src/sneaky.py")
 
+    def test_branch_guard_rejects_invalid_base_ref_and_empty_or_omitted_plan_unknown_unit(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            repo = root / "repo"
+            _init_git_repo(repo)
+            (repo / "README.md").write_text("init\n", encoding="utf-8")
+            _git(repo, "add", ".")
+            _git(repo, "commit", "-m", "init")
+            _git(repo, "checkout", "-b", "feat-m03")
+
+            # 1) Empty, whitespace-only, and leading-'-' base refs raise ValueError before invoking git
+            for bad_base in ("", "   ", "-a", "--all", "--force", " --evil"):
+                with self.subTest(bad_base=bad_base), self.assertRaisesRegex(ValueError, "Invalid base ref"):
+                    branch_guard.verify_branch(base=bad_base, worktree=repo)
+
+            # CLI orch-guard.py verify-branch also exits 2 on leading-'-' base ref
+            cli_bad = subprocess.run(
+                [sys.executable, str(SCRIPT_PATH), "verify-branch", "--base=--evil", "--worktree", str(repo)],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(cli_bad.returncode, 2, cli_bad.stdout + cli_bad.stderr)
+            self.assertIn("Invalid base ref", json.loads(cli_bad.stdout)["error"])
+
+            # Valid base ref with surrounding whitespace is trimmed and succeeds when unit_id is omitted
+            ok_trimmed = branch_guard.verify_branch(base=" main ", worktree=repo)
+            self.assertTrue(ok_trimmed["ok"], ok_trimmed)
+
+            # 2) UNKNOWN_UNIT fires even when plan.json is {}, has empty units, or plan_path is omitted
+            empty_plan = root / "empty-plan.json"
+            empty_plan.write_text("{}\n", encoding="utf-8")
+            res_empty_plan = branch_guard.verify_branch(base="main", worktree=repo, plan_path=empty_plan, unit_id="u01")
+            self.assertFalse(res_empty_plan["ok"])
+            self.assertEqual({v["code"] for v in res_empty_plan["violations"]}, {"UNKNOWN_UNIT"})
+
+            no_units_plan = root / "no-units-plan.json"
+            no_units_plan.write_text(json.dumps({"units": []}), encoding="utf-8")
+            res_no_units = branch_guard.verify_branch(base="main", worktree=repo, plan_path=no_units_plan, unit_id="u01")
+            self.assertFalse(res_no_units["ok"])
+            self.assertEqual({v["code"] for v in res_no_units["violations"]}, {"UNKNOWN_UNIT"})
+
+            res_omitted_plan = branch_guard.verify_branch(base="main", worktree=repo, plan_path=None, unit_id="u01")
+            self.assertFalse(res_omitted_plan["ok"])
+            self.assertEqual({v["code"] for v in res_omitted_plan["violations"]}, {"UNKNOWN_UNIT"})
+
+            # Missing plan_path still reports PLAN_NOT_FOUND without spurious UNKNOWN_UNIT
+            res_missing = branch_guard.verify_branch(base="main", worktree=repo, plan_path=root / "absent.json", unit_id="u01")
+            self.assertEqual({v["code"] for v in res_missing["violations"]}, {"PLAN_NOT_FOUND"})
+
 
 if __name__ == "__main__":
     unittest.main()
