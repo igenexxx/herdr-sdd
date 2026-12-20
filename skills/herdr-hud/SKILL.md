@@ -1,6 +1,6 @@
 ---
 name: herdr-hud
-description: "Adaptive Top Horizontal Generative HUD, Native Sidebar telemetry, and Zero-LLM watchdog CLI for Herdr. Covers starting, designing custom render.py/full_render.py views, updating HUD state/worker badges, running herdr-hud watch, and stopping. Does NOT orchestrate agents or worker tabs — use herdr-orchestrate for spawning and managing agents. Requires HERDR_ENV=1."
+description: "Adaptive Top Horizontal Generative HUD, Native Sidebar telemetry, local 127.0.0.1 OTLP FinOps collector, and Zero-LLM watchdog CLI for Herdr. Covers starting, designing custom render.py/full_render.py views, updating HUD state/worker badges, running herdr-hud otlp and herdr-hud watch, and stopping. Does NOT orchestrate agents or worker tabs — use herdr-orchestrate for spawning and managing agents. Requires HERDR_ENV=1."
 license: MIT
 compatibility: "Requires Herdr 0.9.5+ (HERDR_ENV=1) and Python 3.10+ stdlib on macOS, WSL2, or Linux."
 metadata:
@@ -51,10 +51,10 @@ Layer 1 (Row 1) is owned by `herdr-hud` itself: it always renders the live Pulse
   3. there is genuinely no live disk/git/test/log/port signal worth measuring beyond generic step/unit labels (never invent fake filler metrics).
 
 ### Contract for `<session_dir>/render.py`
-- Env vars provided: `HUD_COLS`, `HUD_ROWS`, `HUD_TOTAL_ROWS`, `HUD_SESSION_DIR`, `HUD_SNAPSHOT_PATH`, `HUD_PROJECT_DIR`, `HUD_WORKSPACE_ID`, `HUD_LEAD_PANE_ID`, `HUD_SRC_DIR` (also prepended to `PYTHONPATH`), `HUD_VIEW` (`1..4`), `HUD_HIDE_DONE` (`1`/`0`), `HUD_SCROLL` (`0..N`). **Optional** ANSI-safe building blocks (use freely or write raw ANSI/Unicode — never a mandatory template): `style`, `strip_ansi`, `pad_ansi`, `columns`, `kv_row`, `sparkline`, `format_progress_bar`, `auto_progress_bar`, `render_view_tabs` from `herdr_hud.ansi`, `SPINNER_FRAMES` / `format_duration` from `herdr_hud.pulse`, and `render_sdd_dashboard` from `herdr_hud.sdd`.
+- Env vars provided: `HUD_COLS`, `HUD_ROWS`, `HUD_TOTAL_ROWS`, `HUD_SESSION_DIR`, `HUD_SNAPSHOT_PATH`, `HUD_PROJECT_DIR`, `HUD_WORKSPACE_ID`, `HUD_LEAD_PANE_ID`, `HUD_SRC_DIR` (also prepended to `PYTHONPATH`), `HUD_VIEW` (`1..4`), `HUD_HIDE_DONE` (`1`/`0`), `HUD_SCROLL` (`0..N`). **Optional** ANSI-safe building blocks (use freely or write raw ANSI/Unicode — never a mandatory template): `style`, `strip_ansi`, `pad_ansi`, `columns`, `kv_row`, `sparkline`, `format_progress_bar`, `auto_progress_bar`, `render_view_tabs` from `herdr_hud.ansi`, `SPINNER_FRAMES` / `format_duration` from `herdr_hud.pulse`, `render_sdd_dashboard` from `herdr_hud.sdd`, and `load_finops` / `evaluate_budget` / `render_finops_badge` / `build_otlp_env` from `herdr_hud.finops_view`.
 - Layer 1 automatically discovers workers across the current workspace, linked Git worktree workspaces, and panes registered via `--worker` (always pass a real `pane_id` like `w1:p2`, not a string alias), preferring dynamic `herdr pane rename` labels over static startup names. It also surfaces currently executing utility panes (`deploy:*`, `cmd:*`) as `<N> cmd` and the lead agent's active background shells (e.g. Claude Code's `1 shell still running`) as `bg:<N>`, without letting unrelated idle tabs hide the lead's status.
-- Built-in SDD fallback (`herdr_hud.sdd.render_sdd_dashboard`) is **opt-in**: pass `--sdd` (and optionally `--plan <path>`) to `herdr-hud start` to render change progress, gate pills, worktree diff stats, and watchdog status when no custom `render.*` script exists. Non-SDD sessions never leak stale `.orchestrator/state.json` or unrelated `plan.json` units.
-- For multi-hour / overnight orchestrations, launch `herdr-hud watch --session-dir "$SESSION_DIR"` in a labelled utility pane (`cmd:watchdog`) for Zero-LLM quota `429` cooldown auto-resume, stall detection, and safe idle-Lead wakeups.
+- Built-in SDD fallback (`herdr_hud.sdd.render_sdd_dashboard`) is **opt-in**: pass `--sdd` (and optionally `--plan <path>`) to `herdr-hud start` to render change progress, gate pills, worktree diff stats, FinOps badges (`💰 $X.XX/$Y.YY · N% cache`, `⚠ BUDGET`), and watchdog status (`↻ FAILOVER <from>→<to>`, `⏸ QUOTA`, `⚠ STALL`) when no custom `render.*` script exists. Non-SDD sessions never leak stale `.orchestrator/state.json` or unrelated `plan.json` units.
+- For multi-hour / overnight orchestrations, launch `herdr-hud watch --session-dir "$SESSION_DIR"` in a labelled utility pane (`cmd:watchdog`) for Zero-LLM FinOps budget circuit breaking, worker `429` `quota_failover` busy-Lead retry, quota cooldown auto-resume, stall detection, and safe idle-Lead wakeups.
 - `HUD_SNAPSHOT_PATH` (also piped on `stdin`) contains JSON:
   - `elapsed_sec`, `tick`, `viewport` (`cols`, `canvas_rows`)
   - `state` (your `state.json`: `goal`, `progress`, `phase`, `steps`, `workers`, custom keys)
@@ -102,7 +102,25 @@ else:
 print("\n".join([*body, *[""] * max(0, rows - 1 - len(body)), render_view_tabs(("Overview", "Agents", "Checks"), view, hide_done=hide_done)]))
 ```
 
-## 4. Keep Native Sidebar & Semantic State in Sync
+## 4. Local OTLP FinOps Collector, Budget Breaker & Watchdog Failover
+
+Track real token/USD spend and enforce FinOps budgets locally at `$0` LLM tokens with zero external dependencies:
+
+```bash
+# Run loopback-only 127.0.0.1 OTLP/HTTP JSON collector (e.g. in utility pane cmd:otlp)
+herdr-hud otlp [--port 0] [--session-dir <dir>] [--plan <path>] [--budget-usd <float>] [--trace-file <path>] [--no-traces]
+```
+
+- **Loopback-only & edge-hardened (`otlp_collector.py`):** binds strictly to `127.0.0.1` (`port=0` default ephemeral port; prints single-line startup JSON with `endpoint`, `finops_file`, `trace_file` to stdout; skips `HERDR_ENV=1` when `--session-dir` is explicit). Accepts only `POST /v1/metrics` and `POST /v1/traces` (returning `200 {"partialSuccess":{}}`), rejecting non-`POST` (`405`), unknown paths (`404`), any `Transfer-Encoding` (`400`), missing/duplicate/non-loopback `Host` or `Origin` (`403`), missing/invalid `Content-Length` (`411`), payloads `> max_payload_bytes` (`2 MiB`, `413`), and `NaN`/`Infinity`/excessive nesting depth/non-object JSON (`400`).
+- **Single-writer persistence & PII redaction (`otlp_accumulator.py`):** writes spend summaries atomically to `<session_dir>/finops.json` (lock-free read by `sdd.py` and `watchdog.py`, never racing with `state.json`) with metrics-over-traces double-count prevention. Appends allowlisted metadata (`ts`, `endpoint`, `unit_id`, `model`, token counts, `cost_usd`, `span_name`, `duration_ms`, `status_code`) to `0o600` `<session_dir>/otel-traces.jsonl` (auto-rotated at `10 MiB` to `.1`), redacting all prompt/completion bodies (`gen_ai.prompt`, `gen_ai.completion`, `gen_ai.input.messages`, `gen_ai.output.messages`, `event.body`).
+- **Config & worker env propagation:** tune `finops` defaults (`bind_host`, `max_payload_bytes`, `finops_filename`, `trace_filename`, `max_trace_bytes`, `pricing_per_mtok`) in `config/defaults.json`. Pass `herdr_hud.finops_view.build_otlp_env(endpoint, unit_id)` to spawned workers (`CLAUDE_CODE_ENABLE_TELEMETRY=1`, `OTEL_METRICS_EXPORTER=otlp`, `OTEL_TRACES_EXPORTER=otlp`, `OTEL_LOGS_EXPORTER=none`, `OTEL_METRIC_EXPORT_INTERVAL=5000`, `OTEL_EXPORTER_OTLP_PROTOCOL=http/json`, `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_RESOURCE_ATTRIBUTES=herdr.unit_id=<unit_id>`).
+- **HUD badges & budget override (`finops_view.py`):** SDD headers render `$X.XX/$Y.YY` with cache-hit ratio (`💰 $X.XX/$Y.YY · N% cache`), `⚠ BUDGET` (`⚠ BUDGET $X.XX/$Y.YY` or unit breach `⚠ BUDGET <uid> $X.XX/$Y.YY`), and `↻ FAILOVER <from>→<to>`. When `budgetUsd` is breached, `herdr-hud watch` evaluates the budget before active cooldowns, sends a one-shot alert to idle Lead, and pauses (`watchdog.status = "budget_exceeded"`) until the human raises the cap at runtime without editing immutable `plan.json`:
+  ```bash
+  herdr-hud update --state-json '{"budget_override_usd": 25.0}'
+  ```
+- **Watchdog worker `429` failover (`watchdog.py`):** when a non-Lead worker hits `429` and an unblocked entry exists in `fallbackKinds[]`, `watchdog.py` persists `{"status": "quota_failover", "target": "<pane>", "failed_kind": "<from>", "fallback_kind": "<to>", "woke": <bool>}` and retries waking Lead on subsequent ticks (`failover_await_lead`) if Lead was busy, falling back to `quota_cooldown` only when Lead hits `429` or fallbacks are exhausted.
+
+## 5. Keep Native Sidebar & Semantic State in Sync
 
 Update semantic milestones and register workers so **both** the Top HUD and Herdr's left sidebar stay informative:
 
@@ -118,7 +136,7 @@ herdr-hud update \
 - Sidebar tokens (`$goal`, `$progress`, `$task`) work automatically once `~/.config/herdr/config.toml` has been initialized via `herdr-hud setup-sidebar` (unused tokens auto-hide when no HUD session is running).
 - **Scope boundary:** `herdr-hud` only displays telemetry and tracks panes/tabs passed via `--worker` / `--track-tab`. For creating tabs, worktrees, and orchestrating worker agents, use the **`herdr-orchestrate`** skill.
 
-## 5. Clean Teardown
+## 6. Clean Teardown
 
 When the task finishes, close the HUD pane and clear sidebar tokens (add `--close-workers` only if you want to close the tracked background tabs you created):
 

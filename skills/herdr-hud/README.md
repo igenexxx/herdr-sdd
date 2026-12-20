@@ -10,6 +10,7 @@ Adaptive **Top Horizontal Generative HUD** (Variant A) + **Native Herdr Sidebar 
   - **Layer 2 / Full-Pane Generative Canvas:** by default, the coding agent writes a tiny task-specific `render.py` (keeping Row 1 Pulse Bar) or `full_render.py` (taking over 100% of the top pane `HUD_TOTAL_ROWS × HUD_COLS` — also `.mjs`/`.js`/`.sh`/`board.*`) into the session temp directory (`$TMPDIR/herdr-hud/...`, keeping git repos clean) **before** starting main edits or spawning workers, with full freedom over layout and widgets (multi-column Bento panels, Kanban lanes, DAGs, sparklines, heatmaps, tables). `HUD_PROJECT_DIR` points at the repo root and `HUD_SRC_DIR` is prepended to `PYTHONPATH` (optional helpers: `pad_ansi`, `columns`, `sparkline`, `format_progress_bar`, `style`, `render_sdd_dashboard`). Runs at `1 Hz` locally for **$0 LLM tokens**, with strict ANSI/Unicode viewport clipping, built-in fallback (used only for trivial tasks or when custom telemetry adds nothing, plus opt-in `--sdd`), and zero flicker (alternate screen + DEC synchronized output).
 - **Interactive keyboard controls (when the top HUD pane is focused):** `1`–`4` / `Tab` / `←` `→` switch views, `h` toggles completed (`done`) items, `j` / `k` (or `↑` `↓`) scroll lists, `r` refreshes immediately, and `q` closes the HUD pane.
 - **Native Herdr Sidebar fallback & mirror:** automatically pushes `$goal`, `$progress`, and per-worker `$task` + `working` state labels via `herdr workspace report-metadata` and `herdr pane report-metadata`. On short screens (`< 28` rows), skips splitting and runs purely in the native sidebar.
+- **Local OTLP/HTTP JSON FinOps collector & Budget Breaker (`herdr-hud otlp`):** zero-dependency `127.0.0.1`-only HTTP collector (`/v1/metrics` and `/v1/traces`) with strict `Host`/`Origin`/size/depth/`NaN` guards, single-writer `<session_dir>/finops.json`, PII-redacted `0o600` rotating `<session_dir>/otel-traces.jsonl`, `build_otlp_env(endpoint, unit_id)` worker env helper, SDD header badges (`$X.XX/$Y.YY`, `⚠ BUDGET`, `↻ FAILOVER <from>→<to>`), runtime `budget_override_usd` unpause, and watchdog budget breaker + worker `429` `quota_failover` busy-Lead retry.
 
 ## Quick Start
 
@@ -27,10 +28,15 @@ herdr-hud update \
   --phase "Updating tests" \
   --worker "w9:p2=fix jwt tests"
 
-# 4. Drop any custom live renderer into the printed session_dir/render.py
+# 4. Optional: start the local 127.0.0.1 OTLP FinOps collector & raise budget at runtime if breached
+herdr-hud otlp --port 0 --session-dir "$SESSION_DIR" --plan context/changes/<slug>/plan.json
+# To unpause after ⚠ BUDGET without editing immutable plan.json:
+herdr-hud update --state-json '{"budget_override_usd": 25.0}'
+
+# 5. Drop any custom live renderer into the printed session_dir/render.py
 #    (hot-reloaded every 1s automatically!)
 
-# 5. Clean up when done (closes HUD pane + clears sidebar tokens)
+# 6. Clean up when done (closes HUD pane + clears sidebar tokens)
 herdr-hud stop
 ```
 
@@ -38,14 +44,20 @@ herdr-hud stop
 
 | Module | Responsibility |
 |---|---|
-| [config/defaults.json](config/defaults.json) | Externalized defaults (ratio, min rows, intervals, timeouts, sidebar token names/colors) |
+| [config/defaults.json](config/defaults.json) | Externalized defaults (ratio, min rows, intervals, timeouts, sidebar tokens, watchdog patterns, `finops` bind/limits/pricing table) |
 | [src/herdr_hud/ansi.py](src/herdr_hud/ansi.py) | ANSI-aware + East-Asian/Unicode display-width clipping & viewport fitting |
 | [src/herdr_hud/herdr_client.py](src/herdr_hud/herdr_client.py) | DI-friendly Herdr CLI/API port & subprocess adapter |
+| [src/herdr_hud/socket_client.py](src/herdr_hud/socket_client.py) | Direct Protocol 22 `herdr.sock` `AF_UNIX` client + `AdaptiveHerdrClient` backoff fallback |
+| [src/herdr_hud/event_stream.py](src/herdr_hud/event_stream.py) | Non-blocking Protocol 22 `events.subscribe` stream for zero-poll wakeups |
 | [src/herdr_hud/pulse.py](src/herdr_hud/pulse.py) | Layer 1 live Pulse Bar & per-pane state duration tracker |
 | [src/herdr_hud/canvas.py](src/herdr_hud/canvas.py) | Layer 2 renderer strategy registry (`.py`, `.mjs`, `.js`, `.sh`, `board.ansi`, `board.txt`, fallback) |
-| [src/herdr_hud/sdd.py](src/herdr_hud/sdd.py) | Zero-LLM SDD dashboard renderer (`context/changes/*/plan.json` + `.orchestrator/state.json` + worktree diffs) |
-| [src/herdr_hud/watchdog.py](src/herdr_hud/watchdog.py) | Zero-LLM Marathon Watchdog (`herdr-hud watch`: quota `429` cooldown auto-resume, stall & orphan-idle wakeups) |
-| [src/herdr_hud/runner.py](src/herdr_hud/runner.py) | Flicker-free alt-screen TUI loop (`SIGWINCH`, DEC sync output, `q`/`r` keys) |
+| [src/herdr_hud/otlp_collector.py](src/herdr_hud/otlp_collector.py) | Hardened `127.0.0.1`-only stdlib OTLP/HTTP JSON server (`/v1/metrics`, `/v1/traces`) with `Host`/`Origin`/size/depth/`NaN` guards |
+| [src/herdr_hud/otlp_accumulator.py](src/herdr_hud/otlp_accumulator.py) | Thread-safe single-writer `finops.json` aggregator, metrics-over-traces dedup, and `0o600` PII-redacted rotating `otel-traces.jsonl` |
+| [src/herdr_hud/finops_view.py](src/herdr_hud/finops_view.py) | `build_otlp_env`, `evaluate_budget` (`budget_override_usd`), `$X.XX/$Y.YY` / `⚠ BUDGET` / `↻ FAILOVER` header badges, failover selector |
+| [src/herdr_hud/sdd.py](src/herdr_hud/sdd.py) | Zero-LLM SDD dashboard renderer (`plan.json` + `.orchestrator/state.json` + `finops.json` + worktree diffs) |
+| [src/herdr_hud/watchdog.py](src/herdr_hud/watchdog.py) | Zero-LLM Marathon Watchdog (`herdr-hud watch`: budget circuit breaker, worker `429` `quota_failover` busy-Lead retry, quota cooldown, stall & orphan-idle wakeups) |
+| [src/herdr_hud/watchdog_filters.py](src/herdr_hud/watchdog_filters.py) | 3-state diff filter (`OUTSIDE`/`HEADER`/`HUNK`) & cooldown duration parser |
+| [src/herdr_hud/runner.py](src/herdr_hud/runner.py) | Flicker-free alt-screen TUI loop (`SIGWINCH`, DEC sync output, `1-4`/`Tab`/`h`/`j`/`k`/`q`/`r` keys) |
 | [src/herdr_hud/sidebar.py](src/herdr_hud/sidebar.py) | Native Herdr sidebar metadata pusher & safe `config.toml` setup with `herdr config check` |
 | [src/herdr_hud/lifecycle.py](src/herdr_hud/lifecycle.py) | Adaptive A+B `start` / `update` / `status` / `stop` orchestration |
 | [SKILL.md](SKILL.md) | Concise agent skill for Antigravity, Claude Code, Codex, etc. |

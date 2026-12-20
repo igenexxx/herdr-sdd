@@ -13,11 +13,11 @@ Team Lead & Delivery Manager SDLC orchestration skill for [Herdr `0.9.5+`](https
 
 - **Right-Sized SDLC Tiers (`S` / `M` / `L` — 15 min to Multi-Day):** Zero-ceremony fast path on `~5–25m` `Tier S` fixes (no charter pause, `egm`, or `plan.json` overhead), while scaling smoothly to multi-day `Tier L` Slice-by-Slice marathons with charters, waves, QA + live Browser verification, Security, Code Review, and `repo-context fold`.
 - **Autonomous `repo-context` Invocation & Hydration:** Compiles `context/changes/<slug>/plan.json` into `.orchestrator/state.json` via `scripts/orch-guard.py hydrate`, and autonomously calls `repo-context` (`init`, `bootstrap`, `explore`, `change`, mid-flight `docs:context` enrichment, and `fold`) in a dedicated Herdr tab whenever context is missing or needs to be supplemented.
-- **Safety 2.0 Pre-Execution Hooks, OS Sandboxing & Native Worktrees (`scripts/safety_hooks.py`, `scripts/pre_tool_guard.py`):** `orch-guard.py init-worktree` creates isolated worktrees (using native `herdr worktree create --no-focus --trust-repository` when `--use-herdr-worktree` is set, with automatic `git worktree add` fallback), stores tamper-resistant unit policies outside `worktreeRoot` (`<git-common-dir-parent>/.orchestrator/policies/`, `0o700`), installs dialect-accurate fail-closed `PreToolUse` hooks (`agy` `.agents/hooks.json`, `claude` `.claude/settings.local.json`, `copilot` `.github/hooks/herdr-sdd-guard.json`) with tracked-file conflict detection and flock-safe `<git-common-dir>/info/exclude`, probes live OS sandboxing (`bwrap` userns probe on Linux/WSL; `/usr/bin/sandbox-exec` on macOS), and logs explicit `--no-sandbox` opt-outs to `decisions.md` + `events.jsonl`.
+- **Safety 2.0 Pre-Execution Hooks, OS Sandboxing & Pluggable VCS (`git`/`jj`) (`scripts/safety_hooks.py`, `scripts/pre_tool_guard.py`, `scripts/shell_guard.py`, `scripts/vcs_adapter.py`):** `orch-guard.py init-worktree [--vcs-mode auto|git|jj]` creates isolated Git worktrees (native `herdr worktree create --no-focus --trust-repository` when `--use-herdr-worktree` is set, with automatic `git worktree add` fallback) or Jujutsu (`jj`) workspaces (`jj workspace add`), stores tamper-resistant unit policies outside `worktreeRoot` (`<primary-repo>/.orchestrator/policies/`, `0o700`), installs dialect-accurate fail-closed `PreToolUse` hooks (`agy` `.agents/hooks.json`, `claude` `.claude/settings.local.json`, `copilot` `.github/hooks/herdr-sdd-guard.json`) with tracked-file conflict detection, `.jj/**` & `jj` destructive shell blocks, flock-safe `<git-common-dir>/info/exclude` + `<primary>/.jj/repo/config.toml` `[snapshot] auto-track` excludes, probes live OS sandboxing (`bwrap` userns probe on Linux/WSL; `/usr/bin/sandbox-exec` on macOS), logs explicit `--no-sandbox` opt-outs to `decisions.md` + `events.jsonl`, and supports workspace-isolated rollback via `orch-guard.py vcs-rollback` (plus guarded `--global-op` for `jj op restore`).
 - **Flock-Protected `events.jsonl` & Lossless State Materialization (`scripts/event_log.py`):** Serializes all `.orchestrator/state.json` updates under advisory `fcntl.flock` (`.state.lock`), appends NDJSON records to `events.jsonl`, and supports `orch-guard.py record-event` and crash-resilient `orch-guard.py rebuild-state`.
-- **Dynamic Model, Flag & Subagent Introspection (`config/model-routing.json`, `scripts/harness_probe.py`, `scripts/model_router.py`):** Probes live `<kind> --help` flags and live models for **any** Herdr-supported `--kind` (caching in `.orchestrator/harness-capabilities.json`), classifies unseen models into 4 tiers (`fast`, `balanced`, `paired`, `frontier`), auto-escalates on retry, reroutes around quota-blocked models (`--blocked-model`), and injects `subagentPolicy` into contractor briefs.
-- **Hardened Refinery & Anti-Reward-Hacking Guard (`scripts/branch_guard.py` via `orch-guard.py verify-branch`):** Mechanically blocks squash-merge on `REBASE_REQUIRED`, `IMMUTABLE_MODIFIED`, `OUT_OF_SCOPE_EDIT`, `TEST_SKIP_INJECTED`, `LINT_SUPPRESSION_INJECTED`, `TEST_DELETED`, `PLAN_NOT_FOUND`, `UNKNOWN_UNIT`, `DIRTY_WORKTREE`, `READONLY_UNIT_MODIFIED`, and `SYMLINK_ESCAPE`.
-- **Multi-Hour / Multi-Day Marathon Resilience:** Live `herdr-hud` top strip (Custom HUD First `render.py`/`full_render.py` + Protocol 22 socket transport) + `herdr-hud watch` Zero-LLM supervisor, 3-attempt Circuit Breaker, episodic Lead shift rotation (`orch-guard.py handoff`), adaptive warm-session reuse, and timed macOS `caffeinate` leases.
+- **Dynamic Model, Flag, Subagent & Cross-Provider `429` Failover Routing (`config/model-routing.json`, `scripts/harness_probe.py`, `scripts/model_router.py`, `scripts/failover_router.py`):** Probes live `<kind> --help` flags and live models for **any** Herdr-supported `--kind` (caching in `.orchestrator/harness-capabilities.json`), classifies unseen models into 4 tiers (`fast`, `balanced`, `paired`, `frontier`), auto-escalates on retry, reroutes around quota-blocked models (`--blocked-model`) or exhausted provider kinds (`--blocked-kind` walking `fallbackKinds` with cumulative persisted `blockedKinds[]`, foreign pin clearing, `failoverFromKind`/`failoverExhausted`, and `unit.failover` events), and injects `subagentPolicy` into contractor briefs.
+- **Hardened Refinery & Anti-Reward-Hacking Guard (`scripts/branch_guard.py` via `orch-guard.py verify-branch [--vcs-mode auto|git|jj]`):** Mechanically blocks squash-merge across both Git and `jj` workspaces on `REBASE_REQUIRED`, `IMMUTABLE_MODIFIED`, `OUT_OF_SCOPE_EDIT`, `TEST_SKIP_INJECTED`, `LINT_SUPPRESSION_INJECTED`, `TEST_DELETED`, `PLAN_NOT_FOUND`, `UNKNOWN_UNIT`, `DIRTY_WORKTREE`, `READONLY_UNIT_MODIFIED`, and `SYMLINK_ESCAPE`.
+- **Multi-Hour / Multi-Day Marathon Resilience:** Live `herdr-hud` top strip (Custom HUD First `render.py`/`full_render.py`, Protocol 22 socket transport, optional `herdr-hud otlp` FinOps collector & `budgetUsd` breaker) + `herdr-hud watch` Zero-LLM supervisor (`budget_exceeded`, worker `429` `quota_failover` busy-Lead retry), 3-attempt Circuit Breaker with `vcs-rollback`, episodic Lead shift rotation (`orch-guard.py handoff`), adaptive warm-session reuse, and timed macOS `caffeinate` leases.
 
 ## Package Layout
 
@@ -26,24 +26,29 @@ herdr-orchestrate/
 ├── SKILL.md                             # Compact agent orchestration runbook (< 24 KB)
 ├── README.md                            # Human reference & CLI usage
 ├── references/
-│   ├── model-routing-and-subagents.md   # 4-tier routing, autonomous flags, executionMode table
-│   ├── safety-hooks-and-worktrees.md    # init-worktree, PreToolUse hooks, OS sandbox, events.jsonl, verify-branch
-│   └── phase-playbooks.md               # repo-context, custom HUD, spec:egm, Browser Gate, warm reuse, brief template
+│   ├── model-routing-and-subagents.md   # 4-tier routing, cross-provider 429 failover, autonomous flags, executionMode
+│   ├── safety-hooks-and-worktrees.md    # init-worktree, VcsAdapter (git/jj), vcs-rollback, PreToolUse/shell guards, events.jsonl, verify-branch
+│   └── phase-playbooks.md               # repo-context, custom HUD, OTLP FinOps, quota_failover, spec:egm, Browser Gate, warm reuse, brief template
 ├── config/
-│   └── model-routing.json               # Declarative CLI probe, classification & subagent policy schema (v2)
+│   └── model-routing.json               # Declarative CLI probe, classification, defaultFallbackKinds & subagent policy schema (v2)
 ├── scripts/
-│   ├── branch_guard.py                  # Hardened Refinery & anti-reward-hacking git diff/worktree verifier
+│   ├── branch_guard.py                  # Hardened Refinery & anti-reward-hacking git/jj diff & workspace verifier
 │   ├── event_log.py                     # Flock-synchronized append-only events.jsonl & lossless state materializer
+│   ├── failover_router.py               # Cross-provider 429 failover router, cumulative blockedKinds & unit.failover events
 │   ├── harness_probe.py                 # Live --help & models introspection + TTL cache + version ranking
 │   ├── model_router.py                  # Fail-closed model resolver, effort clamping & escalation logic
-│   ├── orch-guard.py                    # Unified CLI: hydrate, probe-harness, resolve-models, init-worktree, record-event, rebuild-state, verify-branch, handoff
-│   ├── pre_tool_guard.py                # Fail-closed PreToolUse hook guard (--dialect agy|claude|copilot)
-│   └── safety_hooks.py                  # Policy writer, dialect hook installer, OS sandbox probe & worktree initializer
+│   ├── orch-guard.py                    # Unified CLI: hydrate, probe-harness, resolve-models, init-worktree, vcs-rollback, record-event, rebuild-state, verify-branch, handoff
+│   ├── pre_tool_guard.py                # Fail-closed PreToolUse hook guard (--dialect agy|claude|copilot) with .jj protection
+│   ├── safety_hooks.py                  # Policy writer, dialect hook installer, OS sandbox probe, git/jj excludes & workspace initializer
+│   ├── shell_guard.py                   # Hardened POSIX shell parser blocking git/jj/gh/rm/pipe-to-interpreter & secret/control-plane bypasses
+│   └── vcs_adapter.py                   # Pluggable GitVcsAdapter & JjVcsAdapter (workspace, diff, conflicts, rebase, rollback)
 └── tests/
     ├── test_event_log.py                # Flock concurrency, crash-tail & lossless replay tests
+    ├── test_failover_router.py          # Cross-provider 429 failover, cumulative blockedKinds & unit.failover event tests
     ├── test_orch_guard.py               # Routing, hydration, handoff & hardened branch_guard tests
-    ├── test_pre_tool_guard.py           # Adversarial PreToolUse tests across agy, claude, and copilot dialects
-    └── test_safety_hooks.py             # Worktree init, tracked-hook conflict, bwrap/seatbelt probe & --no-sandbox tests
+    ├── test_pre_tool_guard.py           # Adversarial PreToolUse & shell_guard tests across agy, claude, copilot & jj commands
+    ├── test_safety_hooks.py             # Worktree init, tracked-hook conflict, jj excludes, bwrap/seatbelt probe & --no-sandbox tests
+    └── test_vcs_adapter.py              # GitVcsAdapter & JjVcsAdapter workspace, rename, conflict, isolated rollback & --global-op tests
 ```
 
 ## Runtime State Layout (`.orchestrator/`, Git-Ignored, `0o700`)
@@ -75,12 +80,12 @@ python3 ~/.agents/skills/herdr-orchestrate/scripts/orch-guard.py probe-harness \
 # 2. Hydrate (or idempotently resume) .orchestrator/state.json from plan.json
 python3 ~/.agents/skills/herdr-orchestrate/scripts/orch-guard.py hydrate \
   --plan context/changes/<slug>/plan.json \
-  --state .orchestrator/state.json [--kind agy|claude|opencode] [--refresh-harnesses]
+  --state .orchestrator/state.json [--kind agy|claude|opencode] [--blocked-kind <kind>] [--refresh-harnesses]
 
-# 3. Provision isolated worktree + Safety 2.0 PreToolUse hooks + OS sandbox probe
+# 3. Provision isolated git/jj workspace + Safety 2.0 PreToolUse hooks + OS sandbox probe
 python3 ~/.agents/skills/herdr-orchestrate/scripts/orch-guard.py init-worktree \
   --plan context/changes/<slug>/plan.json --unit u01 \
-  --worktree ../<repo>-wt/u01 --branch slice/u01 [--use-herdr-worktree] [--no-sandbox]
+  --worktree ../<repo>-wt/u01 --branch slice/u01 [--vcs-mode auto|git|jj] [--use-herdr-worktree] [--no-sandbox]
 
 # 4. Append flock-safe event & patch state.json (or rebuild state.json from events.jsonl)
 python3 ~/.agents/skills/herdr-orchestrate/scripts/orch-guard.py record-event \
@@ -89,17 +94,23 @@ python3 ~/.agents/skills/herdr-orchestrate/scripts/orch-guard.py record-event \
 python3 ~/.agents/skills/herdr-orchestrate/scripts/orch-guard.py rebuild-state \
   --state .orchestrator/state.json
 
-# 5. Re-resolve, escalate, or reroute models around quota-blocked IDs
+# 5. Re-resolve, escalate, or failover around quota-blocked models or provider kinds
 python3 ~/.agents/skills/herdr-orchestrate/scripts/orch-guard.py resolve-models \
   --state .orchestrator/state.json \
-  --unit u01 [--kind agy|claude|opencode] [--escalate] [--blocked-model "<model-id>"] [--refresh-harnesses]
+  --unit u01 [--kind agy|claude|opencode] [--escalate] \
+  [--blocked-model "<model-id>"] [--blocked-kind "<kind>"] [--refresh-harnesses]
 
-# 6. Run Refinery + Anti-Reward-Hacking gate before local squash-merge
+# 6. Run Refinery + Anti-Reward-Hacking gate before local squash-merge (git or jj)
 python3 ~/.agents/skills/herdr-orchestrate/scripts/orch-guard.py verify-branch \
   --base main --worktree ../<repo>-wt/u01 \
-  --plan context/changes/<slug>/plan.json --unit u01 [--allow-immutable]
+  --plan context/changes/<slug>/plan.json --unit u01 [--vcs-mode auto|git|jj] [--allow-immutable]
 
-# 7. Increment leadShift and emit compact shift handoff markdown
+# 7. Roll back a workspace to a green commit ref (isolated default) or jj global op ID
+python3 ~/.agents/skills/herdr-orchestrate/scripts/orch-guard.py vcs-rollback \
+  --worktree ../<repo>-wt/u01 --target "<commit-ref-or-op-id>" \
+  [--vcs-mode auto|git|jj] [--global-op] [--state .orchestrator/state.json]
+
+# 8. Increment leadShift and emit compact shift handoff markdown
 python3 ~/.agents/skills/herdr-orchestrate/scripts/orch-guard.py handoff \
   --state .orchestrator/state.json --out .orchestrator/handoff.md --note "Wave 1 complete"
 ```

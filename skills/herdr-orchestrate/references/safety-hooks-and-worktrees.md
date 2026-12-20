@@ -1,10 +1,10 @@
-# Safety 2.0 Hooks, OS Sandboxing, Event Log & Worktree Guardrails
+# Safety 2.0 Hooks, OS Sandboxing, Pluggable VCS (`git`/`jj`) & Worktree Guardrails
 
 Reference companion to [../SKILL.md](../SKILL.md).
 
-## 1. Isolated Worktree Initialization (`orch-guard.py init-worktree`)
+## 1. Isolated Workspace Initialization (`orch-guard.py init-worktree`)
 
-Always provision `write` (and guarded `readonly`) worker worktrees through `orch-guard.py init-worktree` rather than raw `git worktree add`, so Safety 2.0 `PreToolUse` hooks, OS sandbox flags, git excludes, and audit events are wired atomically:
+Always provision `write` (and guarded `readonly`) worker workspaces through `orch-guard.py init-worktree` rather than raw `git worktree add` or `jj workspace add`, so Safety 2.0 `PreToolUse` hooks, OS sandbox flags, VCS excludes, and audit events are wired atomically:
 
 ```bash
 python3 "$SKILLS_DIR/herdr-orchestrate/scripts/orch-guard.py" init-worktree \
@@ -14,6 +14,7 @@ python3 "$SKILLS_DIR/herdr-orchestrate/scripts/orch-guard.py" init-worktree \
   --branch "<branch-name>" \
   [--base "<base-branch>"] \
   [--kind agy|claude|copilot|codex|...] \
+  [--vcs-mode auto|git|jj] \
   [--use-herdr-worktree] \
   [--no-sandbox] \
   [--decisions .orchestrator/decisions.md] \
@@ -21,15 +22,45 @@ python3 "$SKILLS_DIR/herdr-orchestrate/scripts/orch-guard.py" init-worktree \
 ```
 
 ### Behavior & Contract
-- **Branch validation:** validates `--branch` via `git check-ref-format --branch` and rejects empty or leading-`-` names before running any git/Herdr command.
-- **Defaults:** `--base` defaults to `plan.baseBranch` (or `main`); `--kind` defaults to `unit.kind` -> `plan.defaultKind` -> `agy`.
-- **Worktree creation:** when `--use-herdr-worktree` is passed and `HERDR_ENV=1`, invokes `herdr worktree create --branch <br> --base <base> --path <wt> --no-focus --trust-repository` and falls back automatically to `git worktree add -b <br> <wt> <base>` with a warning if the Herdr command fails. Existing worktrees (`<wt>/.git` present) are reused in place.
-- **Git excludes (flock-safe):** acquires `<git-common-dir>/info/.exclude.lock` (`fcntl.flock`) and atomically appends untracked safety entries (`.agents/hooks.json`, `.claude/settings.local.json`, `.github/hooks/herdr-sdd-guard.json`, `.orchestrator/`, `.evidence/`) to `<git-common-dir>/info/exclude` without dirtying any tracked file.
-- **Structured JSON output:** returns `unitId`, `kind`, `branch`, `baseBranch`, `worktree`, `worktreeMethod`, `gitCommonDir`, `policyPath`, `hookPath`, `hookSupport`, `safetyTier`, `sandbox` (`enabled`, `available`, `backend`, `noSandbox`, `flags`, `gitCommonDir`, `linkedWorktree`, `writableExtraPaths`, `note`), and `warnings`. Also appends a `worktree.init` event to `events.jsonl` and patches the matching unit in `state.json`.
+- **VCS auto-detection (`scripts/vcs_adapter.py`):** `vcsMode` (`auto|git|jj`, set via `plan.json` or overridden with `--vcs-mode`) delegates workspace creation, diff/conflict checks, rebase verification, and rollback to `GitVcsAdapter` or `JjVcsAdapter`. In `auto` mode, `detect_vcs_mode()` selects `jj` when a `.jj/` directory is present in the repository ancestry and `git` otherwise.
+- **Ref/name validation:** validates `--branch` via `git check-ref-format --branch` (Git) or strict `^[A-Za-z0-9._/-]{1,128}$` without leading `-`/`..` (`jj`) before invoking any VCS binary (never `shell=True`).
+- **Defaults:** `--base` defaults to `plan.baseBranch` (or `main`); `--kind` defaults to `unit.kind` -> `plan.defaultKind` -> `agy`; `--vcs-mode` defaults to `auto` (honoring `plan.vcsMode`).
+- **Workspace creation:**
+  - **Git (`git`):** when `--use-herdr-worktree` is passed and `HERDR_ENV=1`, invokes `herdr worktree create --branch <br> --base <base> --path <wt> --no-focus --trust-repository` and falls back automatically to `git worktree add -b <br> <wt> <base>` with a warning on failure. Existing worktrees (`<wt>/.git` present) are reused in place.
+  - **Jujutsu (`jj`):** runs `jj -R <repo> workspace add <wt> --name <br> -r <base>` (reusing existing `<wt>/.jj` workspaces in place).
+- **Flock-safe excludes (`.git` & `.jj`):**
+  - On Git (and colocated `jj`+`git` repos): acquires `<git-common-dir>/info/.exclude.lock` (`fcntl.flock`) and atomically appends `EXCLUDE_ENTRIES` (`.agents/hooks.json`, `.claude/settings.local.json`, `.github/hooks/herdr-sdd-guard.json`, `.orchestrator/`, `.evidence/`) to `<git-common-dir>/info/exclude`.
+  - On `jj` repos (`safety_hooks.py` `ensure_jj_excludes`): resolves `<wt>/.jj/repo` pointer files to `<primary_repo>`, acquires `<primary_repo>/.jj/repo/.config.lock`, and merges `EXCLUDE_ENTRIES` into `<primary_repo>/.jj/repo/config.toml` `[snapshot] auto-track` exclusions so `jj` never auto-snapshots untracked hook configs containing machine-local paths.
+- **Structured JSON output:** returns `unitId`, `kind`, `vcsMode`, `branch`, `baseBranch`, `worktree`, `worktreeMethod`, `gitCommonDir`, `jjRepoDir`, `policyPath`, `hookPath`, `hookSupport`, `safetyTier`, `sandbox` (`enabled`, `available`, `backend`, `noSandbox`, `flags`, `gitCommonDir`, `jjRepoDir`, `linkedWorktree`, `writableExtraPaths`, `note`), and `warnings`. Also appends a `worktree.init` event to `events.jsonl` and patches the matching unit in `state.json`.
+
+### Pluggable `VcsAdapter` & Workspace Rollback (`orch-guard.py vcs-rollback`)
+
+| Operation | `GitVcsAdapter` | `JjVcsAdapter` |
+|---|---|---|
+| `create_workspace` | `git -C <repo> worktree add -b <name> <wt> <base>` | `jj -R <repo> workspace add <wt> --name <name> -r <base>` |
+| `remove_workspace` | `git -C <repo> worktree remove --force <wt>` | `jj -R <repo> workspace forget <name>` + safe directory removal |
+| `is_rebased` / `rebase` | `git merge-base --is-ancestor` / `git rebase <base>` | `jj log -r '"<base>" ~ ::@'` / `jj rebase -s 'roots("<base>"..@)' -d '"<base>"'` |
+| `changed_files` / `dirty_files` | `git diff --no-renames --name-only` / `git status --porcelain` | `jj diff --summary` (both old/new on `R`/`C`, excluding hooks) / `conflict()` + `jj resolve --list` |
+| `unified_diff` | `git diff --no-renames -U0 <base>...HEAD -- <files>` | `jj diff --git --context 0 -r '"<base>"..@'` + `jj file show` deletion synthesis on pure renames |
+| `snapshot_op` | `git rev-parse HEAD` | `@-` commit ID + `jj op log --limit 1` global `opId` |
+
+Roll back a failed or stalled workspace cleanly through `orch-guard.py vcs-rollback` (exit `0` on success with `{"ok": true, "vcsMode", "worktree", "target", "globalOp"}`, exit `2` on error):
+
+```bash
+python3 "$SKILLS_DIR/herdr-orchestrate/scripts/orch-guard.py" vcs-rollback \
+  --worktree "<worktree-path>" \
+  --target "<commit-ref-or-op-id>" \
+  [--vcs-mode auto|git|jj] \
+  [--global-op] \
+  [--state .orchestrator/state.json]
+```
+
+- **Workspace-isolated default (safe with concurrent waves):** on `git`, verifies `<target>^{commit}` and runs `git reset --hard <target>` (`--global-op` is rejected on `git`). On `jj`, creates a fresh working copy at `<target>` (`jj new "<target>"`) and abandons only `<worktree>`-local descendants (`"<target>"..@`), leaving sibling workspaces untouched.
+- **Explicit `--global-op` (`jj` only):** validates hex `op_id` (`^[0-9a-f]{4,128}$`), inspects `--state` (or `<primary_repo>/.orchestrator/state.json`) and **refuses** if any sibling active unit (`running`/`briefed`/`review`/`active`/`in_progress`) exists, then executes `jj op restore <op_id>`.
 
 ## 2. Pre-Execution `PreToolUse` Dialect Hooks (`pre_tool_guard.py`)
 
-`safety_hooks.py` stores each unit's policy **outside** the writable `worktreeRoot` at `<git-common-dir-parent>/.orchestrator/policies/unit-policy-<unitId>.json` (`0o700` dir, `0o600` file) so autonomous workers cannot edit or delete their own policy.
+`safety_hooks.py` walks ancestors for `.jj` or `.git`, resolves linked `<wt>/.git` or `<wt>/.jj/repo` pointers to `<primary_repo>`, and stores each unit's policy **outside** the writable `worktreeRoot` at `<primary_repo>/.orchestrator/policies/unit-policy-<unitId>.json` (`0o700` dir, `0o600` file) so autonomous workers cannot edit or delete their own policy.
 
 ### Dialect Contracts (Explicit `--dialect`, Always Fail-Closed)
 
@@ -42,15 +73,15 @@ python3 "$SKILLS_DIR/herdr-orchestrate/scripts/orch-guard.py" init-worktree \
 | `copilot` | `.github/hooks/herdr-sdd-guard.json` (`hooks.preToolUse`) | empty stdout, exit `0` | stderr `BLOCKED [<code>]: <reason>`, exit `2` |
 | Other 21 kinds | none (`hookSupport: "post-hoc-only"`) | n/a | Enforced via OS sandbox (where supported) + mandatory Refinery `verify-branch` |
 
-- **Tracked-hook protection:** before writing a hook config, `safety_hooks.py` checks `git ls-files --error-unmatch -- <rel_hook>`. If the target file is already tracked by git, installation is skipped (`hookSupport: "conflict-tracked-hook"`) with a warning rather than dirtying a tracked file. Untracked existing files are merged cleanly, updating only the `herdr-sdd-guard` entry.
+- **Tracked-hook protection:** before writing a hook config, `safety_hooks.py` checks `git ls-files --error-unmatch -- <rel_hook>` (or `jj -R <wt> file list -- <rel_hook>` in `jj` mode). If the target file is already tracked, installation is skipped (`hookSupport: "conflict-tracked-hook"`) with a warning rather than dirtying a tracked file. Untracked existing files are merged cleanly, updating only the `herdr-sdd-guard` entry.
 
-### Enforcement Rules Inside `pre_tool_guard.py`
+### Enforcement Rules Inside `pre_tool_guard.py` & `shell_guard.py`
 1. **Path canonicalization:** resolves targets with `os.path.realpath`; rejects symlink escapes outside `worktreeRoot` (`WORKTREE_ESCAPE`).
-2. **Non-overridable control-plane denylist:** blocks writes/edits (even if `allowImmutableEdits: true`) to `.git/**`, `.agents/**`, `.claude/**`, `.github/hooks/**`, `.mcp.json`, and `.orchestrator/**` **except** worker deliverables.
+2. **Non-overridable control-plane denylist:** blocks writes/edits (even if `allowImmutableEdits: true`) to `.git/**`, `.jj/**`, `.agents/**`, `.claude/**`, `.github/hooks/**`, `.mcp.json`, and `.orchestrator/**` **except** worker deliverables; shell tokens targeting `.git`, `.jj`, `.mcp.json`, or external control-plane pairs are blocked as `CONTROL_PLANE_PATH`.
 3. **Worker deliverable allowlist:** permits structured file writes to `.orchestrator/report-*.md`, `.orchestrator/screenshots/**`, and `.evidence/**` in both `write` and `readonly` modes.
-4. **Secret denylist (reads, writes, and shell tokens):** blocks `.ssh`, `.aws`, `.gnupg`, `.kube`, `.config/gh`, `.config/gcloud`, `.docker/config.json`, `.netrc`, `.npmrc`, `.pypirc`, `.env`, `.env.*` (except `.env.example`/`.env.sample`), `*.pem`, `*.key`, `*.p12`, `*.pfx`, `id_rsa`, `id_ed25519`, `credentials.json` (expanding `~/`, `$HOME/`, `${HOME}/`; ignores commit message prose in `git commit -m`).
+4. **Secret denylist (reads, writes, and shell tokens):** blocks `.ssh`, `.aws`, `.gnupg`, `.kube`, `.config/gh`, `.config/gcloud`, `.docker/config.json`, `.netrc`, `.npmrc`, `.pypirc`, `.env`, `.env.*` (except `.env.example`/`.env.sample`), `*.pem`, `*.key`, `*.p12`, `*.pfx`, `id_rsa`, `id_ed25519`, `credentials.json` (expanding `~/`, `$HOME/`, `${HOME}/`; ignores commit message prose in `git commit -m` and `jj commit`/`describe`/`desc -m`).
 5. **Unit scope guard:** `readonly` mode blocks all structured writes outside the deliverable allowlist (`READONLY_MODE`); `write` mode blocks edits outside `ownedPaths` (`OUT_OF_SCOPE`) or matching `immutablePaths` (`IMMUTABLE_PATH` unless `allowImmutableEdits: true`).
-6. **Shell denylist (all modes):** inspects pipelines, nested `$()`/backticks, and intervening `git` flags (`git -C <dir>`, `git -c k=v`) to block `git push`, `gh pr create`, `gh pr merge`, `git reset --hard`, destructive root/home `rm -rf` (`/`/`~`/`$HOME`), pipe-to-interpreter (`curl|wget ... | sh|bash|python|node|perl|ruby` or `<(curl ...)`), and shell tokens targeting denylisted secret or control-plane paths.
+6. **Shell denylist (all modes, `shell_guard.py`):** inspects pipelines, subshells, nested `$()`/backticks/`<()`, wrappers (`env`, `nohup`, `exec`, `time`, `timeout`, `sudo`), `sh`/`bash -c`/`eval`/`env -S`, intervening `git` flags (`-C`, `-c`, etc.), and intervening `jj` value flags (`-R`, `--repository`, `--at-op`, `--at-operation`, `--config`, `--config-file`, `--color`) to block `git push`, `git reset --hard`, `jj git push`, `jj op restore|undo|abandon`, `jj operation restore|undo|abandon`, `jj undo`, `jj abandon`, `jj restore`, `jj workspace add|forget|rename`, `gh pr create|merge`, destructive root/home `rm -rf` (`/`/`~`/`$HOME`), pipe-to-interpreter (`curl|wget ... | sh|bash|python|node|perl|ruby` or `<(curl ...)`), and shell tokens targeting denylisted secret or control-plane paths.
 
 ## 3. OS Sandboxing, 4-Tier Classification & `--no-sandbox` Audit
 
@@ -66,7 +97,7 @@ python3 "$SKILLS_DIR/herdr-orchestrate/scripts/orch-guard.py" init-worktree \
   - `copilot` -> `hook-only`
   - `codex` -> `sandbox-only` (when OS sandbox operational) else `post-hoc-only`
   - All other 20 Herdr kinds -> `post-hoc-only`
-- **Linked Git Worktree `<git-common-dir>` Note:** A linked git worktree stores a `.git` pointer file referencing `<git-common-dir>` (typically `<main-repo>/.git`) outside `worktreeRoot`. Strict workspace-only OS sandboxes require write access to `gitCommonDir` for `git commit` / ref updates; `init-worktree` surfaces this in `sandbox.writableExtraPaths` and `sandbox.note`.
+- **Linked Git Worktree & Secondary `jj` Workspace Sandbox Note:** A linked git worktree stores a `.git` pointer referencing `<git-common-dir>` outside `worktreeRoot`, and a secondary `jj` workspace stores a `.jj/repo` pointer referencing `<primary_repo>/.jj/repo` (plus colocated `<primary_repo>/.git`). Strict workspace-only OS sandboxes require write access to those backing repo directories; `init-worktree` surfaces them in `sandbox.writableExtraPaths` and `sandbox.note`.
 - **Explicit `--no-sandbox` Opt-Out:** If a worktree or toolchain requires disabling the OS sandbox, pass `--no-sandbox` to `orch-guard.py init-worktree`. This omits sandbox flags/config and appends an auditable `SANDBOX_DISABLED` entry to `.orchestrator/decisions.md` plus a `sandbox.disabled` event to `.orchestrator/events.jsonl`.
 
 ## 4. Flock-Protected `events.jsonl` & Lossless State Materialization
@@ -94,7 +125,7 @@ python3 "$SKILLS_DIR/herdr-orchestrate/scripts/orch-guard.py" rebuild-state \
 
 ## 5. Hardened `orch-guard.py verify-branch` Violation Codes
 
-Before every local squash-merge, `verify-branch` exits `1` on any violation:
+Before every local squash-merge, run `orch-guard.py verify-branch --base <base> --worktree <wt> --plan <plan.json> --unit <uid> [--vcs-mode auto|git|jj] [--allow-immutable]`. It works identically on Git worktrees and `jj` workspaces and exits `1` on any violation:
 
 | Code | Trigger |
 |---|---|

@@ -1,6 +1,6 @@
 # Практическое руководство: связка `repo-context` + `herdr-orchestrate` + `herdr-hud`
 
-> Полное руководство по эксплуатации автономного Spec-Driven SDLC-конвейера поверх [Herdr `0.9.5+`](https://herdr.dev) — от 10-минутных задач с живым верхним HUD на Protocol 22 сокете до многодневных марафонов с Safety 2.0 `PreToolUse`-хуками, OS-песочницей, нативным плагином Herdr и 24-харнес диагностикой `herdr-sdd-doctor`.
+> Полное руководство по эксплуатации автономного Spec-Driven SDLC-конвейера поверх [Herdr `0.9.5+`](https://herdr.dev) — от 10-минутных задач с живым верхним HUD на Protocol 22 сокете до многодневных марафонов с локальным OTLP FinOps-коллектором и бюджетным предохранителем, кросс-провайдерным `429`-failover, подключаемыми воркспейсами Git / Jujutsu (`jj`), мультибэкенд-интеропом `repo-context` (`CTX-015`/`CTX-017`), Safety 2.0 `PreToolUse`-хуками, OS-песочницей, нативным плагином Herdr и 24-харнес диагностикой `herdr-sdd-doctor`.
 
 ---
 
@@ -10,46 +10,44 @@
 
 ```text
 ┌─────────────────────────────────────────────────────────────────────────────┐
-│ 1. НАМЕРЕНИЕ И СПЕКА — repo-context                                         │
-│    • AGENTS.md + канонический context/ (архитектура, контракты, guardrails) │
-│    • Change-пак: context/changes/<YYYY-MM-DD>-<slug>/{README,spec,gates}.md │
-│    • Машиночитаемый DAG: plan.json (dependsOn, disjoint ownedPaths,         │
-│      узкий readRoute, immutablePaths, verifyCmds)                           │
-│    • Детерминированный валидатор validate-context.mjs (CTX-001..CTX-016)    │
+│ 1. НАМЕРЕНИЕ, ИНТЕРОП И СЕМАНТИЧЕСКИЙ ДРЕЙФ — repo-context                  │
+│    • AGENTS.md + канонический context/ + change-пак + plan.json (dependsOn, │
+│      disjoint ownedPaths, readRoute, budgetUsd, fallbackKinds, vcsMode)     │
+│    • validate-context.mjs (CTX-001..CTX-017): интероп OpenSpec / Spec Kit / │
+│      Kiro / Beads (CTX-015) и git-дрейф code_refs (CTX-017, --no-git-drift) │
 └────────────────────────────────────┬────────────────────────────────────────┘
                                      ▼
 ┌─────────────────────────────────────────────────────────────────────────────┐
-│ 2. АВТОНОМНОЕ ИСПОЛНЕНИЕ И SAFETY 2.0 — herdr-orchestrate + orch-guard.py   │
+│ 2. ИСПОЛНЕНИЕ, FAILOVER, GIT/JJ VCS И SAFETY 2.0 — herdr-orchestrate        │
 │    • Лид в главной вкладке ($HERDR_PANE_ID, 80% снизу, 100% ширины)         │
-│    • orch-guard.py init-worktree: нативный herdr worktree / git worktree,   │
-│      диалектные PreToolUse-хуки (agy/claude/copilot) + OS-песочница         │
-│    • Конкурентная запись через fcntl.flock: events.jsonl -> state.json      │
-│      (record-event / rebuild-state), политики вне worktree (0o700)          │
-│    • Refinery перед каждым squash-merge: rebase + чистые тесты +            │
-│      усиленный orch-guard.py verify-branch (11 кодов нарушений)             │
-│    • Ротация смен Лида (handoff.md) + финальный юнит repo-context fold      │
+│    • orch-guard.py init-worktree (--vcs-mode auto|git|jj): GitVcsAdapter /  │
+│      JjVcsAdapter, PreToolUse-хуки + защита .jj/** и команд jj + песочница  │
+│    • Кросс-провайдерный 429 failover (resolve-models --blocked-kind,        │
+│      накопительный blockedKinds[], unit.failover), vcs-rollback (isolated / │
+│      --global-op), flock events.jsonl и Refinery verify-branch (git и jj)   │
 └────────────────────────────────────┬────────────────────────────────────────┘
                                      ▼
 ┌─────────────────────────────────────────────────────────────────────────────┐
-│ 3. НАБЛЮДЕНИЕ И ВЫЖИВАНИЕ (0 LLM-токенов) — herdr-hud + herdr-hud watch     │
-│    • Прямой Protocol 22 AF_UNIX сокет herdr.sock (--transport auto|socket|  │
-│      subprocess) + HerdrEventStream (0 лишних форков на тиках @ 1 Hz)       │
-│    • Верхняя 20%-я полоса (Row 1 Pulse Bar + кастомный render.py) + сайдбар │
-│    • herdr-hud watch: 3-фазный diff-фильтр, авто-подъём после 429, stall    │
+│ 3. НАБЛЮДЕНИЕ, FINOPS И ВЫЖИВАНИЕ ($0 LLM-токенов) — herdr-hud              │
+│    • Protocol 22 AF_UNIX сокет herdr.sock + верхняя полоса + сайдбар        │
+│    • herdr-hud otlp (127.0.0.1 /v1/metrics,/v1/traces): finops.json +       │
+│      PII-очищенный 0o600 otel-traces.jsonl + бейджи $X.XX/$Y.YY и ⚠ BUDGET  │
+│    • herdr-hud watch: бюджетный breaker (budget_override_usd), воркер 429   │
+│      quota_failover с ретраем занятого Лида (↻ FAILOVER), cooldown и stall  │
 └────────────────────────────────────┬────────────────────────────────────────┘
                                      ▼
 ┌─────────────────────────────────────────────────────────────────────────────┐
 │ 4. НАТИВНЫЙ ПЛАГИН HERDR И ДИАГНОСТИКА — herdr-plugin.toml + doctor         │
 │    • 5 действий (sdd:dashboard, sdd:verify-branch, sdd:jump-blocked,        │
 │      sdd:doctor, sdd:open-artifact), 2 панели (popup/split), 2 link-хендлера│
-│    • herdr-sdd-doctor: аудит 24 харнесов, 9 skill-корней, 18 интеграций,    │
-│      живой пробы bwrap/sandbox-exec и 4-уровневой классификации безопасности│
+│    • herdr-sdd-doctor: 24 харнеса, 9 skill-корней, 18 интеграций, проба     │
+│      bwrap/sandbox-exec, опциональная проверка jj и bind OTLP 127.0.0.1:0   │
 └────────────────────────────────────┬────────────────────────────────────────┘
                                      ▼
 ┌─────────────────────────────────────────────────────────────────────────────┐
 │ 5. ВИЗУАЛЬНАЯ ДОКУМЕНТАЦИЯ ПОСЛЕ СБОРКИ — interactive-architecture-guide    │
-│    • Zero-server анимированный SVG-гайд guide/index.html (<script id=       │
-│      "guide-data"> без node:vm), ReDoS-защита парсера и проверка путей      │
+│    • Zero-server SVG-гайд guide/index.html (<script id="guide-data"> без    │
+│      node:vm), O(N) парсер, декодирование HTML-сущностей в URI и GDE-001..6 │
 └─────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -117,7 +115,7 @@ agy plugin install https://github.com/google/elephant-goldfish-model
 - **5 действий в палитре Herdr:** `sdd:dashboard` (popup-дашборд), `sdd:verify-branch` (детерминированная проверка ветки), `sdd:jump-blocked` (переход к первой заблокированной/упавшей панели воркера), `sdd:doctor` (отчёт диагностики), `sdd:open-artifact` (безопасный read-only просмотр файла воркспейса до 400 строк с блокировкой секретов и symlink-побегов).
 - **2 панели:** `sdd-dashboard` (`popup`, `88% × 78%`) и `sdd-doctor` (`split`).
 - **2 кликабельных link-хендлера в терминале:** `.orchestrator/report-*.md` и `context/changes/...`.
-- **`herdr-sdd-doctor`:** проверяет версии `python3 >= 3.10`, `node >= 20`, `git`, `herdr >= 0.9.5` (Protocol 22), `herdr-hud`, `egm`, статус плагина `herdr-sdd`, живую пробу OS-песочницы (`bwrap` на Linux/WSL, `/usr/bin/sandbox-exec` на macOS), все **24 харнеса Herdr** (`pi..muse`, отсеивая WSL `/mnt/*` и IDE-бинарник `cursor --merge`), **9 skill-корней** и **18 интеграций** (`herdr integration status`). Флаг `--fix-integrations` обновляет устаревшие интеграции только для реально установленных нативных харнесов (`--install-missing` дополнительно ставит отсутствующие; `--json` отдаёт структурированный отчёт).
+- **`herdr-sdd-doctor`:** проверяет версии `python3 >= 3.10`, `node >= 20`, `git`, `herdr >= 0.9.5` (Protocol 22), `herdr-hud`, `egm`, опциональную готовность **Jujutsu (`jj`)** (бинарник, версия и признак colocated `.jj/`+`.git`) и пробу локального loopback-бинда **OTLP (`127.0.0.1:0`)**, статус плагина `herdr-sdd`, живую пробу OS-песочницы (`bwrap` на Linux/WSL, `/usr/bin/sandbox-exec` на macOS), все **24 харнеса Herdr** (`pi..muse`, отсеивая WSL `/mnt/*` и IDE-бинарник `cursor --merge`), **9 skill-корней** и **18 интеграций** (`herdr integration status`). Флаг `--fix-integrations` обновляет устаревшие интеграции только для реально установленных нативных харнесов (`--install-missing` дополнительно ставит отсутствующие; `--json` отдаёт структурированный отчёт).
 
 ### 2.3. Нативный сайдбар Herdr (`$goal`, `$progress`, `$task`)
 
@@ -195,19 +193,20 @@ herdr server reload-config
 
 Команда `orch-guard.py init-worktree` настраивает защиту **до запуска агента**, не давая воркеру изменить чужие файлы или прочитать секреты даже с флагами авто-подтверждения:
 
-- **Политики вне worktree (`0o700`/`0o600`):** файл `unit-policy-<unitId>.json` сохраняется в `<git-common-dir-parent>/.orchestrator/policies/` (за пределами `worktreeRoot`), поэтому воркер не может подменить собственную политику.
+- **Политики вне worktree (`0o700`/`0o600`):** файл `unit-policy-<unitId>.json` сохраняется в `<primary-repo>/.orchestrator/policies/` (для связанных git worktree и вторичных `jj`-воркспейсов указатели `.git` / `.jj/repo` разрешаются в корневой репозиторий, за пределы `worktreeRoot`), поэтому воркер не может подменить собственную политику.
 - **Диалектные fail-closed `PreToolUse`-хуки (`pre_tool_guard.py --dialect {agy,claude,copilot}`):**
   - `agy` → `.agents/hooks.json` (блокировка через exit `0` + `{"decision":"deny","reason":"..."}`, так как `agy` fail-open на ненулевом коде возврата);
   - `claude` → `.claude/settings.local.json` (блокировка через stderr + exit `2`, плюс `"sandbox": {"enabled": true}` при активной песочнице);
   - `copilot` → `.github/hooks/herdr-sdd-guard.json` (блокировка через stderr + exit `2`);
-  - Если целевой файл уже отслеживается git (`git ls-files --error-unmatch`), установка безопасно пропускается со статусом `conflict-tracked-hook`; неотслеживаемые хуки и `.orchestrator/`/`.evidence/` атомарно добавляются в `<git-common-dir>/info/exclude` под `fcntl.flock`.
-- **Что жёстко блокируется `pre_tool_guard.py`:** выход за пределы `worktreeRoot` (включая симлинки через `os.path.realpath`), запись в control-plane (`.git/**`, `.agents/**`, `.claude/**`, `.github/hooks/**`, `.mcp.json`, `.orchestrator/**` кроме отчётов `.orchestrator/report-*.md`, `.orchestrator/screenshots/**`, `.evidence/**`), чтение/запись секретов (`.ssh`, `.aws`, `.gnupg`, `.kube`, `.config/gh`, `.config/gcloud`, `.docker/config.json`, `.netrc`, `.npmrc`, `.pypirc`, `.env`/`.env.*` кроме `.env.example`/`.env.sample`, `*.pem`/`*.key`/`*.p12`/`*.pfx`, `id_rsa`/`id_ed25519`, `credentials.json`), выход за `ownedPaths`/`immutablePaths`, запись в `readonly`-режиме, а также шелл-команды `git push`, `gh pr create/merge`, `git reset --hard`, деструктивный `rm -rf` по `/` или `~/$HOME` и `curl|wget ... | sh/python/node`.
+  - Если целевой файл уже отслеживается (`git ls-files --error-unmatch` или `jj file list`), установка безопасно пропускается со статусом `conflict-tracked-hook`; неотслеживаемые хуки и `.orchestrator/`/`.evidence/` атомарно добавляются под `fcntl.flock` в `<git-common-dir>/info/exclude` и (для `jj`) в секцию `[snapshot] auto-track` файла `<primary>/.jj/repo/config.toml`, чтобы `jj` не включал локальные хуки в автоснапшот.
+- **Что жёстко блокируется `pre_tool_guard.py` и `shell_guard.py`:** выход за пределы `worktreeRoot` (включая симлинки через `os.path.realpath`), запись в control-plane (`.git/**`, `.jj/**`, `.agents/**`, `.claude/**`, `.github/hooks/**`, `.mcp.json`, `.orchestrator/**` кроме отчётов `.orchestrator/report-*.md`, `.orchestrator/screenshots/**`, `.evidence/**`), чтение/запись секретов (`.ssh`, `.aws`, `.gnupg`, `.kube`, `.config/gh`, `.config/gcloud`, `.docker/config.json`, `.netrc`, `.npmrc`, `.pypirc`, `.env`/`.env.*` кроме `.env.example`/`.env.sample`, `*.pem`/`*.key`/`*.p12`/`*.pfx`, `id_rsa`/`id_ed25519`, `credentials.json`), выход за `ownedPaths`/`immutablePaths`, запись в `readonly`-режиме, а также шелл-команды `git push`, `git reset --hard`, `jj git push`, `jj op|operation restore|undo|abandon`, `jj undo`, `jj abandon`, `jj restore`, `jj workspace add|forget|rename`, `gh pr create/merge`, деструктивный `rm -rf` по `/` или `~/$HOME` и `curl|wget ... | sh/python/node`.
 - **OS-песочница и 4 уровня безопасности (`safetyTier`):** на Linux/WSL выполняется живая проба `bwrap --ro-bind / / --dev /dev --proc /proc /bin/true` (корректно ловит ограничения AppArmor userns в Ubuntu 24.04+), на macOS проверяется `/usr/bin/sandbox-exec`. Флаги по умолчанию: `agy` → `--sandbox`, `codex` → `--sandbox workspace-write`, `claude` → `sandbox.enabled = true`.
   - `agy`, `claude`: `hook+sandbox` (или `hook-only`, если OS-песочница недоступна);
   - `copilot`: `hook-only`;
   - `codex`: `sandbox-only` (или `post-hoc-only`);
   - Остальные 20 харнесов Herdr: `post-hoc-only` (обязательный Refinery `verify-branch`).
-- **Нюанс linked git worktree и `--no-sandbox`:** `.git`-файл связанного worktree указывает на `<git-common-dir>` вне `worktreeRoot`, поэтому для `git commit` песочнице нужен доступ на запись в `gitCommonDir` (возвращается в `sandbox.writableExtraPaths`). Явное отключение `--no-sandbox` фиксируется в `.orchestrator/decisions.md` и событием `sandbox.disabled` в `events.jsonl`.
+- **Нюанс linked git worktree / secondary `jj` workspace и `--no-sandbox`:** `.git`-файл связанного worktree указывает на `<git-common-dir>`, а `.jj/repo` вторичного `jj`-воркспейса — на `<primary>/.jj/repo` (и colocated `.git`) вне `worktreeRoot`; для операций VCS песочнице нужен доступ на запись к этим путям (возвращается в `sandbox.writableExtraPaths`). Явное отключение `--no-sandbox` фиксируется в `.orchestrator/decisions.md` и событием `sandbox.disabled` в `events.jsonl`.
+- **Подключаемый `VcsAdapter` (`git` и Jujutsu `jj`) и безопасный откат `vcs-rollback`:** `vcsMode: auto|git|jj` в `plan.json` (или флаг `--vcs-mode` у `init-worktree`, `verify-branch`, `vcs-rollback`) автоматически выбирает `JjVcsAdapter` при наличии `.jj/` и `GitVcsAdapter` иначе. Команда `orch-guard.py vcs-rollback --worktree <dir> --target <ref|op_id>` по умолчанию выполняет **изолированный откат только одного воркспейса** (`git reset --hard` или `jj new` + `jj abandon` локальных потомков), не затрагивая соседние параллельные юниты; глобальный `jj op restore <op_id>` включается только явным `--global-op` и жёстко отклоняется при наличии активных соседних юнитов в `state.json`.
 
 ### 4.2. Одиннадцать проверок `orch-guard.py verify-branch` (Refinery + Anti-Reward-Hacking)
 
@@ -227,18 +226,21 @@ herdr server reload-config
 | `READONLY_UNIT_MODIFIED` | Юнит в режиме `readonly` сделал коммит или оставил грязный worktree. |
 | `SYMLINK_ESCAPE` | Изменённый симлинк ведёт за пределы `worktreeRoot` или нарушает `ownedPaths`/`immutablePaths`. |
 
-### 4.3. Protocol 22 `herdr.sock` транспорт и Zero-LLM Watchdog (`herdr-hud watch`)
+### 4.3. Protocol 22 `herdr.sock`, локальный OTLP FinOps-коллектор и Zero-LLM Watchdog (`herdr-hud`)
 
 - **Прямой сокет `herdr.sock` (`--transport auto|socket|subprocess` / `HERDR_HUD_TRANSPORT`):** `SocketHerdrClient` общается с сервером Herdr напрямую по `AF_UNIX` NDJSON (с проверкой UID владельца сокета, таймаутом и лимитом фрейма 8 MiB), полностью устраняя ежесекундные `subprocess`-форки. `AdaptiveHerdrClient` автоматически переключается на `SubprocessHerdrClient` с экспоненциальным backoff (`1..30s`) при сетевых/протокольных ошибках, а `HerdrEventStream` подписывается на `events.subscribe` для мгновенного пробуждения HUD и Watchdog.
+- **Локальный OTLP/HTTP JSON FinOps-коллектор (`herdr-hud otlp`):** работает на stdlib Python строго на `127.0.0.1` (`--port 0`, маршруты `/v1/metrics` и `/v1/traces`), отклоняет не-loopback `Host`/`Origin` (`403`), `Transfer-Encoding` (`400`), тела `> 2 MiB` (`413`) и `NaN`/бесконечность/глубокую вложенность (`400`). Пишет агрегат трат в выделенный single-writer `<session_dir>/finops.json` (без гонок с `state.json`, с защитой от двойного счёта metrics/traces) и PII-очищенные метаданные в `0o600` ротируемый `<session_dir>/otel-traces.jsonl` (`10 MiB`, без сохранения текстов промптов/ответов). Воркерам передаётся окружение `build_otlp_env(endpoint, unit_id)` (`OTEL_EXPORTER_OTLP_PROTOCOL=http/json`, `OTEL_RESOURCE_ATTRIBUTES=herdr.unit_id=<uid>`), а шапка HUD показывает `💰 $X.XX/$Y.YY · N% cache`, `⚠ BUDGET` и `↻ FAILOVER <from>→<to>`.
+- **Бюджетный предохранитель (`budgetUsd` / `budget_override_usd`):** `herdr-hud watch` проверяет превышение root/per-unit `budgetUsd` до обработки cooldown, один раз будит простаивающего Лида и ставит запуск новых волн на паузу (`budget_exceeded`). После одобрения человеком лимит поднимается на лету без редактирования неизменяемого `plan.json`: `herdr-hud update --state-json '{"budget_override_usd": 25.0}'`.
 - **Безопасное пробуждение Лида:** `herdr agent prompt` разрешён только когда Лид строго `idle`/`done`, а fail-closed проверка `pane_read_detection` подтверждает `bg_shells == 0` и `subagent_count == 0`, с интервалом `wake_cooldown_sec` (`180` с).
-- **3-фазный diff-фильтр и квоты vs биллинг:** `watchdog_filters.py` отслеживает состояния `OUTSIDE → HEADER → HUNK` (с подсчётом строк ханков `@@ -a,b +c,d @@`), подавляя ложные срабатывания внутри git diff, но пропуская реальные ошибки вроде `- Error: HTTP 429`. Временные лимиты (`429`, `rate limit`, `5-hour limit`) включают таймер `⏸ QUOTA <mm:ss>` с авто-пробуждением, а исчерпание баланса (`credit balance`, `insufficient_quota`) переводит цикл в непробуждаемый `billing_blocked`.
-- **Детекция зависаний (`stall` / `thrash`):** отслеживает `(pane.revision, git_fingerprint)` и запускает Circuit Breaker (откат к зелёному коммиту + `negativeConstraints` + перезапуск; после 3 неудач юнит переводится в `blocked`, а независимые ветки DAG продолжаются).
+- **3-фазный diff-фильтр, кросс-провайдерный `quota_failover` и квоты vs биллинг:** `watchdog_filters.py` отслеживает состояния `OUTSIDE → HEADER → HUNK`, подавляя ложные срабатывания внутри git diff. Когда `429` ловит воркер (не Лид) и в `fallbackKinds[]` есть незаблокированный харнес, watchdog сохраняет `status: "quota_failover"` и повторяет пробуждение Лида на следующих тиках, если Лид был занят (`failover_await_lead`). Если `429` получил сам Лид или fallback исчерпан — включается таймер `⏸ QUOTA <mm:ss>`, а исчерпание баланса (`credit balance`, `insufficient_quota`) переводит цикл в непробуждаемый `billing_blocked`.
+- **Детекция зависаний (`stall` / `thrash`):** отслеживает `(pane.revision, git_fingerprint)` и запускает Circuit Breaker (`orch-guard.py vcs-rollback` к зелёному коммиту + `negativeConstraints` + перезапуск; после 3 неудач юнит переводится в `blocked`, а независимые ветки DAG продолжаются).
 
-### 4.4. Динамический выбор моделей, `references/` и тёплое переиспользование сессий
+### 4.4. Кросс-провайдерный `429` failover, `repo-context` интероп (`CTX-015`/`CTX-017`) и `references/`
 
-- **Модульная документация `herdr-orchestrate` (`SKILL.md < 24 KB`):** чтобы исключить обрезку `SKILL.md` в харнесах вроде Antigravity, подробные таблицы маршрутизации, Safety 2.0 и плейбуки вынесены в `skills/herdr-orchestrate/references/` (`model-routing-and-subagents.md`, `safety-hooks-and-worktrees.md`, `phase-playbooks.md`).
-- **Динамический выбор моделей и субагентов (`config/model-routing.json`):** все ID моделей, флаги запуска и политики субагентов вынесены из кода (токены `@tier:<tier>` разрешаются динамически). Четыре тира (`fast → balanced → paired → frontier`), живой `probe-harness` с кешем `.orchestrator/harness-capabilities.json`, авто-эскалация при повторе (`attempts >= 1` / `--escalate`) и обход квотных моделей (`--blocked-model`).
-- **3 политики сессий и независимость ролей:** `REUSE_WARM` → `COMPACT_AND_REUSE` → `START_FRESH`; автор кода никогда не ревьюит сам себя; при перенацеливании worktree на новый юнит (`checkout -B`) повторно вызывается `orch-guard.py init-worktree` для обновления политики и хуков.
+- **Модульная документация `herdr-orchestrate` (`SKILL.md < 24 KB`):** подробные таблицы маршрутизации, Safety 2.0 (`git`/`jj`) и плейбуки вынесены в `skills/herdr-orchestrate/references/` (`model-routing-and-subagents.md`, `safety-hooks-and-worktrees.md`, `phase-playbooks.md`).
+- **Динамический выбор моделей и кросс-провайдерный `429` failover (`config/model-routing.json`, `failover_router.py`):** все ID моделей, флаги запуска, `defaultFallbackKinds` и политики субагентов вынесены из кода (токены `@tier:<tier>` разрешаются динамически). Четыре тира (`fast → balanced → paired → frontier`), живой `probe-harness`, авто-эскалация при повторе (`attempts >= 1` / `--escalate`), обход квотных моделей (`--blocked-model`) и кросс-провайдерное переключение по `fallbackKinds` (`unit > plan > config`) через повторяемый `--blocked-kind <kind>`: `blockedKinds[]` накапливается в `state.json` (исключая пинг-понг), чужие `kindPinned`/`modelPinned` очищаются, выставляются `failoverFromKind`/`failoverExhausted`, а в `events.jsonl` пишется событие `unit.failover`.
+- **Мультибэкенд-интероп SDD и git-дрейф в `repo-context` (`CTX-015`, `CTX-017`):** `change_backend` поддерживает `repo-context`, `openspec` (`openspec/`), `spec-kit` (`.specify/` + `.specify/specs/` или `specs/`), `kiro` (`.kiro/specs/`) и `beads` (`.beads/` + открытые задачи `.beads/issues.jsonl`), блокируя двойной учёт активных трекеров (`CTX-015`). Новое правило `CTX-017` предупреждает о значительном git-дрейфе файлов из `code_refs` с момента `verified_commit` (автоматически исключая канонические документы из `touches_canonical` активного change-пака до `fold`; отключается флагом `--no-git-drift`).
+- **3 политики сессий и независимость ролей:** `REUSE_WARM` → `COMPACT_AND_REUSE` → `START_FRESH`; автор кода никогда не ревьюит сам себя; при перенацеливании worktree/workspace на новый юнит повторно вызывается `orch-guard.py init-worktree` для обновления политики и хуков.
 
 ---
 
@@ -254,10 +256,12 @@ herdr-sdd-doctor --fix-integrations                  # Обновить уста
 herdr plugin action list                             # Показать 5 действий плагина herdr-sdd
 herdr plugin action invoke herdr-sdd.sdd:dashboard   # Открыть popup-дашборд SDD
 
-# === herdr-hud (с Protocol 22 сокетом) ===
+# === herdr-hud (с Protocol 22 сокетом и локальным OTLP FinOps) ===
 herdr-hud setup-sidebar                              # Разовая настройка токенов в ~/.config/herdr/config.toml
 herdr-hud --transport auto start --goal "OAuth PKCE" --sdd
+herdr-hud otlp --port 0 --session-dir "$SESSION_DIR" --plan context/changes/<slug>/plan.json
 herdr-hud update --phase "Wave 2" --progress "3/6" --worker "w1:p3=dev-back:u03" --track-tab "w1:t2"
+herdr-hud update --state-json '{"budget_override_usd": 25.0}'   # Поднять лимит после ⚠ BUDGET без правки plan.json
 herdr-hud status                                     # JSON-статус HUD и всех агентов воркспейса + worktree
 herdr-hud watch --session-dir "$SESSION_DIR"         # Запустить Zero-LLM Marathon Watchdog (или --once)
 herdr-hud stop                                       # Закрыть HUD-панель и очистить сайдбар (--close-workers закроет табы)
@@ -266,24 +270,26 @@ herdr-hud stop                                       # Закрыть HUD-пан
 python3 ~/.agents/skills/herdr-orchestrate/scripts/orch-guard.py probe-harness \
   --all-installed --cache .orchestrator/harness-capabilities.json --refresh
 python3 ~/.agents/skills/herdr-orchestrate/scripts/orch-guard.py hydrate \
-  --plan context/changes/<slug>/plan.json --state .orchestrator/state.json [--kind agy|claude|opencode]
+  --plan context/changes/<slug>/plan.json --state .orchestrator/state.json [--kind agy|claude|opencode] [--blocked-kind <kind>]
 python3 ~/.agents/skills/herdr-orchestrate/scripts/orch-guard.py init-worktree \
   --plan context/changes/<slug>/plan.json --unit u01 --worktree ../repo-wt/u01 \
-  --branch slice/u01 [--use-herdr-worktree] [--no-sandbox]
+  --branch slice/u01 [--vcs-mode auto|git|jj] [--use-herdr-worktree] [--no-sandbox]
 python3 ~/.agents/skills/herdr-orchestrate/scripts/orch-guard.py record-event \
   --state .orchestrator/state.json --type unit.status --actor lead --unit u01 \
   --unit-patch '{"status":"running","paneId":"w1:p3"}'
 python3 ~/.agents/skills/herdr-orchestrate/scripts/orch-guard.py rebuild-state \
   --state .orchestrator/state.json
 python3 ~/.agents/skills/herdr-orchestrate/scripts/orch-guard.py resolve-models \
-  --state .orchestrator/state.json --unit u01 [--escalate] [--blocked-model "<model-id>"] [--refresh-harnesses]
+  --state .orchestrator/state.json --unit u01 [--escalate] [--blocked-model "<model-id>"] [--blocked-kind "<kind>"] [--refresh-harnesses]
 python3 ~/.agents/skills/herdr-orchestrate/scripts/orch-guard.py verify-branch \
-  --base main --worktree ../repo-wt/u01 --plan context/changes/<slug>/plan.json --unit u01
+  --base main --worktree ../repo-wt/u01 --plan context/changes/<slug>/plan.json --unit u01 [--vcs-mode auto|git|jj]
+python3 ~/.agents/skills/herdr-orchestrate/scripts/orch-guard.py vcs-rollback \
+  --worktree ../repo-wt/u01 --target "<commit-ref-or-op-id>" [--vcs-mode auto|git|jj] [--global-op] [--state .orchestrator/state.json]
 python3 ~/.agents/skills/herdr-orchestrate/scripts/orch-guard.py handoff \
-  --state .orchestrator/state.json --out .orchestrator/handoff.md --note "Slice 2 merged"
+  --state .orchestrator/state.json --out .orchestrator/handoff.md --note "Slice 3 merged"
 
 # === Валидаторы ===
-node ~/.agents/skills/repo-context/scripts/validate-context.mjs --repo . --mode active --strict
+node ~/.agents/skills/repo-context/scripts/validate-context.mjs --repo . --mode active --strict [--no-git-drift]
 node ~/.agents/skills/interactive-architecture-guide/scripts/validate-guide.mjs --entry guide/index.html --repo .
 ```
 

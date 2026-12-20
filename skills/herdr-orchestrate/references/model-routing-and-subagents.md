@@ -40,15 +40,22 @@ Four cognitive tiers (`modelTier`) map SDLC roles to capability/cost and escalat
 python3 "$SKILLS_DIR/herdr-orchestrate/scripts/orch-guard.py" probe-harness \
   --all-installed --cache .orchestrator/harness-capabilities.json --refresh
 
-# Re-resolve, escalate, or reroute around a quota-blocked model
+# Re-resolve, escalate, or reroute around a quota-blocked model or exhausted provider kind
 python3 "$SKILLS_DIR/herdr-orchestrate/scripts/orch-guard.py" resolve-models \
   --state .orchestrator/state.json --unit "<unit-id>" \
-  [--kind agy|claude|opencode] [--escalate] [--blocked-model "<id>"] [--refresh-harnesses]
+  [--kind agy|claude|opencode] [--escalate] \
+  [--blocked-model "<id>"] [--blocked-kind "<kind>"] [--refresh-harnesses]
 ```
 
-- **Retry escalation & quota rerouting:** `attempts >= 1` auto-escalates unpinned units by 1 tier; `--blocked-model` reroutes to the next healthy candidate; unsupported `--effort` values clamp down to the nearest advertised level.
+- **Retry escalation & quota rerouting:** `attempts >= 1` auto-escalates unpinned units by 1 tier; `--blocked-model` reroutes to the next healthy candidate within the same harness; unsupported `--effort` values clamp down to the nearest advertised level.
+- **Cross-provider `429` failover (`scripts/failover_router.py`):**
+  - Declare ordered fallback harness kinds via per-unit `fallbackKinds` in `plan.json`, root `fallbackKinds` in `plan.json`, or `defaultFallbackKinds` in `config/model-routing.json` (precedence: `unit > plan > config`, automatically excluding the primary kind and any `blockedKinds`).
+  - Pass repeatable `--blocked-kind <kind>` to `orch-guard.py resolve-models` (or `hydrate`); blocked kinds are merged cumulatively into persisted `state.json` `blockedKinds[]` so repeated failovers never ping-pong back to an already rate-limited provider.
+  - `failover_router.py` probes the union of primary kinds and all declared fallback kinds. Whenever a unit's primary kind is in `blockedKinds`, `caps.usable` is `False`, or no unblocked model remains on the primary kind, it walks `fallbackKinds` in order, selects the first healthy usable harness with an unblocked model, clears foreign `kindPinned`, `modelPinned`, and `model` pins, sets `failoverFromKind = <primary_kind>`, `kind = <fallback_kind>`, and `failoverExhausted = false`, and recomputes `launchFlags` / `autoApproveFlags` for the new harness.
+  - When no viable fallback exists, the unit retains `failoverExhausted = true` (signaling watchdog / Lead to fall back to `quota_cooldown`).
+  - Every unit that actually switches harness kind emits a `unit.failover` event (`fromKind`, `toKind`, `reason`, `model`, `blockedKinds`) into `.orchestrator/events.jsonl` under the active state lock (avoiding `flock` self-deadlock), and `resolve-models` returns top-level `blockedKinds` plus per-unit `failoverFromKind` and `failoverExhausted`.
 - **Exotic-CLI fallback:** If `probe-harness` reports `warnings` (broken shim or non-standard CLI flags), read `<kind> --help` once and pass explicit per-unit flags or update `.orchestrator/harness-capabilities.json` (never edit router source code ad hoc).
-- **Plan overrides:** `plan.json` may declare root `defaultKind` and optional per-unit overrides (`kind`, `modelTier`, `model`, `effort`, `subagentPolicy`), validated by `CTX-016`.
+- **Plan overrides:** `plan.json` may declare root `defaultKind`, `fallbackKinds`, `budgetUsd`, `vcsMode`, and optional per-unit overrides (`kind`, `modelTier`, `model`, `effort`, `subagentPolicy`, `budgetUsd`, `fallbackKinds`), validated by `CTX-016`.
 
 ### Intra-Pane Subagent Policies (`subagentPolicy`)
 

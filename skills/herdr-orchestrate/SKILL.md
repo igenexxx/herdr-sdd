@@ -18,9 +18,9 @@ The main tab (`$HERDR_TAB_ID`) holds **only two panes**: the adaptive top **`her
 Load `herdr` and `herdr-hud` skills if not already in context (or run `herdr --skill` once).
 
 ### Deep Reference Guides
-- **[Safety 2.0 Hooks, OS Sandboxing, Event Log & Worktrees](references/safety-hooks-and-worktrees.md)** — `init-worktree`, `record-event`, `rebuild-state`, `PreToolUse` dialect hooks (`agy`/`claude`/`copilot`), `bwrap`/`sandbox-exec` probes, `<git-common-dir>` note, `--no-sandbox` audit, `verify-branch` codes.
-- **[Model Routing, Autonomous Flags & Intra-Unit Parallelism](references/model-routing-and-subagents.md)** — 4-tier routing (`config/model-routing.json`), `probe-harness`/`resolve-models`, fallback autonomous flags, `subagentPolicy`, `executionMode` table.
-- **[Phase Playbooks, Browser Gate, Warm Reuse & Brief Template](references/phase-playbooks.md)** — autonomous `repo-context`, `render.py`/`full_render.py` canvas rules, cross-tab `spec:egm`, Browser Gate (§4.3), warm reuse + `caffeinate`, Brief/Report template, Truthfulness Sweep, Circuit Breaker, Lead Shift Rotation.
+- **[Safety 2.0 Hooks, OS Sandboxing, Pluggable VCS (`git`/`jj`) & Worktrees](references/safety-hooks-and-worktrees.md)** — `init-worktree --vcs-mode`, `vcs-rollback` (workspace-isolated vs `--global-op`), `VcsAdapter` (`git`/`jj`), `record-event`, `rebuild-state`, `PreToolUse` dialect hooks + `.jj` guards, `bwrap`/`sandbox-exec` probes, `--no-sandbox` audit, `verify-branch` codes.
+- **[Model Routing, Cross-Provider `429` Failover & Subagents](references/model-routing-and-subagents.md)** — 4-tier routing (`config/model-routing.json`), `probe-harness`/`resolve-models --blocked-kind`, `fallbackKinds`/`blockedKinds[]`/`unit.failover`, autonomous flags, `subagentPolicy`, `executionMode` table.
+- **[Phase Playbooks, OTLP FinOps, Browser Gate, Warm Reuse & Brief Template](references/phase-playbooks.md)** — autonomous `repo-context`, `render.py`/`full_render.py`, `herdr-hud otlp` + `build_otlp_env` + `budget_override_usd`, `quota_failover` respawn, cross-tab `spec:egm`, Browser Gate (§4.3), warm reuse + `caffeinate`, Brief/Report template, `vcs-rollback` recovery.
 
 ---
 
@@ -73,7 +73,8 @@ hud_json=$(herdr-hud start --goal "<short delivery title>" --sdd)
 - On `>= 28` rows, splits a `20%` top strip keeping `$HERDR_PANE_ID` below at 100% width; on `< 28` rows, uses native Herdr sidebar mode (`$goal`, `$progress`, `$task`).
 - Save `session_dir`, `hud_pane_id`, `mode`, and `renderer_path` under `state.json` `hud`. **Never close `hud.hudPaneId` until §8 wrap-up.**
 - **Custom HUD First:** when `mode == "top-hud"`, write and smoke-check a fast (`< 200 ms`, `1 Hz`, `$0` tokens) interactive `<session_dir>/render.py` (or `full_render.py`) **before Wave 1** — skip only for `sidebar-only`, tiny 1-unit fixes, or zero-signal tasks (rules in [phase-playbooks.md](references/phase-playbooks.md)).
-- **Watchdog (`Tier L` / `> 2h`):** run `herdr-hud watch --session-dir "$session_dir"` in `cmd:watchdog` (`watchdogPaneId` excluded from orphan cleanup until §8).
+- **Optional OTLP FinOps Collector (`cmd:otlp`):** when tracking USD spend or enforcing `budgetUsd`, run `herdr-hud otlp --port 0 --session-dir "$session_dir" --plan <plan.json>` (record `otlpPaneId` in `state.json`), pass `build_otlp_env(endpoint, unit_id)` to workers, and unpause `⚠ BUDGET` after human approval via `herdr-hud update --state-json '{"budget_override_usd": N}'` (see [phase-playbooks.md](references/phase-playbooks.md)).
+- **Watchdog (`Tier L` / `> 2h`):** run `herdr-hud watch --session-dir "$session_dir"` in `cmd:watchdog` (`watchdogPaneId` excluded from orphan cleanup until §8) for `budget_exceeded` pauses, worker `429` `quota_failover` wakeups, cooldown resume, and stall detection.
 - **Sync:** call `herdr-hud update --phase "<p>" --progress "<n/m>" --worker "<pane_id>=<role>:<unit> <mandate>" --track-tab "<tab_id>"` on every state change (`--clear-worker` on close; `--phase "⚠ APPROVAL: ..."` on human gates; self-heal via `herdr-hud start` if `hud_pane_live == false`).
 
 ---
@@ -105,12 +106,12 @@ hud_json=$(herdr-hud start --goal "<short delivery title>" --sdd)
 Provision every worker worktree through `orch-guard.py init-worktree` so `PreToolUse` hooks (`agy`/`claude`/`copilot`), external unit policies, flock-safe excludes, and functional OS sandbox probes (`bwrap`/`sandbox-exec`) are active before agent start:
 
 ```bash
-# 1. Create worktree (--use-herdr-worktree for native herdr worktree create) + Safety 2.0 hooks & sandbox
+# 1. Create workspace (git / jj / native herdr worktree) + Safety 2.0 hooks & sandbox
 init_json=$(python3 "$SKILLS_DIR/herdr-orchestrate/scripts/orch-guard.py" init-worktree \
   --plan context/changes/<slug>/plan.json --unit "<unit>" \
-  --worktree "<worktree>" --branch "<branch>" [--kind "<kind>"] [--use-herdr-worktree] [--no-sandbox])
+  --worktree "<worktree>" --branch "<branch>" [--kind "<kind>"] [--vcs-mode auto|git|jj] [--use-herdr-worktree] [--no-sandbox])
 
-# 2. Label pane, launch with unit.launchFlags + unit.autoApproveFlags + sandbox.flags, register in HUD
+# 2. Label pane, launch with unit.launchFlags + unit.autoApproveFlags + sandbox.flags (+ optional build_otlp_env), register in HUD
 herdr pane rename "<pane-id>" "<role>:<unit>"
 herdr agent start "<agent>" --kind "<kind>" --pane "<pane-id>" -- <unit.launchFlags> <unit.autoApproveFlags> <sandbox.flags>
 herdr-hud update --worker "<pane-id>=<role>:<unit> [<model>] <short mandate>" --track-tab "<tab-id>"
@@ -125,7 +126,7 @@ herdr agent prompt "<agent>" "<optional-mode-prefix>Read .orchestrator/brief-<un
 - **Safety 2.0 contract:** Dialect rules (`agy` exit-0 JSON deny vs `claude`/`copilot` exit-2 stderr), sandbox flags (`--sandbox`, `--sandbox workspace-write`, `sandbox.enabled`), linked-worktree `<git-common-dir>` writability, and `--no-sandbox` audit logs are in [safety-hooks-and-worktrees.md](references/safety-hooks-and-worktrees.md).
 
 ### 4.2 Routing, Parallelism, Browser Gate & Warm Reuse
-- **Dynamic model routing & `executionMode`:** Never hardcode model IDs. Use `orch-guard.py probe-harness` / `resolve-models` (`fast -> balanced -> paired -> frontier`; retry auto-escalation; `--blocked-model`; `subagentPolicy`). Default `executionMode` to `single`; count heavy native modes (`/swarm`, `claude:agent-team`, etc.) as 2–3 WIP slots (cap 3). See [model-routing-and-subagents.md](references/model-routing-and-subagents.md).
+- **Dynamic model routing, `429` failover & `executionMode`:** Never hardcode model IDs. Use `orch-guard.py probe-harness` / `resolve-models` (`fast -> balanced -> paired -> frontier`; retry auto-escalation; `--blocked-model`; repeatable `--blocked-kind` with `fallbackKinds`, cumulative `blockedKinds[]`, and `unit.failover` events; `subagentPolicy`). Default `executionMode` to `single`; count heavy native modes (`/swarm`, `claude:agent-team`, etc.) as 2–3 WIP slots (cap 3). See [model-routing-and-subagents.md](references/model-routing-and-subagents.md).
 - **Mandatory Live Browser Gate (§4.3):** Any UI, web route, SSR/static page, interactive doc, browser extension, or deployed web URL **must** pass real-browser verification (screenshots in `.orchestrator/screenshots/`, unique port per worktree, `.orchestrator/locks/browser`, zero unexpected `console.error`/4xx/5xx; report `BLOCKED`/`browser-unverified` if unavailable — never fake `PASS`). See [phase-playbooks.md](references/phase-playbooks.md).
 - **Warm reuse & `caffeinate`:** Reuse sessions (`REUSE_WARM` -> `COMPACT_AND_REUSE` -> `START_FRESH`) only when all 4 hard gates pass (owned in `state.json`, identical kind/tier/flags, verified `idle`/`done`, strict role independence — writers never review/sign off on themselves). Retarget worktrees in place (re-running `init-worktree` to refresh policies). On macOS (`Tier M/L` or `> 20m`), keep one owned timed `caffeinate -dims -t` lease (`>= 3600` s; never `killall`/`pkill`). See [phase-playbooks.md](references/phase-playbooks.md).
 
@@ -150,14 +151,14 @@ Prompt stays 1 line; all scoped context lives in `.orchestrator/briefs/<unit>-<r
 - **`blocked` workers:** Read the pane first (`herdr agent read`). Answer domain questions via §7; on startup trust/auth/login screens, never send blind keys — surface tab/pane/role in chat and `herdr-hud update --phase "⚠ BLOCKED: ..."`.
 - **Serialized Refinery & Anti-Reward-Hacking Gate (before EVERY local squash-merge):**
   1. Keep `dev-*` parked (`<role>:await-gate:<unit>`) until `qa`/Browser/`sec`/`rev` pass; route rework to the same warm `dev-*` session and re-audit in the same warm gate session.
-  2. Run `git -C "<worktree>" rebase "<base-branch>"`, execute `verifyCmds` from a clean utility/QA pane, and run:
+  2. Rebase onto `<base-branch>` (`git -C "<worktree>" rebase "<base-branch>"` or `jj rebase`), execute `verifyCmds` from a clean utility/QA pane, and run:
      ```bash
      python3 "$SKILLS_DIR/herdr-orchestrate/scripts/orch-guard.py" verify-branch \
-       --base "<base-branch>" --worktree "<worktree>" --plan "<plan.json>" --unit "<unit-id>"
+       --base "<base-branch>" --worktree "<worktree>" --plan "<plan.json>" --unit "<unit-id>" [--vcs-mode auto|git|jj]
      ```
      Block merge on any violation (`REBASE_REQUIRED`, `IMMUTABLE_MODIFIED`, `OUT_OF_SCOPE_EDIT`, `TEST_SKIP_INJECTED`, `LINT_SUPPRESSION_INJECTED`, `TEST_DELETED`, `PLAN_NOT_FOUND`, `UNKNOWN_UNIT`, `DIRTY_WORKTREE`, `READONLY_UNIT_MODIFIED`, `SYMLINK_ESCAPE`).
-  3. Inspect `git diff <base-branch>...<branch>`, confirm browser screenshots & secret hygiene, then **squash-merge locally** into `<base-branch>` as sole author. **Never push.**
-- **Circuit Breaker (`<= 3` attempts) & Lead Shift Rotation:** On watchdog `STALL` or 3 gate failures, backtrack to last green commit, log `negativeConstraints`, and restart fresh; after 3 failed attempts mark `blocked` and continue independent DAG branches. After each slice, 5 merges, or `>= 50%` context, run `orch-guard.py handoff` and compact/rotate Lead.
+  3. Inspect `git diff <base-branch>...<branch>` (or `jj diff`), confirm browser screenshots & secret hygiene, then **squash-merge locally** into `<base-branch>` as sole author. **Never push.**
+- **Circuit Breaker (`<= 3` attempts) & Lead Shift Rotation:** On watchdog `STALL` or 3 gate failures, backtrack via `orch-guard.py vcs-rollback --worktree "<worktree>" --target "<green-ref>" [--vcs-mode auto|git|jj]` (workspace-isolated default; `--global-op` only for zero-sibling `jj op restore`), log `negativeConstraints`, and restart fresh; after 3 failed attempts mark `blocked` and continue independent DAG branches. After each slice, 5 merges, or `>= 50%` context, run `orch-guard.py handoff` and compact/rotate Lead.
 - **Cleanup & deploy mutex:** Reuse/park warm slots or close finished panes/tabs (`--clear-worker`), remove worktrees when unused, record state via `orch-guard.py record-event`, update `herdr-hud`, and serialize deploys with `.orchestrator/locks/deploy-<env>`.
 
 ---
@@ -182,5 +183,5 @@ When all implementation units are `merged`, `done`, `skipped`, or `failed`:
 1. **Mandatory `repo-context` Verify & Fold (if `context/changes/<slug>/` is active):** run final `docs` (`write`, `ownedPaths: ["context/**", "AGENTS.md"]`, `"allowImmutableEdits": true`) executing `verify` -> `fold` -> `validate-context.mjs --repo . --mode active --strict`, pass `verify-branch --allow-immutable`, and squash-merge locally.
 2. Deliver concise summary: unit outcomes (role, branch, squash commit, QA/Browser/Security/Review/Fold verdicts), failures/skips, `needs-owner-review` decisions & risks, and explicit confirmation that **nothing has been pushed**.
 3. Release owned macOS `caffeinate` PID (`ps`-verified `kill "$pid"`, `sleepGuard.status = "released"`).
-4. Close `watchdogPaneId` and verify every owned worker pane, team tab, and worktree is closed/removed (never touch `$HERDR_TAB_ID`, `$HERDR_PANE_ID`, or unowned resources unless requested).
+4. Close `watchdogPaneId` and `otlpPaneId` (if started), and verify every owned worker pane, team tab, and worktree/workspace is closed/removed (never touch `$HERDR_TAB_ID`, `$HERDR_PANE_ID`, or unowned resources unless requested).
 5. Record `status = "completed"` / `hud.status = "stopped"` in `state.json` and run `herdr-hud stop`. Keep `.orchestrator/` on disk for auditability.

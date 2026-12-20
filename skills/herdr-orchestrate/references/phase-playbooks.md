@@ -28,7 +28,21 @@ Load the `repo-context` skill and run it in a dedicated Herdr tab (`arch:context
       python3 "$session_dir/render.py" < "$session_dir/snapshot.json" >/dev/null 2>&1 || echo "fix render.py"
     ```
   - **Built-in fallback (`--sdd` / `phase+progress`) — exception only:** skip writing `render.py` only when `mode == "sidebar-only"`, the task is a tiny 1-unit fix, or custom metrics would merely duplicate `--sdd` + Layer 1. Never invent static filler metrics.
-- **Marathon Zero-LLM Watchdog (`Tier L` / `> 2h` / overnight):** run `herdr-hud watch --session-dir "$session_dir"` in a labelled utility pane `cmd:watchdog` (record `watchdogPaneId` in `state.json`; exclude from orphan cleanup until wrap-up). Detects quota `429` windows (ignoring git diff hunks via the 3-state diff filter; separates temporary cooldowns from non-wakeable `billing_blocked`), flags stalled/thrashing workers, and wakes an idle Lead only when `bg_shells == 0` and `subagent_count == 0`.
+- **Optional Local OTLP FinOps Collector (`cmd:otlp`):** When tracking USD spend or enforcing `plan.json` `budgetUsd`, start the loopback-only collector in a labelled utility pane (`cmd:otlp`; record `otlpPaneId` in `state.json` and exclude from orphan cleanup until §8 wrap-up):
+  ```bash
+  herdr-hud otlp --port 0 --session-dir "$session_dir" --plan context/changes/<slug>/plan.json
+  ```
+  Read `endpoint` (`http://127.0.0.1:<port>`) from its single-line startup JSON and pass `herdr_hud.finops_view.build_otlp_env(endpoint, unit_id)` environment variables to every spawned worker (`CLAUDE_CODE_ENABLE_TELEMETRY=1`, `OTEL_EXPORTER_OTLP_PROTOCOL=http/json`, `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_RESOURCE_ATTRIBUTES=herdr.unit_id=<unit_id>`, etc.). The collector writes `<session_dir>/finops.json` (single-writer, lock-free read by `sdd.py` and `watchdog.py`) and PII-redacted `0o600` `<session_dir>/otel-traces.jsonl`.
+- **Marathon Zero-LLM Watchdog (`Tier L` / `> 2h` / overnight):** run `herdr-hud watch --session-dir "$session_dir"` in a labelled utility pane `cmd:watchdog` (record `watchdogPaneId` in `state.json`; exclude from orphan cleanup until wrap-up).
+  - **FinOps Budget Breaker (`budgetUsd` / `budget_override_usd`):** evaluates `<session_dir>/finops.json` against `plan.json` root/unit `budgetUsd` **before** cooldown handling. On first breach, wakes an idle Lead once and pauses (`watchdog.status = "budget_exceeded"`, HUD renders `⚠ BUDGET`). Pause new wave launches and ask the human for approval; once approved, unpause without editing immutable `plan.json`:
+    ```bash
+    herdr-hud update --state-json '{"budget_override_usd": <new_cap_usd>}'
+    ```
+  - **Worker `429` Cross-Provider `quota_failover`:** ignores git diff hunks via the 3-state diff filter and separates temporary `429` limits from non-wakeable `billing_blocked`. When a non-Lead worker hits `429` and an unblocked entry exists in `fallbackKinds[]`, watchdog persists `status: "quota_failover"` (`failed_kind`, `fallback_kind`, `woke`) and retries waking Lead on subsequent ticks if Lead was busy (`failover_await_lead`). Upon wakeup:
+    1. Run `orch-guard.py resolve-models --state .orchestrator/state.json --blocked-kind <failed_kind>` (accumulating `blockedKinds[]`, clearing foreign model/kind pins, and emitting `unit.failover` in `events.jsonl`).
+    2. Re-run `orch-guard.py init-worktree --plan <plan.json> --unit <uid> --worktree <wt> --branch <br> --kind <fallback_kind>` so the new harness's `PreToolUse` dialect hook and OS sandbox flags are installed.
+    3. Close the rate-limited worker pane and re-spawn affected/queued units on `<fallback_kind>` (passing `build_otlp_env` if OTLP is active).
+    If Lead hits `429` or `fallbackKinds[]` are exhausted, watchdog enters `quota_cooldown` (`⏸ QUOTA <mm:ss>`) and wakes Lead once the window clears (only when `bg_shells == 0` and `subagent_count == 0`).
 
 ## 3. Cross-Tab Interactive EGM Spec Review (`spec:egm`)
 
@@ -64,9 +78,9 @@ Reuse warm sessions across sequential waves/gates to save 20k–80k cold-start t
 - **`REUSE_WARM`:** same subsystem/role, `< 60%` context fill (1–2 units done) -> keep prompt cache; send a **delta-aware brief** citing merged commits and requiring file re-reads.
 - **`COMPACT_AND_REUSE`:** high affinity, heavy history (`~60%+` or `2–3+` units) -> send `/compact Keep repo rules, playbooks, architecture decisions, and <domain> model; drop raw diffs/logs`, verify `idle`, increment `compactions`, then hand off brief.
 - **`START_FRESH`:** stack jump, heavy `/swarm`/`agent-team` residue, post-compaction drift, or flag/kind change -> close pane and start clean.
-- **In-place worktree retargeting (never `git worktree remove` a live process's `cwd`):**
-  - `write` slot after squash-merge & clean status: `git -C "<worktree>" checkout -B "<new-branch>" "<base-branch>"` (then re-run `orch-guard.py init-worktree` to regenerate the new unit's policy & hook config!).
-  - `readonly` slot (`slot-<role>`): `git -C "<slot-dir>" checkout --detach "<next-branch>" && git -C "<slot-dir>" clean -fd -e .orchestrator`.
+- **In-place workspace retargeting (never remove a live process's `cwd`):**
+  - `write` slot after squash-merge & clean status: on Git, `git -C "<worktree>" checkout -B "<new-branch>" "<base-branch>"`; on Jujutsu (`jj`), `jj -R "<worktree>" new "<base-branch>"` (then re-run `orch-guard.py init-worktree` to regenerate the new unit's policy & hook config!).
+  - `readonly` slot (`slot-<role>`): on Git, `git -C "<slot-dir>" checkout --detach "<next-branch>" && git -C "<slot-dir>" clean -fd -e .orchestrator`; on `jj`, `jj -R "<slot-dir>" new "<next-rev>"`.
   - Crash recovery: resume persisted conversation in `<worktree>` (`claude --resume` / `agy --conversation`) except `claude:agent-team`.
 - **macOS `caffeinate` sleep guard (`Tier M/L` or runs `> 20m`):** when `[[ "$(uname -s)" == "Darwin" ]]`, launch a timed lease sized to estimated delivery + 30m buffer (minimum `3600` s; never untimed):
   ```bash
@@ -115,7 +129,8 @@ Write `.orchestrator/report-<unit>-<role>.md` in `<dir>` with: verdict, changed/
   2. Self-heal `herdr-hud` (`herdr-hud start`) if `mode == "top-hud"` and `hud_pane_live == false`; never close `hud.hudPaneId` as an orphan.
   3. Renew `caffeinate` lease if `< 45m` remain; clean up orphan processes; re-arm `herdr agent wait` for every still-running worker.
   4. Never state status from memory — re-read live state in the current turn before updating the user. Keep updates concise: (a) what needs user input, (b) verified facts + how checked, (c) what runs now (tab & pane).
-- **Circuit Breaker (`<= 3` attempts):** On watchdog `STALL` or 3 consecutive gate failures, reset the worktree to its last green commit, log the dead-end under `negativeConstraints` in `state.json`/`decisions.md` and the refreshed brief, and restart a fresh worker session. After 3 failed attempts, mark the unit `blocked` and **continue all independent DAG branches**.
+- **Circuit Breaker (`<= 3` attempts) & `vcs-rollback` Recovery:** On watchdog `STALL`, broken workspace state, or 3 consecutive gate failures, roll back the unit workspace to its last green commit via `orch-guard.py vcs-rollback --worktree "<worktree>" --target "<green-ref>" [--vcs-mode auto|git|jj]` (workspace-isolated by default on both `git` and `jj`; reserve `--global-op` strictly for zero-sibling-active `jj op restore <op_id>` recovery), log the dead-end under `negativeConstraints` in `state.json`/`decisions.md` and the refreshed brief, and restart a fresh worker session. After 3 failed attempts, mark the unit `blocked` and **continue all independent DAG branches**.
+- **Refinery (`git` & `jj`):** Rebase onto `<base-branch>` (`git -C "<wt>" rebase "<base>"` or `jj -R "<wt>" rebase -s 'roots("<base>"..@)' -d '"<base>"'`), run `verifyCmds` from a clean pane, and pass `orch-guard.py verify-branch --base "<base>" --worktree "<wt>" --plan "<plan.json>" --unit "<uid>" [--vcs-mode auto|git|jj]` before local squash-merge.
 - **Episodic Lead Shift Rotation (Anti-Compaction-Cliff):** After every completed slice, `5` merged units, or `>= 50%` Lead context fill, run:
   ```bash
   python3 "$SKILLS_DIR/herdr-orchestrate/scripts/orch-guard.py" handoff \

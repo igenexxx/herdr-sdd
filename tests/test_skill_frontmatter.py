@@ -281,12 +281,18 @@ class SkillFrontmatterRepoTests(unittest.TestCase):
             "herdr_hud.__version__": read_python_dunder_version(
                 REPO_ROOT / "skills" / "herdr-hud" / "src" / "herdr_hud" / "__init__.py"
             ),
+            "skills/repo-context/package.json": json.loads(
+                (SKILLS_DIR / "repo-context" / "package.json").read_text(encoding="utf-8")
+            )["version"],
+            "skills/interactive-architecture-guide/package.json": json.loads(
+                (SKILLS_DIR / "interactive-architecture-guide" / "package.json").read_text(encoding="utf-8")
+            )["version"],
         }
         for skill_name in EXPECTED_SKILLS:
             fm = parse_frontmatter((SKILLS_DIR / skill_name / "SKILL.md").read_text(encoding="utf-8"))
             versions[f"skills/{skill_name}/SKILL.md"] = fm["metadata"]["version"]
 
-        self.assertEqual(len(versions), 10, f"Expected 10 version parity sources, got {sorted(versions)}")
+        self.assertEqual(len(versions), 12, f"Expected 12 version parity sources, got {sorted(versions)}")
         for source, ver in versions.items():
             with self.subTest(source=source):
                 self.assertEqual(ver, EXPECTED_VERSION, f"{source} has version {ver!r}, expected {EXPECTED_VERSION!r}")
