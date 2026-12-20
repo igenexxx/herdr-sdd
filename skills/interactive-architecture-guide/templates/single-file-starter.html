@@ -213,14 +213,22 @@
         .replace(/&/g, '&amp;')
         .replace(/</g, '&lt;')
         .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;');
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+
+    const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
 
     const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     const state = { scenarioIdx: 0, stepIdx: 0, playing: !prefersReducedMotion, progress: 0, elapsed: 0, lastTs: 0, visible: true, rafId: null, theme: 'auto' };
 
     const buildRoundedOrthoPath = (pts, r = 10) => {
-      if (pts.length < 2) return '';
-      return pts.reduce((acc, pt, i) => (i === 0 ? `M ${pt[0]} ${pt[1]}` : `${acc} L ${pt[0]} ${pt[1]}`), '');
+      if (!Array.isArray(pts) || pts.length < 2) return '';
+      const safePts = pts.filter((pt) => Array.isArray(pt) && pt.length >= 2);
+      if (safePts.length < 2) return '';
+      return safePts.reduce(
+        (acc, pt, i) => (i === 0 ? `M ${num(pt[0])} ${num(pt[1])}` : `${acc} L ${num(pt[0])} ${num(pt[1])}`),
+        '',
+      );
     };
 
     let activePathEls = [];
@@ -241,7 +249,7 @@
         .join('');
 
       document.getElementById('nodesLayer').innerHTML = NODES.map((n) => `
-        <g class="aws-node ${activeNodes.has(n.id) ? 'active-node' : 'dimmed'}" transform="translate(${n.x}, ${n.y})">
+        <g class="aws-node ${activeNodes.has(n.id) ? 'active-node' : 'dimmed'}" transform="translate(${num(n.x)}, ${num(n.y)})">
           <rect class="aws-halo" x="-6" y="-6" width="76" height="76" rx="14" />
           <use href="#${escapeHtml(n.icon)}" />
           <text x="32" y="83" text-anchor="middle" font-size="13" font-weight="700" fill="var(--foreground)">${escapeHtml(n.title)}</text>
@@ -264,7 +272,9 @@
       state.lastTs = ts;
       state.progress = (state.progress + dt / 1500) % 1;
       activePathEls.forEach((x) => {
-        const pt = x.el.getPointAtLength(state.progress * x.el.getTotalLength());
+        const len = x.el.getTotalLength();
+        if (!Number.isFinite(len) || len <= 0) return;
+        const pt = x.el.getPointAtLength(state.progress * len);
         const orb = document.getElementById(`orb-${x.id}`);
         if (orb) { orb.setAttribute('cx', pt.x.toFixed(1)); orb.setAttribute('cy', pt.y.toFixed(1)); }
       });

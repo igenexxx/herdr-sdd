@@ -1,12 +1,19 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { isInsideDir } from './parser.mjs';
 import { extractRepoPaths } from './path-extractor.mjs';
 
 export { extractRepoPaths };
 
 const DEFAULT_FIELD_ALIASES = { iacOrConfigCode: ['cdkCode'] };
+const EXTERNAL_URL_RE = /^(?:https?:)?\/\//i;
 
 const issue = (id, severity, message) => ({ id, severity, message });
+
+const localScriptIssues = (ruleId, snapshot) =>
+  (snapshot.localScriptErrors ?? []).map((e) =>
+    issue(ruleId, 'error', `Local <script src="${e.src}"> rejected: ${e.error}.`),
+  );
 
 const collectGraphData = (snapshot) => {
   if (snapshot.mode === 'multi-file' && snapshot.multiFile.manifest) {
@@ -76,11 +83,12 @@ const singleFileZeroServerRule = {
   canHandle: ({ snapshot }) => snapshot.exists && snapshot.mode === 'single-file',
   evaluate: ({ snapshot, config }) => {
     const httpScripts = snapshot.externalScripts
-      .filter((s) => /^https?:/i.test(s.src))
+      .filter((s) => EXTERNAL_URL_RE.test(s.src.trim()))
       .map((s) => issue('GDE-003', 'error', `Single-file guide must not load external script "${s.src}" (breaks offline/file://).`));
     const httpStyles = snapshot.externalStyles
-      .filter((href) => /^https?:/i.test(href))
+      .filter((href) => EXTERNAL_URL_RE.test(href.trim()))
       .map((href) => issue('GDE-003', 'error', `Single-file guide must not load external stylesheet "${href}".`));
+    const localErrors = localScriptIssues('GDE-003', snapshot);
     const moduleSrc = snapshot.externalScripts
       .filter((s) => /\btype=["']module["']/i.test(s.attrs))
       .map((s) => issue('GDE-003', 'error', `Local <script type="module" src="${s.src}"> fails on file:// CORS. Inline script or switch to --mode multi-file.`));
@@ -100,7 +108,7 @@ const singleFileZeroServerRule = {
       snapshot.bytes > config.maxSingleFileBytes
         ? [issue('GDE-003', 'warn', `Single-file guide is ${snapshot.bytes} bytes (> ${config.maxSingleFileBytes}). Consider splitting into multi-file mode served via "${config.npxServerCommand}".`)]
         : [];
-    return [...httpScripts, ...httpStyles, ...moduleSrc, ...fetchCalls, ...forbidden, ...sizeWarn];
+    return [...httpScripts, ...httpStyles, ...localErrors, ...moduleSrc, ...fetchCalls, ...forbidden, ...sizeWarn];
   },
 };
 
@@ -112,19 +120,29 @@ const multiFileServerGuardRule = {
     const guardMissing = !/location\.protocol\s*===\s*['"]file:['"]/.test(combinedCode)
       ? [issue('GDE-004', 'error', `Multi-file guide must include a window.location.protocol === 'file:' guard banner showing "${config.npxServerCommand}".`)]
       : [];
+    const httpScripts = snapshot.externalScripts
+      .filter((s) => EXTERNAL_URL_RE.test(s.src.trim()))
+      .map((s) => issue('GDE-004', 'error', `Multi-file guide must not load external script "${s.src}".`));
+    const httpStyles = snapshot.externalStyles
+      .filter((href) => EXTERNAL_URL_RE.test(href.trim()))
+      .map((href) => issue('GDE-004', 'error', `Multi-file guide must not load external stylesheet "${href}".`));
+    const localErrors = localScriptIssues('GDE-004', snapshot);
     const manifestIssues = !snapshot.multiFile.manifestExists
       ? [issue('GDE-004', 'error', `Missing multi-file manifest at "${snapshot.multiFile.manifestPath}".`)]
       : snapshot.multiFile.parseError
         ? [issue('GDE-004', 'error', `Invalid JSON in manifest.json: ${snapshot.multiFile.parseError}`)]
         : [];
-    const scenarioIssues = snapshot.multiFile.scenarioFiles.flatMap((sf) =>
-      !sf.exists
-        ? [issue('GDE-004', 'error', `Missing scenario JSON file "${sf.file}" referenced in manifest.json.`)]
-        : sf.error
-          ? [issue('GDE-004', 'error', `Invalid JSON in scenario "${sf.file}": ${sf.error}`)]
-          : [],
-    );
-    return [...guardMissing, ...manifestIssues, ...scenarioIssues];
+    const scenarioIssues = snapshot.multiFile.scenarioFiles.flatMap((sf) => {
+      if (sf.error && sf.error !== 'missing') {
+        const prefix = sf.exists ? 'Invalid JSON in scenario' : 'Invalid scenario path';
+        return [issue('GDE-004', 'error', `${prefix} "${sf.file}": ${sf.error}`)];
+      }
+      if (!sf.exists) {
+        return [issue('GDE-004', 'error', `Missing scenario JSON file "${sf.file}" referenced in manifest.json.`)];
+      }
+      return [];
+    });
+    return [...guardMissing, ...httpScripts, ...httpStyles, ...localErrors, ...manifestIssues, ...scenarioIssues];
   },
 };
 
@@ -204,9 +222,15 @@ const verifiedRepoCodeRefsRule = {
         ]),
       ),
     ]);
-    return [...cited]
-      .filter((relPath) => !fs.existsSync(path.resolve(repoRoot, relPath)))
-      .map((relPath) => issue('GDE-006', 'error', `Cited repository file path does not exist: "${relPath}" (checked under "${repoRoot}").`));
+    return [...cited].flatMap((relPath) => {
+      if (!isInsideDir(repoRoot, relPath)) {
+        return [issue('GDE-006', 'error', `Cited repository file path escapes repository root: "${relPath}" (checked under "${repoRoot}").`)];
+      }
+      if (!fs.existsSync(path.resolve(repoRoot, relPath))) {
+        return [issue('GDE-006', 'error', `Cited repository file path does not exist: "${relPath}" (checked under "${repoRoot}").`)];
+      }
+      return [];
+    });
   },
 };
 

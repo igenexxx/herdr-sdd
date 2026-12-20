@@ -1,13 +1,56 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-const SCRIPT_TAG_RE = /<script(?:\s+((?:[^>"']|"[^"]*"|'[^']*')*))?>([\s\S]*?)<\/script\s*>/gi;
-const SCRIPT_OPEN_RE = /<script\s+((?:[^>"']|"[^"]*"|'[^']*')*)>/gi;
-const LINK_OPEN_RE = /<link\s+((?:[^>"']|"[^"]*"|'[^']*')*)>/gi;
+const SCRIPT_TAG_RE = /<script(?=[/\s>])((?:[^<>"']|"[^"]*"|'[^']*')*)>([\s\S]*?)<\/script(?=[/\s>])[^>]*>/gi;
+const SCRIPT_OPEN_RE = /<script(?=[/\s>])((?:[^<>"']|"[^"]*"|'[^']*')*)>/gi;
+const LINK_OPEN_RE = /<link(?=[/\s>])((?:[^<>"']|"[^"]*"|'[^']*')*)>/gi;
 const ATTR_RE = /([a-zA-Z_:][a-zA-Z0-9_.:-]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
 const RAW_SCRIPT_CLOSE_RE = /<\/script/i;
+const RAW_HTML_COMMENT_OPEN_RE = /<!--/;
+const URI_SCHEME_RE = /^[a-z][a-z0-9+.-]*:/i;
+const PROTOCOL_RELATIVE_RE = /^\/\//;
 
 const GUIDE_DATA_TAG = '<script type="application/json" id="guide-data">';
+
+/**
+ * Verifies targetPath stays inside baseDir after resolving symlinks on the
+ * deepest existing ancestor (macOS /private/var-safe, rejects broken symlinks).
+ * @param {string} baseDir
+ * @param {string} targetPath
+ * @returns {boolean}
+ */
+export const isInsideDir = (baseDir, targetPath) => {
+  if (typeof baseDir !== 'string' || typeof targetPath !== 'string') return false;
+  let realBase;
+  try {
+    realBase = fs.realpathSync(baseDir);
+  } catch {
+    return false;
+  }
+  let cursor = path.resolve(baseDir, targetPath);
+  const trailing = [];
+  while (true) {
+    try {
+      fs.lstatSync(cursor);
+      break;
+    } catch (err) {
+      if (err.code !== 'ENOENT' && err.code !== 'ENOTDIR') return false;
+      const parent = path.dirname(cursor);
+      if (parent === cursor) return false;
+      trailing.push(path.basename(cursor));
+      cursor = parent;
+    }
+  }
+  let realAncestor;
+  try {
+    realAncestor = fs.realpathSync(cursor);
+  } catch {
+    return false;
+  }
+  const canonicalTarget = trailing.length > 0 ? path.join(realAncestor, ...trailing.reverse()) : realAncestor;
+  const rel = path.relative(realBase, canonicalTarget);
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+};
 
 const parseAttributes = (attrText = '') => {
   const attrs = new Map();
@@ -124,6 +167,14 @@ const parseGuideDataIsland = (jsonScripts) => {
       error: `Raw "</script" sequence is forbidden inside ${GUIDE_DATA_TAG}; escape as "<\\/script" or "\\u003c/script".`,
     };
   }
+  if (RAW_HTML_COMMENT_OPEN_RE.test(rawBody)) {
+    return {
+      ok: false,
+      found: true,
+      data: null,
+      error: `Raw "<!--" sequence is forbidden inside ${GUIDE_DATA_TAG}; escape as "\\u003c!--".`,
+    };
+  }
   try {
     return normalizeGuideData(JSON.parse(rawBody));
   } catch (err) {
@@ -136,10 +187,18 @@ const loadMultiFileData = (entryDir) => {
   if (!fs.existsSync(manifestPath)) {
     return { manifestExists: false, manifestPath, manifest: null, scenarioFiles: [], parseError: null };
   }
+  if (!isInsideDir(entryDir, manifestPath)) {
+    return { manifestExists: true, manifestPath, manifest: null, scenarioFiles: [], parseError: 'path escapes guide directory' };
+  }
   try {
     const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
     const scenarioFiles = (manifest.scenarios ?? []).map((entry) => {
-      const fullPath = path.resolve(entryDir, entry.file ?? '');
+      const fileRef = typeof entry.file === 'string' ? entry.file : '';
+      if (!fileRef) return { id: entry.id, file: entry.file, exists: false, data: null, error: 'missing' };
+      if (!isInsideDir(entryDir, fileRef)) {
+        return { id: entry.id, file: entry.file, exists: false, data: null, error: 'path escapes guide directory' };
+      }
+      const fullPath = path.resolve(entryDir, fileRef);
       if (!fs.existsSync(fullPath)) return { id: entry.id, file: entry.file, exists: false, data: null, error: 'missing' };
       try {
         return { id: entry.id, file: entry.file, exists: true, data: JSON.parse(fs.readFileSync(fullPath, 'utf8')), error: null };
@@ -153,13 +212,25 @@ const loadMultiFileData = (entryDir) => {
   }
 };
 
-const readLocalModuleSources = (entryDir, externalScripts) =>
-  externalScripts
-    .filter((s) => !/^https?:/i.test(s.src))
-    .map((s) => path.resolve(entryDir, s.src))
-    .filter((p) => fs.existsSync(p))
-    .map((p) => fs.readFileSync(p, 'utf8'))
-    .join('\n');
+const readLocalModuleSources = (entryDir, externalScripts) => {
+  const sources = [];
+  const errors = [];
+  for (const s of externalScripts) {
+    const cleanSrc = s.src.trim().split(/[?#]/)[0];
+    if (!cleanSrc || URI_SCHEME_RE.test(cleanSrc) || PROTOCOL_RELATIVE_RE.test(cleanSrc)) {
+      continue;
+    }
+    if (!isInsideDir(entryDir, cleanSrc)) {
+      errors.push({ src: s.src, error: 'path escapes guide directory' });
+      continue;
+    }
+    const fullPath = path.resolve(entryDir, cleanSrc);
+    if (fs.existsSync(fullPath) && fs.statSync(fullPath).isFile()) {
+      sources.push(fs.readFileSync(fullPath, 'utf8'));
+    }
+  }
+  return { code: sources.join('\n'), errors };
+};
 
 /**
  * Scans an architecture guide entrypoint into an immutable inspection snapshot.
@@ -202,7 +273,7 @@ export const scanGuide = (entryPath, requestedMode = 'auto') => {
 
   const svgFontSizes = [...html.matchAll(/font-size=["'](\d+(?:\.\d+)?)["']/gi)].map((m) => Number(m[1]));
   const svgIconIds = new Set([...html.matchAll(/<g\b[^>]*\bid=["']([^"']+)["']/gi)].map((m) => m[1]));
-  const localModuleCode = readLocalModuleSources(entryDir, externalScripts);
+  const { code: localModuleCode, errors: localScriptErrors } = readLocalModuleSources(entryDir, externalScripts);
 
   return {
     exists: true,
@@ -220,6 +291,7 @@ export const scanGuide = (entryPath, requestedMode = 'auto') => {
     graphExtract,
     multiFile,
     localModuleCode,
+    localScriptErrors,
     svgFontSizes,
     svgIconIds,
   };

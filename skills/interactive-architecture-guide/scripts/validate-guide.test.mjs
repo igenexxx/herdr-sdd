@@ -6,7 +6,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { loadValidatorConfig } from './lib/config-loader.mjs';
 import { GuideConfigError } from './lib/errors.mjs';
-import { scanGuide } from './lib/parser.mjs';
+import { isInsideDir, scanGuide } from './lib/parser.mjs';
 import { extractRepoPaths } from './lib/rules.mjs';
 import { validateGuide } from './validate-guide.mjs';
 
@@ -502,4 +502,278 @@ test('extractRepoPaths handles null/empty inputs, key=path pairs, dotfiles, and 
     'docker/Dockerfile',
     'missing-root.sh',
   ]);
+});
+
+test('ReDoS guard: single and repeated unclosed <script>/<link> tags scan in linear time (< 250ms)', () => {
+  withTempDir((dir) => {
+    const payloads = [
+      ['multi-script', '<script a'.repeat(10000)],
+      ['single-unclosed-script', `<script ${'a'.repeat(100000)}`],
+      ['multi-link', '<link a'.repeat(10000)],
+    ];
+    for (const [name, payload] of payloads) {
+      const filePath = path.join(dir, `${name}.html`);
+      fs.writeFileSync(filePath, `<!DOCTYPE html><html lang="en"><body>${payload}</body></html>`);
+      const t0 = performance.now();
+      const snapshot = scanGuide(filePath, 'single-file');
+      const elapsedMs = performance.now() - t0;
+      assert.equal(snapshot.exists, true);
+      assert.ok(elapsedMs < 250, `${name} took ${elapsedMs.toFixed(1)}ms (expected < 250ms)`);
+    }
+  });
+});
+
+test('HTML5 slash-delimited <script/...> and <link/...> differentials are caught in single-file and multi-file modes', () => {
+  withTempDir((dir) => {
+    const validJson = JSON.stringify(makeValidGraphData());
+    const singleFile = path.join(dir, 'single.html');
+    fs.writeFileSync(
+      singleFile,
+      buildMinimalSingleFileHtml(validJson, {
+        extraHead:
+          '<script/src="https://evil.com/x.js"></script><link/rel="stylesheet"/href="https://evil.com/x.css"><scripted src="https://benign.example/x.js"></scripted>',
+      }),
+    );
+    const singleReport = validateGuide(singleFile, { mode: 'single-file' });
+    const gde003 = singleReport.issues.filter((i) => i.id === 'GDE-003' && i.severity === 'error');
+    assert.ok(gde003.some((i) => i.message.includes('https://evil.com/x.js')), JSON.stringify(gde003));
+    assert.ok(gde003.some((i) => i.message.includes('https://evil.com/x.css')), JSON.stringify(gde003));
+    assert.ok(!gde003.some((i) => i.message.includes('benign.example')), JSON.stringify(gde003));
+  });
+});
+
+test('#guide-data rejects raw <!-- sequences under GDE-005 while allowing escaped \\u003c!--', () => {
+  withTempDir((dir) => {
+    const rawCommentJson = JSON.stringify(makeValidGraphData({ payload: '<!-- injected -->' }));
+    const badFile = path.join(dir, 'bad-comment.html');
+    fs.writeFileSync(badFile, buildMinimalSingleFileHtml(rawCommentJson));
+    const badReport = validateGuide(badFile);
+    assert.ok(
+      badReport.issues.some((i) => i.id === 'GDE-005' && i.message.includes('<!--')),
+      JSON.stringify(badReport.issues),
+    );
+
+    const escapedJson = JSON.stringify(makeValidGraphData({ payload: '__COMMENT__' })).replace(
+      '__COMMENT__',
+      '\\u003c!-- safe -->',
+    );
+    const okFile = path.join(dir, 'ok-comment.html');
+    fs.writeFileSync(okFile, buildMinimalSingleFileHtml(escapedJson));
+    const okReport = validateGuide(okFile);
+    assert.equal(okReport.errors, 0, JSON.stringify(okReport.issues));
+  });
+});
+
+test('isInsideDir handles symlinked baseDir (macOS /private/var pattern), traversal, symlinks, and broken symlinks', () => {
+  withTempDir((dir) => {
+    const realBase = path.join(dir, 'real-base');
+    const linkBase = path.join(dir, 'link-base');
+    const outsideDir = path.join(dir, 'outside');
+    fs.mkdirSync(path.join(realBase, 'sub'), { recursive: true });
+    fs.mkdirSync(outsideDir, { recursive: true });
+    fs.writeFileSync(path.join(outsideDir, 'secret.txt'), 'secret');
+    fs.writeFileSync(path.join(realBase, 'sub', 'ok.json'), '{}');
+
+    fs.symlinkSync(realBase, linkBase);
+    fs.symlinkSync(path.join(outsideDir, 'secret.txt'), path.join(realBase, 'escape-file.json'));
+    fs.symlinkSync(outsideDir, path.join(realBase, 'escape-dir'));
+    fs.symlinkSync(path.join(realBase, 'sub'), path.join(realBase, 'safe-link'));
+    fs.symlinkSync(path.join(outsideDir, 'does-not-exist.json'), path.join(realBase, 'broken-link.json'));
+
+    assert.equal(isInsideDir(linkBase, '.'), true);
+    assert.equal(isInsideDir(linkBase, './sub/ok.json'), true);
+    assert.equal(isInsideDir(linkBase, './sub/new-dir/future.json'), true);
+    assert.equal(isInsideDir(linkBase, './safe-link/ok.json'), true);
+
+    assert.equal(isInsideDir(linkBase, '../outside/secret.txt'), false);
+    assert.equal(isInsideDir(linkBase, '../outside/nonexistent.json'), false);
+    assert.equal(isInsideDir(linkBase, '/etc/passwd'), false);
+    assert.equal(isInsideDir(linkBase, './escape-file.json'), false);
+    assert.equal(isInsideDir(linkBase, './escape-dir/nonexistent.json'), false);
+    assert.equal(isInsideDir(linkBase, './broken-link.json'), false);
+    assert.equal(isInsideDir(linkBase, './broken-link.json/child.json'), false);
+    assert.equal(isInsideDir(path.join(dir, 'nonexistent-base'), './a.json'), false);
+    assert.equal(isInsideDir(linkBase, null), false);
+  });
+});
+
+test('manifest.json and <script src> block ../ and symlink traversal and report containment errors before missing', () => {
+  withTempDir((dir) => {
+    const guideDir = path.join(dir, 'guide');
+    const outsideDir = path.join(dir, 'outside');
+    fs.mkdirSync(path.join(guideDir, 'data', 'scenarios'), { recursive: true });
+    fs.mkdirSync(outsideDir, { recursive: true });
+    fs.writeFileSync(path.join(outsideDir, 'outside.json'), JSON.stringify({ id: 'ext', steps: [] }));
+    fs.writeFileSync(path.join(outsideDir, 'evil.js'), 'window.location.protocol === "file:";');
+    fs.symlinkSync(path.join(outsideDir, 'outside.json'), path.join(guideDir, 'data', 'scenarios', 'sym.json'));
+    fs.symlinkSync(path.join(outsideDir, 'missing.json'), path.join(guideDir, 'data', 'scenarios', 'broken.json'));
+    fs.symlinkSync(path.join(outsideDir, 'evil.js'), path.join(guideDir, 'sym-evil.js'));
+    fs.writeFileSync(
+      path.join(guideDir, 'app.mjs'),
+      `if (window.location.protocol === 'file:') { console.log('npx -y http-server'); }`,
+    );
+
+    fs.writeFileSync(
+      path.join(guideDir, 'index.html'),
+      `<!DOCTYPE html><html lang="en"><head></head><body><svg><defs><g id="icon-spa"></g></defs><text font-size="12">Hi</text></svg><script type="module" src="./app.mjs?v=2#init"></script><script src="../outside/evil.js"></script><script src="./sym-evil.js"></script></body></html>`,
+    );
+    fs.writeFileSync(
+      path.join(guideDir, 'data', 'manifest.json'),
+      JSON.stringify({
+        nodes: [{ id: 'spa', icon: 'icon-spa' }],
+        edges: [],
+        scenarios: [
+          { id: 's1', file: '../outside/outside.json' },
+          { id: 's2', file: '../outside/nonexistent.json' },
+          { id: 's3', file: './data/scenarios/sym.json' },
+          { id: 's4', file: './data/scenarios/broken.json' },
+        ],
+      }),
+    );
+
+    const report = validateGuide(path.join(guideDir, 'index.html'), { mode: 'multi-file' });
+    const gde004 = report.issues.filter((i) => i.id === 'GDE-004' && i.severity === 'error');
+    for (const ref of [
+      '../outside/outside.json',
+      '../outside/nonexistent.json',
+      './data/scenarios/sym.json',
+      './data/scenarios/broken.json',
+    ]) {
+      const match = gde004.find((i) => i.message.includes(ref));
+      assert.ok(match, `expected GDE-004 containment error for ${ref}, got ${JSON.stringify(gde004)}`);
+      assert.match(match.message, /path escapes guide directory/);
+      assert.doesNotMatch(match.message, /^Missing scenario JSON file/);
+    }
+    assert.ok(
+      gde004.some((i) => i.message.includes('../outside/evil.js') && i.message.includes('path escapes guide directory')),
+      JSON.stringify(gde004),
+    );
+    assert.ok(
+      gde004.some((i) => i.message.includes('./sym-evil.js') && i.message.includes('path escapes guide directory')),
+      JSON.stringify(gde004),
+    );
+    // ./app.mjs?v=2#init was stripped and loaded cleanly, so file:// guard is satisfied
+    assert.ok(!gde004.some((i) => i.message.includes("window.location.protocol === 'file:'")), JSON.stringify(gde004));
+
+    // Also verify local <script src="../outside/evil.js"> is surfaced in single-file mode (GDE-003)
+    const singlePath = path.join(guideDir, 'single.html');
+    fs.writeFileSync(
+      singlePath,
+      buildMinimalSingleFileHtml(JSON.stringify(makeValidGraphData()), {
+        extraHead: '<script src="../outside/evil.js"></script>',
+      }),
+    );
+    const singleReport = validateGuide(singlePath, { mode: 'single-file' });
+    assert.ok(
+      singleReport.issues.some(
+        (i) => i.id === 'GDE-003' && i.message.includes('../outside/evil.js') && i.message.includes('path escapes guide directory'),
+      ),
+      JSON.stringify(singleReport.issues),
+    );
+  });
+});
+
+test('protocol-relative URLs (//etc/passwd, //cdn.example.com/lib.js) are rejected in both single-file and multi-file modes without reading filesystem', () => {
+  withTempDir((dir) => {
+    const validJson = JSON.stringify(makeValidGraphData());
+    const singleFile = path.join(dir, 'single.html');
+    fs.writeFileSync(
+      singleFile,
+      buildMinimalSingleFileHtml(validJson, {
+        extraHead:
+          '<script src="//etc/passwd"></script><script src=" //cdn.example.com/lib.js "></script><link rel="stylesheet" href="//cdn.example.com/style.css">',
+      }),
+    );
+    const singleSnap = scanGuide(singleFile, 'single-file');
+    assert.equal(singleSnap.localModuleCode, '');
+    assert.deepEqual(singleSnap.localScriptErrors, []);
+    const singleReport = validateGuide(singleFile, { mode: 'single-file' });
+    const gde003 = singleReport.issues.filter((i) => i.id === 'GDE-003' && i.severity === 'error');
+    assert.ok(gde003.some((i) => i.message.includes('//etc/passwd')), JSON.stringify(gde003));
+    assert.ok(gde003.some((i) => i.message.includes('//cdn.example.com/lib.js')), JSON.stringify(gde003));
+    assert.ok(gde003.some((i) => i.message.includes('//cdn.example.com/style.css')), JSON.stringify(gde003));
+
+    const multiDir = path.join(dir, 'multi');
+    fs.mkdirSync(path.join(multiDir, 'data', 'scenarios'), { recursive: true });
+    fs.writeFileSync(path.join(multiDir, 'app.mjs'), `if (window.location.protocol === 'file:') {}`);
+    fs.writeFileSync(
+      path.join(multiDir, 'index.html'),
+      `<!DOCTYPE html><html lang="en"><head><script src="//etc/passwd"></script><script src="//cdn.example.com/lib.js"></script><link rel="stylesheet" href="//cdn.example.com/style.css"></head><body><svg><defs><g id="icon-spa"></g></defs><text font-size="12">Hi</text></svg><script type="module" src="./app.mjs"></script></body></html>`,
+    );
+    fs.writeFileSync(
+      path.join(multiDir, 'data', 'manifest.json'),
+      JSON.stringify({ nodes: [{ id: 'spa', icon: 'icon-spa' }], edges: [], scenarios: [] }),
+    );
+    const multiSnap = scanGuide(path.join(multiDir, 'index.html'), 'multi-file');
+    assert.ok(!multiSnap.localModuleCode.includes('root:'));
+    const multiReport = validateGuide(path.join(multiDir, 'index.html'), { mode: 'multi-file' });
+    const gde004 = multiReport.issues.filter((i) => i.id === 'GDE-004' && i.severity === 'error');
+    assert.ok(gde004.some((i) => i.message.includes('//etc/passwd')), JSON.stringify(gde004));
+    assert.ok(gde004.some((i) => i.message.includes('//cdn.example.com/lib.js')), JSON.stringify(gde004));
+    assert.ok(gde004.some((i) => i.message.includes('//cdn.example.com/style.css')), JSON.stringify(gde004));
+  });
+});
+
+test('GDE-006 rejects cited repository paths whose symlink escapes repoRoot', () => {
+  withTempDir((dir) => {
+    const repoDir = path.join(dir, 'repo');
+    const outsideDir = path.join(dir, 'outside');
+    fs.mkdirSync(path.join(repoDir, 'src'), { recursive: true });
+    fs.mkdirSync(outsideDir, { recursive: true });
+    fs.writeFileSync(path.join(outsideDir, 'secret.ts'), 'export const s = 1;');
+    fs.writeFileSync(path.join(repoDir, 'install.sh'), '#!/bin/sh');
+    fs.symlinkSync(path.join(outsideDir, 'secret.ts'), path.join(repoDir, 'src', 'leaked.ts'));
+
+    const data = makeValidGraphData(
+      { runtimeCode: 'src/leaked.ts', iacOrConfigCode: 'install.sh' },
+      { code: 'src/leaked.ts' },
+    );
+    const guideFile = path.join(dir, 'index.html');
+    fs.writeFileSync(guideFile, buildMinimalSingleFileHtml(JSON.stringify(data)));
+
+    const report = validateGuide(guideFile, { repo: repoDir });
+    const gde006 = report.issues.filter((i) => i.id === 'GDE-006' && i.severity === 'error');
+    assert.ok(
+      gde006.some((i) => i.message.includes('src/leaked.ts') && i.message.includes('escapes repository root')),
+      JSON.stringify(gde006),
+    );
+  });
+});
+
+test('single-file-starter.html sanitizes SVG coordinates, escapes single quotes, and guards getTotalLength()', () => {
+  const starterSrc = fs.readFileSync(STARTER_HTML, 'utf8');
+  assert.match(starterSrc, /\.replace\(\/'\/g,\s*'&#39;'\)/);
+  assert.match(starterSrc, /const num = \(v\) => \(Number\.isFinite\(Number\(v\)\) \? Number\(v\) : 0\);/);
+  assert.match(starterSrc, /transform="translate\(\$\{num\(n\.x\)\}, \$\{num\(n\.y\)\}\)"/);
+  assert.match(starterSrc, /Array\.isArray\(pts\)/);
+  assert.match(starterSrc, /Array\.isArray\(pt\)/);
+  assert.match(starterSrc, /const len = x\.el\.getTotalLength\(\);\s*if \(!Number\.isFinite\(len\) \|\| len <= 0\) return;/);
+
+  const escapeMatch = starterSrc.match(/const escapeHtml = [\s\S]*?\);\n/);
+  const numMatch = starterSrc.match(/const num = [^\n]+;/);
+  const orthoMatch = starterSrc.match(/const buildRoundedOrthoPath = [\s\S]*?\n    \};/);
+  assert.ok(escapeMatch && numMatch && orthoMatch, 'expected helper functions in starter template');
+
+  const helpers = new Function(`${escapeMatch[0]}\n${numMatch[0]}\n${orthoMatch[0]}\nreturn { escapeHtml, num, buildRoundedOrthoPath };`)();
+  assert.equal(helpers.escapeHtml(`a'b"c<d>&`), 'a&#39;b&quot;c&lt;d&gt;&amp;');
+  assert.equal(helpers.num('42.5'), 42.5);
+  assert.equal(helpers.num('10) onload=alert(1)'), 0);
+  assert.equal(helpers.num(Infinity), 0);
+  assert.equal(helpers.num(NaN), 0);
+  assert.equal(helpers.buildRoundedOrthoPath(null), '');
+  assert.equal(helpers.buildRoundedOrthoPath(['bad', [1, 2]]), '');
+  assert.equal(
+    helpers.buildRoundedOrthoPath([
+      ['10', '20" onclick="alert(1)'],
+      [Infinity, 30],
+    ]),
+    'M 10 0 L 0 30',
+  );
+});
+
+test('package.json engines parity specifies Node >=20.0.0 for both JS skills', () => {
+  const iagPkg = JSON.parse(fs.readFileSync(path.join(SKILL_ROOT, 'package.json'), 'utf8'));
+  const rcPkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'skills', 'repo-context', 'package.json'), 'utf8'));
+  assert.equal(iagPkg.engines?.node, '>=20.0.0');
+  assert.equal(rcPkg.engines?.node, '>=20.0.0');
 });
