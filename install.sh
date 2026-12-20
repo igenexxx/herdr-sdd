@@ -6,18 +6,18 @@ DEFAULT_HOME="${HERDR_SDD_HOME:-$HOME/.local/share/herdr-sdd}"
 WIN_MOUNT="${HERDR_SDD_WIN_MOUNT_PREFIX:-/mnt}"
 SKILLS=(herdr-hud herdr-orchestrate repo-context interactive-architecture-guide)
 HARNESS_SKILL_MAP=(
-  "$HOME/.claude:$HOME/.claude/skills"
-  "$HOME/.gemini:$HOME/.gemini/config/skills"
-  "$HOME/.codex:$HOME/.codex/skills"
-  "$HOME/.copilot:$HOME/.copilot/skills"
-  "$HOME/.cursor:$HOME/.cursor/skills"
-  "$HOME/.config/opencode:$HOME/.config/opencode/skills"
-  "$HOME/.hermes:$HOME/.hermes/skills"
-  "$HOME/.kiro:$HOME/.kiro/skills"
-  "$HOME/.pi:$HOME/.pi/agent/skills"
+  ".claude:.claude/skills"
+  ".gemini:.gemini/config/skills"
+  ".codex:.codex/skills"
+  ".copilot:.copilot/skills"
+  ".cursor:.cursor/skills"
+  ".config/opencode:.config/opencode/skills"
+  ".hermes:.hermes/skills"
+  ".kiro:.kiro/skills"
+  ".pi:.pi/agent/skills"
 )
 
-UNINSTALL=0; DRY_RUN=0; NO_MODIFY_PATH=0; NO_SIDEBAR=0
+UNINSTALL=0; DRY_RUN=0; NO_MODIFY_PATH=0; NO_SIDEBAR=0; NO_PLUGIN=0
 EXPLICIT_REPO_DIR=""; PLATFORM=""; REPO_DIR=""
 
 log()  { printf '[herdr-sdd] %s\n' "$*"; }
@@ -25,20 +25,18 @@ warn() { printf '[herdr-sdd] WARN: %s\n' "$*" >&2; }
 die()  { printf '[herdr-sdd] ERROR: %s\n' "$*" >&2; exit 1; }
 
 usage() {
-  cat <<'EOF'
-Usage: ./install.sh [OPTIONS]
-
-Install or uninstall the Herdr SDD Stack (herdr-hud, herdr-orchestrate,
-repo-context, interactive-architecture-guide) on macOS, WSL, or Linux.
-
-Options:
-  --uninstall        Remove managed symlinks (never deletes real directories)
-  --dry-run          Print planned actions without changing the filesystem
-  --no-modify-path   Do not append ~/.local/bin to shell rc files
-  --no-sidebar       Skip herdr-hud setup-sidebar and Herdr integration setup
-  --repo-dir <dir>   Use an explicit local herdr-sdd checkout
-  -h, --help         Show this help message
-EOF
+  printf '%s\n' \
+    "Usage: ./install.sh [OPTIONS]" "" \
+    "Install or uninstall the Herdr SDD Stack (skills, herdr-hud, herdr-sdd-doctor," \
+    "and native Herdr plugin) on macOS, WSL, or Linux." "" \
+    "Options:" \
+    "  --uninstall        Remove managed symlinks and unlink native plugin" \
+    "  --dry-run          Print planned actions without changing the filesystem" \
+    "  --no-modify-path   Do not append ~/.local/bin to shell rc files" \
+    "  --no-sidebar       Skip herdr-hud setup-sidebar and Herdr integration upgrades" \
+    "  --no-plugin        Skip linking/unlinking the native herdr-sdd Herdr plugin" \
+    "  --repo-dir <dir>   Use an explicit local herdr-sdd checkout" \
+    "  -h, --help         Show this help message"
 }
 
 parse_args() {
@@ -48,6 +46,7 @@ parse_args() {
       --dry-run) DRY_RUN=1 ;;
       --no-modify-path) NO_MODIFY_PATH=1 ;;
       --no-sidebar) NO_SIDEBAR=1 ;;
+      --no-plugin) NO_PLUGIN=1 ;;
       --repo-dir) [ "$#" -ge 2 ] || die "--repo-dir requires a path"; EXPLICIT_REPO_DIR="$2"; shift ;;
       -h|--help) usage; exit 0 ;;
       *) die "Unknown option: $1 (use --help)" ;;
@@ -56,9 +55,8 @@ parse_args() {
   done
 }
 
-run_cmd() {
-  if [ "$DRY_RUN" = "1" ]; then printf '[dry-run] %s\n' "$*"; else "$@"; fi
-}
+run_cmd()   { if [ "$DRY_RUN" = "1" ]; then printf '[dry-run] %s\n' "$*"; else "$@"; fi; }
+run_quiet() { if [ "$DRY_RUN" = "1" ]; then printf '[dry-run] %s\n' "$*"; else "$@" >/dev/null; fi; }
 
 detect_platform() {
   [ -n "${HERDR_SDD_PLATFORM:-}" ] && { PLATFORM="$HERDR_SDD_PLATFORM"; return; }
@@ -76,15 +74,12 @@ detect_platform() {
 find_native_bin() {
   local cmd="$1" rest="${PATH:-}:" dir
   while [ -n "$rest" ]; do
-    dir="${rest%%:*}"
-    rest="${rest#*:}"
+    dir="${rest%%:*}"; rest="${rest#*:}"
     [ -n "$dir" ] || continue
     if [ "$PLATFORM" = "wsl" ]; then
       case "$dir" in "$WIN_MOUNT"/[a-zA-Z]|"$WIN_MOUNT"/[a-zA-Z]/*) continue ;; esac
     fi
-    if [ -f "$dir/$cmd" ] && [ -x "$dir/$cmd" ]; then
-      printf '%s\n' "$dir/$cmd"; return 0
-    fi
+    if [ -f "$dir/$cmd" ] && [ -x "$dir/$cmd" ]; then printf '%s\n' "$dir/$cmd"; return 0; fi
   done
   return 1
 }
@@ -93,12 +88,11 @@ find_windows_exe() {
   local cmd="$1" rest="${PATH:-}:" dir
   [ "$PLATFORM" = "wsl" ] || return 1
   while [ -n "$rest" ]; do
-    dir="${rest%%:*}"
-    rest="${rest#*:}"
+    dir="${rest%%:*}"; rest="${rest#*:}"
     [ -n "$dir" ] || continue
     case "$dir" in "$WIN_MOUNT"/[a-zA-Z]|"$WIN_MOUNT"/[a-zA-Z]/*)
-      if [ -f "$dir/$cmd.exe" ]; then printf '%s\n' "$dir/$cmd.exe"; return 0; fi
-      if [ -f "$dir/$cmd" ]; then printf '%s\n' "$dir/$cmd"; return 0; fi
+      [ -f "$dir/$cmd.exe" ] && { printf '%s\n' "$dir/$cmd.exe"; return 0; }
+      [ -f "$dir/$cmd" ] && { printf '%s\n' "$dir/$cmd"; return 0; }
     ;; esac
   done
   return 1
@@ -109,14 +103,12 @@ resolve_repo_dir() {
     [ -f "$EXPLICIT_REPO_DIR/skills/herdr-hud/bin/herdr-hud" ] || die "Invalid --repo-dir: $EXPLICIT_REPO_DIR"
     REPO_DIR="$(cd "$EXPLICIT_REPO_DIR" && pwd -P)"; return
   fi
-  local src="${BASH_SOURCE[0]:-}"
+  local src="${BASH_SOURCE[0]:-}" script_dir git_bin
   if [ -n "$src" ] && [ -f "$src" ]; then
-    local script_dir; script_dir="$(cd "$(dirname "$src")" && pwd -P)"
-    if [ -f "$script_dir/skills/herdr-hud/bin/herdr-hud" ]; then
-      REPO_DIR="$script_dir"; return
-    fi
+    script_dir="$(cd "$(dirname "$src")" && pwd -P)"
+    [ -f "$script_dir/skills/herdr-hud/bin/herdr-hud" ] && { REPO_DIR="$script_dir"; return; }
   fi
-  local git_bin; git_bin="$(find_native_bin git || true)"
+  git_bin="$(find_native_bin git || true)"
   [ -n "$git_bin" ] || die "Native git is required to bootstrap from $REPO_URL"
   if [ -d "$DEFAULT_HOME/.git" ]; then
     log "Updating existing checkout at $DEFAULT_HOME"
@@ -153,21 +145,23 @@ check_prereqs() {
 }
 
 fix_bin_permissions() {
-  local bin_path="$REPO_DIR/skills/herdr-hud/bin/herdr-hud" tmp
-  [ -f "$bin_path" ] || return 0
-  if LC_ALL=C grep -q $'\r' "$bin_path" 2>/dev/null; then
-    log "Stripping CRLF line endings from $bin_path"
-    if [ "$DRY_RUN" = "0" ]; then
-      tmp="$(mktemp)" && tr -d '\r' < "$bin_path" > "$tmp" && mv "$tmp" "$bin_path"
+  local bin_path tmp
+  for bin_path in "$REPO_DIR/skills/herdr-hud/bin/herdr-hud" "$REPO_DIR/plugin/herdr-sdd-doctor"; do
+    [ -f "$bin_path" ] || continue
+    if LC_ALL=C grep -q $'\r' "$bin_path" 2>/dev/null; then
+      log "Stripping CRLF line endings from $bin_path"
+      if [ "$DRY_RUN" = "0" ]; then
+        tmp="$(mktemp)" && tr -d '\r' < "$bin_path" > "$tmp" && mv "$tmp" "$bin_path"
+      fi
     fi
-  fi
-  run_cmd chmod +x "$bin_path"
+    run_cmd chmod +x "$bin_path"
+  done
 }
 
 harness_skill_dirs() {
   local pair root dir
   for pair in "${HARNESS_SKILL_MAP[@]}"; do
-    root="${pair%%:*}"; dir="${pair#*:}"
+    root="$HOME/${pair%%:*}"; dir="$HOME/${pair#*:}"
     [ -d "$root" ] && printf '%s\n' "$dir"
   done
 }
@@ -177,23 +171,18 @@ install_links() {
   fix_bin_permissions
   run_cmd mkdir -p "$HOME/.local/bin" "$HOME/.agents/skills"
   run_cmd ln -sfn "$REPO_DIR/skills/herdr-hud/bin/herdr-hud" "$HOME/.local/bin/herdr-hud"
-  for s in "${SKILLS[@]}"; do
-    run_cmd ln -sfn "$REPO_DIR/skills/$s" "$HOME/.agents/skills/$s"
-  done
+  if [ -f "$REPO_DIR/plugin/herdr-sdd-doctor" ]; then run_cmd ln -sfn "$REPO_DIR/plugin/herdr-sdd-doctor" "$HOME/.local/bin/herdr-sdd-doctor"; fi
+  for s in "${SKILLS[@]}"; do run_cmd ln -sfn "$REPO_DIR/skills/$s" "$HOME/.agents/skills/$s"; done
   herdr_bin="$(find_native_bin herdr || true)"
   if [ -n "$herdr_bin" ] && [ ! -f "$HOME/.agents/skills/herdr/SKILL.md" ]; then
     log "Bootstrapping base herdr skill via herdr --skill"
     run_cmd mkdir -p "$HOME/.agents/skills/herdr"
-    if [ "$DRY_RUN" = "0" ]; then
-      "$herdr_bin" --skill > "$HOME/.agents/skills/herdr/SKILL.md" 2>/dev/null || warn "Could not export herdr --skill"
-    fi
+    if [ "$DRY_RUN" = "0" ]; then "$herdr_bin" --skill > "$HOME/.agents/skills/herdr/SKILL.md" 2>/dev/null || warn "Could not export herdr --skill"; fi
   fi
   while IFS= read -r hdir; do
     [ -n "$hdir" ] || continue
     run_cmd mkdir -p "$hdir"
-    for s in "${SKILLS[@]}"; do
-      run_cmd ln -sfn "$HOME/.agents/skills/$s" "$hdir/$s"
-    done
+    for s in "${SKILLS[@]}"; do run_cmd ln -sfn "$HOME/.agents/skills/$s" "$hdir/$s"; done
     if [ -e "$HOME/.agents/skills/herdr" ] && [ ! -e "$hdir/herdr" ]; then
       run_cmd ln -sfn "$HOME/.agents/skills/herdr" "$hdir/herdr"
     fi
@@ -211,21 +200,18 @@ ensure_local_bin_on_path() {
     */bash)
       if [ "$PLATFORM" = "macos" ] && [ -f "$HOME/.bash_profile" ] && [ ! -f "$HOME/.bashrc" ]; then
         rc="$HOME/.bash_profile"
-      else
-        rc="$HOME/.bashrc"
-      fi ;;
+      else rc="$HOME/.bashrc"; fi ;;
   esac
   if [ -f "$rc" ] && grep -q '# >>> herdr-sdd >>>' "$rc"; then return 0; fi
   log "Adding ~/.local/bin to $rc"
   if [ "$DRY_RUN" = "1" ]; then printf '[dry-run] append PATH block to %s\n' "$rc"; return 0; fi
-  printf '\n%s\n%s\n%s\n' \
-    '# >>> herdr-sdd >>>' \
+  printf '\n%s\n%s\n%s\n' '# >>> herdr-sdd >>>' \
     "case \":\$PATH:\" in *\":\$HOME/.local/bin:\"*) ;; *) export PATH=\"\$HOME/.local/bin:\$PATH\" ;; esac" \
     '# <<< herdr-sdd <<<' >> "$rc"
 }
 
 configure_herdr() {
-  local herdr_bin win_hit cfg pair cli kind
+  local herdr_bin py_bin win_hit cfg server_running=0
   herdr_bin="$(find_native_bin herdr || true)"
   if [ -z "$herdr_bin" ]; then
     win_hit="$(find_windows_exe herdr || true)"
@@ -236,19 +222,33 @@ configure_herdr() {
     fi
     return 0
   fi
-  [ "$NO_SIDEBAR" = "1" ] && return 0
-  cfg="${XDG_CONFIG_HOME:-$HOME/.config}/herdr/config.toml"
-  log "Configuring Herdr sidebar tokens in $cfg"
-  run_cmd "$HOME/.local/bin/herdr-hud" setup-sidebar --config "$cfg" >/dev/null || warn "setup-sidebar exited non-zero"
-  if [ "$DRY_RUN" = "0" ] && "$herdr_bin" status server >/dev/null 2>&1; then
-    "$herdr_bin" server reload-config >/dev/null 2>&1 || true
-  fi
-  for pair in "claude:claude" "agy:antigravity-cli" "codex:codex" "copilot:copilot"; do
-    cli="${pair%%:*}"; kind="${pair#*:}"
-    if find_native_bin "$cli" >/dev/null 2>&1; then
-      run_cmd "$herdr_bin" integration install "$kind" >/dev/null 2>&1 || true
+  if "$herdr_bin" status server >/dev/null 2>&1; then server_running=1; fi
+  if [ "$NO_SIDEBAR" = "0" ]; then
+    cfg="${XDG_CONFIG_HOME:-$HOME/.config}/herdr/config.toml"
+    log "Configuring Herdr sidebar tokens in $cfg"
+    run_quiet "$HOME/.local/bin/herdr-hud" setup-sidebar --config "$cfg" || warn "setup-sidebar exited non-zero"
+    if [ "$DRY_RUN" = "0" ] && [ "$server_running" = "1" ]; then
+      "$herdr_bin" server reload-config >/dev/null 2>&1 || true
     fi
-  done
+    py_bin="$(find_native_bin python3 || true)"
+    if [ -n "$py_bin" ] && [ -f "$REPO_DIR/plugin/doctor.py" ]; then
+      log "Upgrading outdated Herdr harness integrations via doctor.py"
+      run_quiet "$py_bin" "$REPO_DIR/plugin/doctor.py" --fix-integrations || warn "doctor.py --fix-integrations exited non-zero"
+    fi
+  fi
+  if [ "$NO_PLUGIN" = "0" ] && [ -f "$REPO_DIR/herdr-plugin.toml" ]; then
+    if [ "$server_running" = "1" ]; then
+      log "Linking native Herdr plugin herdr-sdd from $REPO_DIR"
+      if [ "$DRY_RUN" = "1" ]; then
+        printf '[dry-run] %s plugin link %s\n' "$herdr_bin" "$REPO_DIR"
+      elif ! "$herdr_bin" plugin link "$REPO_DIR" >/dev/null 2>&1; then
+        "$herdr_bin" plugin unlink herdr-sdd >/dev/null 2>&1 || true
+        "$herdr_bin" plugin link "$REPO_DIR" >/dev/null || warn "herdr plugin link failed (run manually: herdr plugin link \"$REPO_DIR\")"
+      fi
+    else
+      warn "Herdr server not running; skipping herdr plugin link (run later: herdr plugin link \"$REPO_DIR\")."
+    fi
+  fi
 }
 
 check_egm() {
@@ -267,15 +267,18 @@ check_egm() {
 }
 
 do_uninstall() {
-  local s pair hdir
+  local s pair hdir herdr_bin
   local -a dirs=("$HOME/.agents/skills")
-  for pair in "${HARNESS_SKILL_MAP[@]}"; do
-    dirs+=("${pair#*:}")
-  done
+  for pair in "${HARNESS_SKILL_MAP[@]}"; do dirs+=("$HOME/${pair#*:}"); done
   [ -L "$HOME/.local/bin/herdr-hud" ] && run_cmd rm -f "$HOME/.local/bin/herdr-hud"
+  [ -L "$HOME/.local/bin/herdr-sdd-doctor" ] && run_cmd rm -f "$HOME/.local/bin/herdr-sdd-doctor"
   for hdir in "${dirs[@]}"; do
     for s in "${SKILLS[@]}"; do [ -L "$hdir/$s" ] && run_cmd rm -f "$hdir/$s"; done
   done
+  herdr_bin="$(find_native_bin herdr || true)"
+  if [ "$NO_PLUGIN" = "0" ] && [ -n "$herdr_bin" ]; then
+    run_quiet "$herdr_bin" plugin unlink herdr-sdd 2>/dev/null || true
+  fi
   log "Removed managed herdr-sdd symlinks."
 }
 
@@ -289,7 +292,7 @@ main() {
   ensure_local_bin_on_path
   configure_herdr
   check_egm
-  log "Done! Open a new shell (if PATH was updated) and run: herdr-hud --version"
+  log "Done! Open a new shell (if PATH was updated) and run: herdr-hud --version && herdr-sdd-doctor"
 }
 
 main "$@"

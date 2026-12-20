@@ -10,6 +10,8 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from plugin.toml_subset import load_toml_file, parse_toml_subset
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SKILLS_DIR = REPO_ROOT / "skills"
 EXPECTED_SKILLS: tuple[str, ...] = (
@@ -18,9 +20,15 @@ EXPECTED_SKILLS: tuple[str, ...] = (
     "repo-context",
     "interactive-architecture-guide",
 )
+EXPECTED_ORCHESTRATE_REFS: tuple[str, ...] = (
+    "model-routing-and-subagents.md",
+    "safety-hooks-and-worktrees.md",
+    "phase-playbooks.md",
+)
 EXPECTED_VERSION = "1.0.0"
 EXPECTED_AUTHOR = "igenexxx"
 EXPECTED_LICENSE = "MIT"
+MAX_SKILL_MD_BYTES = 24_000
 SKILL_NAME_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$")
 TOP_KEY_RE = re.compile(r"^([A-Za-z0-9_-]+):(?:\s*(.*))?$")
 NESTED_KEY_RE = re.compile(r"^([ \t]+)([A-Za-z0-9_-]+):(?:\s*(.*))?$")
@@ -253,6 +261,11 @@ class SkillFrontmatterRepoTests(unittest.TestCase):
                 self.assertEqual(errors, [], f"{skill_md} frontmatter errors: {errors}")
 
     def test_version_parity_across_all_manifests_code_and_skills(self) -> None:
+        plugin_toml_path = REPO_ROOT / "herdr-plugin.toml"
+        plugin_toml = load_toml_file(plugin_toml_path)
+        subset_toml = parse_toml_subset(plugin_toml_path.read_text(encoding="utf-8"))
+        self.assertEqual(subset_toml.get("version"), plugin_toml.get("version"))
+
         versions: dict[str, str] = {
             "plugin.json": json.loads((REPO_ROOT / "plugin.json").read_text(encoding="utf-8"))["version"],
             ".claude-plugin/plugin.json": json.loads(
@@ -264,6 +277,7 @@ class SkillFrontmatterRepoTests(unittest.TestCase):
             ".codex-plugin/plugin.json": json.loads(
                 (REPO_ROOT / ".codex-plugin" / "plugin.json").read_text(encoding="utf-8")
             )["version"],
+            "herdr-plugin.toml": str(plugin_toml["version"]),
             "herdr_hud.__version__": read_python_dunder_version(
                 REPO_ROOT / "skills" / "herdr-hud" / "src" / "herdr_hud" / "__init__.py"
             ),
@@ -272,10 +286,35 @@ class SkillFrontmatterRepoTests(unittest.TestCase):
             fm = parse_frontmatter((SKILLS_DIR / skill_name / "SKILL.md").read_text(encoding="utf-8"))
             versions[f"skills/{skill_name}/SKILL.md"] = fm["metadata"]["version"]
 
+        self.assertEqual(len(versions), 10, f"Expected 10 version parity sources, got {sorted(versions)}")
         for source, ver in versions.items():
             with self.subTest(source=source):
                 self.assertEqual(ver, EXPECTED_VERSION, f"{source} has version {ver!r}, expected {EXPECTED_VERSION!r}")
         self.assertEqual(set(versions.values()), {EXPECTED_VERSION})
+
+    def test_all_skill_md_files_stay_under_24kb_byte_limit(self) -> None:
+        skill_files = sorted(SKILLS_DIR.glob("*/SKILL.md"))
+        self.assertEqual([p.parent.name for p in skill_files], sorted(EXPECTED_SKILLS))
+
+        for skill_md in skill_files:
+            with self.subTest(skill=skill_md.parent.name):
+                size_bytes = len(skill_md.read_bytes())
+                self.assertGreater(size_bytes, 0, f"{skill_md} must not be empty")
+                self.assertLess(
+                    size_bytes,
+                    MAX_SKILL_MD_BYTES,
+                    f"{skill_md} is {size_bytes} bytes; must stay strictly < {MAX_SKILL_MD_BYTES} bytes",
+                )
+
+    def test_herdr_orchestrate_references_exist_and_are_linked(self) -> None:
+        orch_dir = SKILLS_DIR / "herdr-orchestrate"
+        skill_text = (orch_dir / "SKILL.md").read_text(encoding="utf-8")
+        for ref_name in EXPECTED_ORCHESTRATE_REFS:
+            with self.subTest(reference=ref_name):
+                ref_path = orch_dir / "references" / ref_name
+                self.assertTrue(ref_path.is_file(), f"Missing reference doc {ref_path}")
+                self.assertGreater(len(ref_path.read_bytes()), 100)
+                self.assertIn(f"references/{ref_name}", skill_text)
 
 
 class FrontmatterParserAndValidatorEdgeCaseTests(unittest.TestCase):

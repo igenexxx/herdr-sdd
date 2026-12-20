@@ -3,5 +3,7 @@
 *.py text eol=lf
 *.mjs text eol=lf
 *.json text eol=lf
+*.toml text eol=lf
 *.md text eol=lf
 skills/herdr-hud/bin/herdr-hud text eol=lf
+plugin/herdr-sdd-doctor text eol=lf

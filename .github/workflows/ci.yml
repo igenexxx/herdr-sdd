@@ -58,9 +58,23 @@ jobs:
           shellcheck install.sh
 
       - name: Lint Python sources and tests with ruff
-        run: ruff check skills/herdr-hud skills/herdr-orchestrate tests
+        run: ruff check --isolated plugin plugin/herdr-sdd-doctor skills/herdr-hud/src skills/herdr-hud/tests skills/herdr-orchestrate/scripts skills/herdr-orchestrate/tests tests
 
-      - name: Run root tests (installer + agentskills.io frontmatter & version parity)
+      - name: Enforce source file line-count guardrails (G2-loc)
+        run: |
+          python3 -c 'import pathlib,sys; bad=[f"{len(p.read_text().splitlines())}:{p.as_posix()}" for p in sorted(pathlib.Path(".").rglob("*")) if p.is_file() and not any(x.startswith(".") or x in ("node_modules","__pycache__","archive") for x in p.parts) and "test" not in p.name and (p.suffix in (".py",".mjs",".sh",".html") or p.as_posix() in ("plugin/herdr-sdd-doctor","skills/herdr-hud/bin/herdr-hud")) and len(p.read_text().splitlines())>(250 if "skills/repo-context/scripts/" in p.as_posix() else 350)]; print("\n".join(bad) or "LOC_OK"); sys.exit(1 if bad else 0)'
+
+      - name: Run CLI --help and doctor --json smoke checks
+        run: |
+          bash ./install.sh --help >/dev/null
+          skills/herdr-hud/bin/herdr-hud --help >/dev/null
+          python3 skills/herdr-orchestrate/scripts/orch-guard.py --help >/dev/null
+          python3 skills/herdr-orchestrate/scripts/pre_tool_guard.py --help >/dev/null
+          python3 plugin/herdr_sdd_plugin.py --help >/dev/null
+          plugin/herdr-sdd-doctor --help >/dev/null
+          python3 plugin/doctor.py --json | python3 -c 'import json,sys; d=json.load(sys.stdin); req={"ok","platform","prereqs","sandbox","plugin","harnesses","integrations","warnings"}; assert req<=set(d) and len(d["harnesses"])==24'
+
+      - name: Run root tests (installer + plugin/doctor + agentskills.io parity)
         run: python3 -m unittest discover -s tests -v
 
       - name: Run herdr-hud tests (including CLI --help smoke tests)
