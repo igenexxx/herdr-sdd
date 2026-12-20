@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import json
 import os
+from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Set as AbstractSet
 from pathlib import Path
-from typing import AbstractSet, Any, Callable, Mapping, Sequence
+from typing import Any
 
 from harness_probe import (
     ProbeRunnerFn,
@@ -25,6 +27,8 @@ _REQUIRED_KEYS: tuple[str, ...] = (
     "fallbackRoleTier", "defaultTierEfforts", "suffixedLevelTokens",
     "modelClassificationRules", "defaultSubagentPolicy", "harnesses",
 )
+
+_TIER_TOKEN_PREFIX = "@tier:"
 
 ProbeFn = Callable[[str], Sequence[str]]
 
@@ -76,8 +80,14 @@ def synthetic_capabilities(kind: str, *, cfg: Mapping[str, Any], available_model
     hints = harness.get("offlineFlagHints") if isinstance(harness.get("offlineFlagHints"), Mapping) else {}
     seeds = [str(s) for s in (harness.get("seedAliases") or []) if str(s).strip()]
     models = list(dict.fromkeys([*(str(m) for m in available_models if str(m).strip()), *seeds])) if available_models else []
+    cands = harness.get("binaryCandidates")
+    default_bin = (
+        str(cands[0]).strip()
+        if isinstance(cands, Sequence) and not isinstance(cands, (str, bytes)) and cands
+        else str(harness.get("binary") or kind)
+    )
     return {
-        "kind": kind, "binary": str(harness.get("binary") or kind), "usable": True,
+        "kind": kind, "binary": default_bin, "usable": True,
         "modelFlag": hints.get("modelFlag"), "effortFlag": hints.get("effortFlag"),
         "fallbackFlag": hints.get("fallbackFlag"), "autoTierFlag": hints.get("autoTierFlag"),
         "settingsFlag": hints.get("settingsFlag"), "supportedEfforts": [], "autoApproveFlags": [],
@@ -168,12 +178,42 @@ def _build_launch_flags(
     ]
 
 
-def _merge_subagent_policy(cfg: Mapping[str, Any], harness: Mapping[str, Any], tier: str, custom: Any) -> dict[str, Any]:
+def _resolve_policy_value(
+    value: Any,
+    *,
+    classified: Mapping[str, Sequence[str]],
+    order: Sequence[str],
+    blocked: AbstractSet[str],
+) -> Any:
+    if not isinstance(value, str) or not value.startswith(_TIER_TOKEN_PREFIX):
+        return value
+    target_tier = value[len(_TIER_TOKEN_PREFIX) :].strip()
+    if not target_tier:
+        return value
+    picked = _pick_model(classified, target_tier, order, blocked, "")
+    return picked if picked is not None else target_tier
+
+
+def _merge_subagent_policy(
+    cfg: Mapping[str, Any],
+    harness: Mapping[str, Any],
+    tier: str,
+    custom: Any,
+    *,
+    classified: Mapping[str, Sequence[str]] | None = None,
+    blocked: AbstractSet[str] = frozenset(),
+) -> dict[str, Any]:
     default_map = cfg["defaultSubagentPolicy"].get(tier) if isinstance(cfg["defaultSubagentPolicy"].get(tier), Mapping) else {}
     h_policies = harness.get("subagentPolicy") if isinstance(harness.get("subagentPolicy"), Mapping) else {}
     h_tier = h_policies.get(tier) if isinstance(h_policies.get(tier), Mapping) else {}
     user_map = dict(custom) if isinstance(custom, Mapping) else {}
-    return {**(h_tier if h_tier else default_map), **user_map}
+    merged = {**(h_tier if h_tier else default_map), **user_map}
+    order = tuple(str(t) for t in cfg["tierEscalationOrder"])
+    tiers_map = classified if classified is not None else {}
+    return {
+        key: _resolve_policy_value(val, classified=tiers_map, order=order, blocked=blocked)
+        for key, val in merged.items()
+    }
 
 
 def resolve_unit_model(
@@ -210,7 +250,14 @@ def resolve_unit_model(
         "modelEscalated": bool(unit.get("modelEscalated")) or (tier != base_tier), "model": model,
         "modelPinned": is_model_pinned, "effort": effort, "effortPinned": is_effort_pinned,
         "fallbackModel": fallback, "launchFlags": flags, "autoApproveFlags": auto_flags,
-        "subagentPolicy": _merge_subagent_policy(cfg, harness, tier, unit.get("subagentPolicy")),
+        "subagentPolicy": _merge_subagent_policy(
+            cfg,
+            harness,
+            tier,
+            unit.get("subagentPolicy"),
+            classified=classified if caps.get("usable", True) else {},
+            blocked=blocked_models,
+        ),
     }
 
 
