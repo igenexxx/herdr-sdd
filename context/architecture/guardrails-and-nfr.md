@@ -10,12 +10,13 @@ owns:
   - cost-model
 code_refs:
   - skills/herdr-orchestrate/scripts/orch-guard.py
+  - skills/herdr-orchestrate/scripts/branch_guard.py
   - skills/herdr-hud/src/herdr_hud/watchdog.py
   - skills/herdr-hud/src/herdr_hud/sidebar.py
   - skills/repo-context/scripts/lib/rules-structural.mjs
   - skills/interactive-architecture-guide/scripts/lib/parser.mjs
 updated_at: "2026-12-20"
-verified_commit: "2988bf0"
+verified_commit: "22a8e71"
 ---
 
 # Production Guardrails & FinOps NFRs
@@ -41,14 +42,14 @@ verified_commit: "2988bf0"
 - **KMS / External Credentials:** Any cloud deployment gate requires explicit charter scope and `.orchestrator/locks/deploy-<env>` serialization without copying long-lived keys into worktrees.
 
 ## 4. Edge Security (CSP / WAF / SSRF & Parser Hardening)
-- **No `node:vm` Code Execution:** `interactive-architecture-guide` validator must never execute untrusted/generated JS via `node:vm` (Slice 1 replaces `vm.runInNewContext` with strict JSON parsing of `<script type="application/json" id="guide-data">`).
+- **No `node:vm` Code Execution (Enforced by `GDE-005`):** `interactive-architecture-guide` validator never executes untrusted/generated JS via `node:vm`; `parser.mjs` parses `<script type="application/json" id="guide-data">` strictly via `JSON.parse()`, rejects raw `</script` sequences, and fails closed under `GDE-005` when `#guide-data` is absent.
 - **Local Loopback Binding & SSRF Safety:** Local OTLP collector and MCP HTTP endpoints must bind strictly to `127.0.0.1` (never `0.0.0.0`), reject non-loopback `Host`/`Origin` headers, and enforce strict payload size limits (`<= 2 MB`).
 - **Generated HTML/SVG Hygiene:** Single-file guides forbid remote `<script>`/`<link>`/CDN URLs, forbid unsafe `innerHTML` injection of unescaped paths, and enforce offline/CSP compatibility.
 
 ## 5. State, Concurrency, Partitioning & Retry / Idempotency
 - **Idempotency & Atomic Writes:** All JSON config/state writes use `tempfile` + `os.replace` (`_write_json_atomic`). `herdr-hud start`, `setup-sidebar` (with backup + `herdr config check` rollback), `orch-guard.py hydrate`, and `install.sh` must be idempotent.
 - **Concurrency Safety (Slice 2):** Protect `.orchestrator/events.jsonl` and materialized `state.json` with advisory `fcntl.flock` locks so concurrent Lead, CLI, and Watchdog updates never cause lost writes.
-- **Safe Watchdog Wakeups & Retry / DLQ Semantics:** Watchdog never prompts a `working`, `blocked`, or background-active (`bg_shells > 0` or `subagent_count > 0`) Lead, enforces `wake_cooldown_sec` (`180s`), and applies a `<= 3` attempt circuit breaker moving chronically failing units to `blocked` (dead-letter state) while independent DAG branches continue.
+- **Safe Watchdog Wakeups & Retry / DLQ Semantics:** `lead_is_wakeable` fails closed on `pane_read_detection` errors and never prompts a `working`, `blocked`, or background-active (`bg_shells > 0` or `subagent_count > 0`) Lead; billing exhaustion enters non-wakeable `billing_blocked` (preventing infinite retry loops), recoverable quota cooldowns clamp to `[30, max_quota_cooldown_sec]`, `wake_cooldown_sec` (`180s`) throttles prompts, and a `<= 3` attempt circuit breaker moves chronically failing units to `blocked` (dead-letter state) while independent DAG branches continue.
 - **Socket & Subprocess Resilience:** Direct Unix socket client (`herdr.sock`) must reconnect with exponential backoff and fall back cleanly to `SubprocessHerdrClient` on protocol mismatch; custom HUD renderers run with a hard `1.5s` timeout.
 
 ## 6. Cost Model & FinOps Budgets

@@ -13,7 +13,7 @@
 2. **Architecture & Contracts:** [context/architecture/architecture.md](context/architecture/architecture.md), [context/architecture/data-contracts.md](context/architecture/data-contracts.md)
 3. **Production Guardrails:** [context/architecture/guardrails-and-nfr.md](context/architecture/guardrails-and-nfr.md)
 4. **Open Decisions & Spikes:** [context/discussion/open-questions.md](context/discussion/open-questions.md)
-5. **Roadmap & Active Change:** [context/plan/roadmap.md](context/plan/roadmap.md), [context/changes/2026-12-20-slice-1-stabilization-and-ci/README.md](context/changes/2026-12-20-slice-1-stabilization-and-ci/README.md)
+5. **Roadmap & Archived Slice 1:** [context/plan/roadmap.md](context/plan/roadmap.md), [context/changes/archive/2026-12-20-slice-1-stabilization-and-ci/README.md](context/changes/archive/2026-12-20-slice-1-stabilization-and-ci/README.md)
 
 ## 3. Active Engineering Skills / Playbooks
 - Load applicable skills: `repo-context`, `herdr-orchestrate`, `herdr-hud`, `interactive-architecture-guide`, `herdr`.

@@ -2,7 +2,7 @@
 id: "changes/2026-12-20-slice-1-stabilization-and-ci/spec"
 title: "Spec: Slice 1 — Stabilization, Bugfixes, Hardened Validators & CI"
 kind: change
-status: active
+status: completed
 touches_canonical:
   - architecture/architecture
   - architecture/data-contracts
@@ -37,14 +37,14 @@ code_refs:
   - install.sh
   - docs/herdr-sdd-guide.md
 updated_at: "2026-12-20"
-verified_commit: "2988bf0"
+verified_commit: "22a8e71"
 ---
 
 # Technical Spec: Slice 1 — Stabilization, Bugfixes, Hardened Validators & CI
 
 [<- Change Overview](README.md) · [Gates](gates.md) · [Plan](plan.json)
 
-> **System Context:** Grounded in [architecture.md](../../architecture/architecture.md), [data-contracts.md](../../architecture/data-contracts.md), [guardrails-and-nfr.md](../../architecture/guardrails-and-nfr.md), and [conventions.md](../../architecture/conventions.md). All non-test files MUST stay `<= 350` LOC (`<= 250` LOC for `skills/repo-context/scripts/**`, `<= 220` LOC for `skills/repo-context/SKILL.md`, banning `switch(`, `else if`, and `let <var> = false|true` in `skills/repo-context/scripts/**`).
+> **System Context:** Grounded in [architecture.md](../../../architecture/architecture.md), [data-contracts.md](../../../architecture/data-contracts.md), [guardrails-and-nfr.md](../../../architecture/guardrails-and-nfr.md), and [conventions.md](../../../architecture/conventions.md). All non-test files MUST stay `<= 350` LOC (`<= 250` LOC for `skills/repo-context/scripts/**`, `<= 220` LOC for `skills/repo-context/SKILL.md`, banning `switch(`, `else if`, and `let <var> = false|true` in `skills/repo-context/scripts/**`).
 
 ## 1. Requirement & Contract Deltas
 
@@ -124,5 +124,5 @@ verified_commit: "2988bf0"
 
 ## 5. Security & Guardrail Impact
 
-- **Newly Enforced Controls:** Removes `node:vm` execution surface ([guardrails-and-nfr.md](../../architecture/guardrails-and-nfr.md) §4), preserves `allowImmutableEdits` hydration (§1), blocks background-active Lead wakeups and billing loops (§5), and adds cross-OS CI + `--help` + `agentskills.io` verification ([conventions.md](../../architecture/conventions.md) §3–§4).
+- **Newly Enforced Controls:** Removes `node:vm` execution surface ([guardrails-and-nfr.md](../../../architecture/guardrails-and-nfr.md) §4), preserves `allowImmutableEdits` hydration (§1), blocks background-active Lead wakeups and billing loops (§5), and adds cross-OS CI + `--help` + `agentskills.io` verification ([conventions.md](../../../architecture/conventions.md) §3–§4).
 - **Preserved Invariants:** Zero external `pip`/`npm` runtime dependencies, `<= 350` LOC per non-test file (`<= 250` LOC for `repo-context/scripts/**`), and backward-compatible `cdkCode` + `plan.json` v1.0 support.

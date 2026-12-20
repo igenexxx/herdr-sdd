@@ -15,14 +15,14 @@ code_refs:
   - install.sh
   - rules/AGENTS.md
 updated_at: "2026-12-20"
-verified_commit: "2988bf0"
+verified_commit: "22a8e71"
 ---
 
 # Herdr SDD Stack — Context Index
 
 > Canonical map of `herdr-sdd`. Start here, then follow the reading route for your task.
 
-**Status:** `active` | **Last updated:** 2026-12-20 | **Verified commit:** `2988bf0`
+**Status:** `active` | **Last updated:** 2026-12-20 | **Verified commit:** `22a8e71`
 
 ## 1. What We Are Building (One Paragraph)
 
@@ -41,13 +41,13 @@ verified_commit: "2988bf0"
 | Architecture | [architecture/conventions.md](architecture/conventions.md) | Repo layout, `<= 350` LOC rule, `agentskills.io` frontmatter, test & CI commands |
 | Discussion | [discussion/open-questions.md](discussion/open-questions.md) | Product defaults Q1..Q5 and Stage 0 technical spikes T1..T5 |
 | Plan | [plan/roadmap.md](plan/roadmap.md) | Four-slice strategic roadmap (Slices 1–4, December 2026 -> 2027) |
-| Active Change | [changes/2026-12-20-slice-1-stabilization-and-ci/README.md](changes/2026-12-20-slice-1-stabilization-and-ci/README.md) | Slice 1 (P0) stabilization, bugfixes, CI matrix, and dogfooding |
+| Archived Change | [changes/archive/2026-12-20-slice-1-stabilization-and-ci/README.md](changes/archive/2026-12-20-slice-1-stabilization-and-ci/README.md) | Completed Slice 1 (P0) stabilization, bugfixes, CI matrix, and dogfooding |
 
 ## 3. Reading Routes (Progressive Disclosure)
 
 1. **New to the repo:** `overview/vision` -> `architecture/stack-decision` -> `architecture/architecture` -> `plan/roadmap`
 2. **Before writing code:** `discussion/open-questions` -> `architecture/guardrails-and-nfr` -> `architecture/data-contracts` -> `architecture/conventions`
-3. **Executing Slice 1 (P0):** `changes/2026-12-20-slice-1-stabilization-and-ci/README.md` -> `spec.md` -> `gates.md` -> `plan.json`
+3. **Completed Slice 1 (P0) record:** `changes/archive/2026-12-20-slice-1-stabilization-and-ci/README.md` -> `report.md`
 4. **Designing Herdr Plugin / Socket / Safety (Slice 2):** `architecture/architecture` -> `architecture/data-contracts` -> `discussion/open-questions` (`T1`–`T3`) -> `plan/roadmap`
 
 ## 4. Conflict Precedence
@@ -64,4 +64,4 @@ verified_commit: "2988bf0"
 | Target host runtime | Herdr `0.9.5+` (Unix socket Protocol 22, native plugin v1, 24 agent kinds, 18 integrations) |
 | Supported OS / shells | macOS, WSL2 (native Linux distros on ext4), native Linux |
 | Data residency / telemetry | 100% local-first; zero outbound telemetry; OTLP collector binds strictly to `127.0.0.1` |
-| Current test baseline | 72 automated tests passing (`test_install`, `herdr-hud`, `orch-guard`, `validate-context`, `validate-guide`) |
+| Current test baseline | 116 automated tests passing (`test_install`, `test_skill_frontmatter`, `herdr-hud`, `orch-guard`, `validate-context`, `validate-guide`) |

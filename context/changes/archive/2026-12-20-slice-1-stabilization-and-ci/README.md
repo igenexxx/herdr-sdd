@@ -2,7 +2,7 @@
 id: "changes/2026-12-20-slice-1-stabilization-and-ci/readme"
 title: "Change: Slice 1 — Stabilization, Bugfixes, Hardened Validators & CI"
 kind: change
-status: active
+status: completed
 touches_canonical:
   - architecture/architecture
   - architecture/data-contracts
@@ -27,12 +27,12 @@ code_refs:
   - rules/AGENTS.md
   - install.sh
 updated_at: "2026-12-20"
-verified_commit: "2988bf0"
+verified_commit: "22a8e71"
 ---
 
 # Change: Slice 1 — Stabilization, Bugfixes, Hardened Validators & CI
 
-[<- Context Index](../../index.md) · [Spec](spec.md) · [Gates](gates.md) · [Plan](plan.json)
+[<- Context Index](../../../index.md) · [Spec](spec.md) · [Gates](gates.md) · [Plan](plan.json) · [Report](report.md)
 
 ## 1. Goal & Scope
 

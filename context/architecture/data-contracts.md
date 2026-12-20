@@ -15,7 +15,7 @@ code_refs:
   - skills/herdr-hud/config/defaults.json
   - skills/interactive-architecture-guide/config/validator-rules.json
 updated_at: "2026-12-20"
-verified_commit: "2988bf0"
+verified_commit: "22a8e71"
 ---
 
 # Data Contracts, Schemas & Wire Formats
@@ -26,7 +26,7 @@ verified_commit: "2988bf0"
 
 Authoritative schema: [change-plan.schema.json](../../skills/repo-context/schemas/change-plan.schema.json) (validated by `CTX-016`).
 
-- **Root keys:** `schemaVersion` (`"1.0"`), `changeSlug` (must equal folder name), `tier` (`"S"|"M"|"L"`), `baseBranch`, `immutablePaths[]`, optional `globalVerifyCmds[]`, `allowTestSkips` (bool), `allowLintSuppressions` (bool, Slice 1), `allowTestDeletions` (bool, Slice 1), `defaultKind`, `units[]`.
+- **Root keys:** `schemaVersion` (`"1.0"`), `changeSlug` (must equal folder name), `tier` (`"S"|"M"|"L"`), `baseBranch`, `immutablePaths[]`, optional `globalVerifyCmds[]`, `allowTestSkips` (bool), `allowLintSuppressions` (bool), `allowTestDeletions` (bool), `defaultKind`, `units[]`.
 - **Unit keys:** `id` (`^[a-z][a-z0-9_-]{0,31}$`), `title`, `role`, `mode` (`"write"|"readonly"`), `dependsOn[]`, `readRoute[]` (all paths must exist), `ownedPaths[]` (required & mutually disjoint for concurrent `write` units), `verifyCmds[]` (required for `write`), optional `requiredGates[]`, `browserGate`, `kind`, `modelTier`, `model`, `effort`, `subagentPolicy`, `allowImmutableEdits`.
 - **Planned extensions (Slices 2–3):** optional `budgetUsd` per unit/plan, `fallbackKinds[]` for cross-provider quota failover, `vcsMode` (`"git"|"jj"`), and `sandboxProfile` (`"strict"|"standard"|"container"`).
 
@@ -40,7 +40,7 @@ Authoritative schema: [change-plan.schema.json](../../skills/repo-context/schema
 
 Session artifacts live strictly outside the user repository under `${TMPDIR}/herdr-hud/<workspace>_<pane>/`:
 - **`session.json`:** `workspace_id`, `tab_id`, `lead_pane_id`, `hud_pane_id`, `project_dir`, `mode` (`"top-hud"|"sidebar-only"`), `sdd_enabled`, `plan_path`, `started_at`, `worker_tabs[]`.
-- **`state.json`:** `goal`, `progress`, `phase`, `steps[]`, `workers{pane_id: {task, name?}}`, `watchdog{status, target?, reason?, resume_at?, stalled_unit?, pane_id?, updated_at}`, plus custom keys from `--state-json` and (Slice 3) `finops{total_usd, by_unit{}, cache_hit_ratio}`.
+- **`state.json`:** `goal`, `progress`, `phase`, `steps[]`, `workers{pane_id: {task, name?}}`, `watchdog{status, target?, reason?, resume_at?, stalled_unit?, pane_id?, updated_at}` (statuses include `watching`, `quota_cooldown` clamped to `[30, max_quota_cooldown_sec]` where `max_quota_cooldown_sec` defaults to `21600`, and non-wakeable `billing_blocked`), plus custom keys from `--state-json` and (Slice 3) `finops{total_usd, by_unit{}, cache_hit_ratio}`.
 - **`snapshot.json` (piped to `render.*` on `stdin` at 1 Hz):** `now`, `tick`, `elapsed_sec`, `lead_bg_shells`, `detection{bg_shells, subagent_count, subagents[], tokens_text, model_text}`, `tabs[]`, `ui{view, hide_done, scroll}`, `viewport{cols, canvas_rows, total_rows}`, `session`, `state`, `workers[]`, `herdr_snapshot`.
 
 ## 4. Native Herdr Plugin Manifest (`herdr-plugin.toml`, Target — Slice 2)
@@ -58,8 +58,8 @@ Conforms to Herdr `0.9.5+` Protocol 22 `InstalledPluginInfo` schema:
 - Binds strictly to `127.0.0.1:<ephemeral-port>`, accepting standard OpenTelemetry OTLP/HTTP JSON (`POST /v1/metrics`, `POST /v1/traces`).
 - Extracts `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, `gen_ai.usage.cache_read.input_tokens`, `gen_ai.request.model`, `claude_code.cost.usage`, and `herdr.unit_id` resource attribute.
 
-## 6. Interactive Architecture Guide Data Contract (Target — Slice 1)
+## 6. Interactive Architecture Guide Data Contract
 
-- **Single-file mode (`guide/index.html`):** embeds JSON graph payload inside `<script type="application/json" id="guide-data">{"nodes":[],"edges":[],"scenarios":[]}</script>` instead of executable JS evaluated via `node:vm`.
+- **Single-file mode (`guide/index.html`):** embeds JSON graph payload inside `<script type="application/json" id="guide-data">{"nodes":[],"edges":[],"scenarios":[]}</script>` parsed strictly via `JSON.parse()` (rejecting raw `</script` sequences and failing closed under `GDE-005` when missing; zero `node:vm` execution).
 - **Multi-file mode:** `guide/data/manifest.json` + `guide/data/scenarios/<id>.json` with `window.location.protocol === 'file:'` guard banner.
-- **Step schema:** `stage`, `title`, `metric`, `nodes[]`, `edges[]`, `what`, `why`, `runtimeCode`, `iacOrConfigCode` (accepting legacy `cdkCode` alias), `gotcha`, `payload`.
+- **Step schema:** `stage`, `title`, `metric`, `nodes[]`, `edges[]`, `what`, `why`, `runtimeCode`, `iacOrConfigCode` (canonical; legacy `cdkCode` fallback alias accepted in `GDE-005`, `GDE-006`, and starter template), `gotcha`, `payload`.
