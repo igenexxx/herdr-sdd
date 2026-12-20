@@ -11,6 +11,7 @@ Adaptive **Top Horizontal Generative HUD** (Variant A) + **Native Herdr Sidebar 
 - **Interactive keyboard controls (when the top HUD pane is focused):** `1`–`4` / `Tab` / `←` `→` switch views, `h` toggles completed (`done`) items, `j` / `k` (or `↑` `↓`) scroll lists, `r` refreshes immediately, and `q` closes the HUD pane.
 - **Native Herdr Sidebar fallback & mirror:** automatically pushes `$goal`, `$progress`, and per-worker `$task` + `working` state labels via `herdr workspace report-metadata` and `herdr pane report-metadata`. On short screens (`< 28` rows), skips splitting and runs purely in the native sidebar.
 - **Local OTLP/HTTP JSON FinOps collector & Budget Breaker (`herdr-hud otlp`):** zero-dependency `127.0.0.1`-only HTTP collector (`/v1/metrics` and `/v1/traces`) with strict `Host`/`Origin`/size/depth/`NaN` guards, single-writer `<session_dir>/finops.json`, PII-redacted `0o600` rotating `<session_dir>/otel-traces.jsonl`, `build_otlp_env(endpoint, unit_id)` worker env helper, SDD header badges (`$X.XX/$Y.YY`, `⚠ BUDGET`, `↻ FAILOVER <from>→<to>`), runtime `budget_override_usd` unpause, and watchdog budget breaker + worker `429` `quota_failover` busy-Lead retry.
+- **Remote machine unit badges & MCP App mirror:** SDD unit rows render sanitized `@<machine>` badges (`format_machine_badge`, `<= 20` chars) for `herdr --machine` workers and skip local-pane `stale` flips and local `git diff` probes when `unit.machine` is set. Hosts supporting MCP Apps can also view the live SDD dashboard via `herdr-sdd-mcp` (`sdd_hud_dashboard` -> `ui://herdr-sdd/hud-dashboard`).
 
 ## Quick Start
 
@@ -53,8 +54,8 @@ herdr-hud stop
 | [src/herdr_hud/canvas.py](src/herdr_hud/canvas.py) | Layer 2 renderer strategy registry (`.py`, `.mjs`, `.js`, `.sh`, `board.ansi`, `board.txt`, fallback) |
 | [src/herdr_hud/otlp_collector.py](src/herdr_hud/otlp_collector.py) | Hardened `127.0.0.1`-only stdlib OTLP/HTTP JSON server (`/v1/metrics`, `/v1/traces`) with `Host`/`Origin`/size/depth/`NaN` guards |
 | [src/herdr_hud/otlp_accumulator.py](src/herdr_hud/otlp_accumulator.py) | Thread-safe single-writer `finops.json` aggregator, metrics-over-traces dedup, and `0o600` PII-redacted rotating `otel-traces.jsonl` |
-| [src/herdr_hud/finops_view.py](src/herdr_hud/finops_view.py) | `build_otlp_env`, `evaluate_budget` (`budget_override_usd`), `$X.XX/$Y.YY` / `⚠ BUDGET` / `↻ FAILOVER` header badges, failover selector |
-| [src/herdr_hud/sdd.py](src/herdr_hud/sdd.py) | Zero-LLM SDD dashboard renderer (`plan.json` + `.orchestrator/state.json` + `finops.json` + worktree diffs) |
+| [src/herdr_hud/finops_view.py](src/herdr_hud/finops_view.py) | `build_otlp_env`, `evaluate_budget` (`budget_override_usd`), `$X.XX/$Y.YY` / `⚠ BUDGET` / `↻ FAILOVER` header badges, `format_machine_badge`, failover selector |
+| [src/herdr_hud/sdd.py](src/herdr_hud/sdd.py) | Zero-LLM SDD dashboard renderer (`plan.json` + `.orchestrator/state.json` + `finops.json` + worktree diffs + remote `@<machine>` non-stale handling) |
 | [src/herdr_hud/watchdog.py](src/herdr_hud/watchdog.py) | Zero-LLM Marathon Watchdog (`herdr-hud watch`: budget circuit breaker, worker `429` `quota_failover` busy-Lead retry, quota cooldown, stall & orphan-idle wakeups) |
 | [src/herdr_hud/watchdog_filters.py](src/herdr_hud/watchdog_filters.py) | 3-state diff filter (`OUTSIDE`/`HEADER`/`HUNK`) & cooldown duration parser |
 | [src/herdr_hud/runner.py](src/herdr_hud/runner.py) | Flicker-free alt-screen TUI loop (`SIGWINCH`, DEC sync output, `1-4`/`Tab`/`h`/`j`/`k`/`q`/`r` keys) |

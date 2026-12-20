@@ -52,7 +52,7 @@ class ManifestAndTomlParserTests(unittest.TestCase):
             with self.subTest(parser=label):
                 self.assertEqual(data["id"], "herdr-sdd")
                 self.assertEqual(data["name"], "Herdr SDD Stack")
-                self.assertEqual(data["version"], "1.0.0")
+                self.assertEqual(data["version"], "2.0.0")
                 self.assertEqual(data["min_herdr_version"], "0.9.5")
                 self.assertEqual(data["platforms"], ["linux", "macos"])
                 self.assertTrue(isinstance(data.get("description"), str) and data["description"].strip())
@@ -529,7 +529,7 @@ class DoctorDiagnosticsTests(unittest.TestCase):
                 if c[1:] == ["status", "--json"]:
                     return (0, json.dumps({"client": {"protocol": herdr_proto}, "server": {"running": True, "protocol": herdr_proto}}), "")
                 if c[1:] == ["plugin", "list", "--json"]:
-                    plugins = [{"plugin_id": "herdr-sdd", "enabled": True, "version": "1.0.0", "warnings": plugin_warnings or []}] if plugin_linked else []
+                    plugins = [{"plugin_id": "herdr-sdd", "enabled": True, "version": "2.0.0", "warnings": plugin_warnings or []}] if plugin_linked else []
                     return (0, json.dumps({"result": {"plugins": plugins}}), "")
                 if c[1:] == ["integration", "status"]:
                     out_lines: list[str] = []

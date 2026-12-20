@@ -785,7 +785,7 @@ test('CLI executes properly when invoked through a symlinked skill directory', (
 
 test('skill scripts and SKILL.md respect architectural and size guardrails', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(SKILL_ROOT, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '1.0.0');
+  assert.equal(pkg.version, '2.0.0');
 
   const skillLines = fs.readFileSync(path.join(SKILL_ROOT, 'SKILL.md'), 'utf8').split('\n').length;
   assert.ok(skillLines <= 220, `SKILL.md is ${skillLines} lines (limit 220)`);

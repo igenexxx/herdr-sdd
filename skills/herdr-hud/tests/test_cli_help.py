@@ -28,12 +28,12 @@ BIN_PATH = Path(__file__).resolve().parents[1] / "bin" / "herdr-hud"
 
 class CliHelpSmokeTest(unittest.TestCase):
     def test_version_is_synced_and_cli_version_flag_exits_zero(self) -> None:
-        self.assertEqual(__version__, "1.0.0")
+        self.assertEqual(__version__, "2.0.0")
         out = io.StringIO()
         with contextlib.redirect_stdout(out), self.assertRaises(SystemExit) as ctx:
             main(["--version"])
         self.assertEqual(ctx.exception.code, 0)
-        self.assertIn("herdr-hud 1.0.0", out.getvalue())
+        self.assertIn("herdr-hud 2.0.0", out.getvalue())
 
     def test_registered_subcommands_match_expected_set(self) -> None:
         parser = _build_parser()
@@ -68,7 +68,7 @@ class CliHelpSmokeTest(unittest.TestCase):
             (["--help"], "usage: herdr-hud"),
             (["update", "--help"], "14/20 70%"),
             (["otlp", "--help"], "--budget-usd"),
-            (["--version"], "herdr-hud 1.0.0"),
+            (["--version"], "herdr-hud 2.0.0"),
         ):
             with self.subTest(argv=argv):
                 proc = subprocess.run(

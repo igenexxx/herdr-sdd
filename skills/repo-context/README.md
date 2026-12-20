@@ -95,7 +95,7 @@ node scripts/validate-context.mjs --repo /path/to/repo --mode active --strict
 # Audit every repository in a workspace as JSON
 node scripts/validate-context.mjs --workspace /path/to/repos --json
 
-# Run unit tests
+# Run unit tests (also exposed to MCP clients via `sdd_validate_context` on `herdr-sdd-mcp`)
 npm test
 ```
 
@@ -127,5 +127,5 @@ npm test
 | `CTX-013` | `warn` | Verifies `architecture/guardrails-and-nfr.md` covers all 6 mandatory security/residency/FinOps pillars |
 | `CTX-014` | `warn` | Verifies active change `spec.md` declares Delta Spec headings (`ADDED`/`MODIFIED`/`REMOVED`) and flags unarchived `completed` packs in `context/changes/` |
 | `CTX-015` | `warn` / `error` | Enforces single-backend SDD interop across `openspec`, `spec-kit`, `kiro`, and `beads`, blocking dual active trackers (`error`) and flagging undeclared/missing backend dirs or `AGENTS.md` references (`warn`) |
-| `CTX-016` | `error` | Validates active change `plan.json` (`schemaVersion`, matching `changeSlug`, `tier`, `immutablePaths`, optional `budgetUsd`, `fallbackKinds`, `vcsMode`, DAG acyclicity in `dependsOn`, disjoint `ownedPaths` across concurrent `write` units, and existing `readRoute` targets) |
+| `CTX-016` | `error` | Validates active change `plan.json` (`schemaVersion`, matching `changeSlug`, `tier`, `immutablePaths`, optional `budgetUsd`, `fallbackKinds`, `vcsMode`, per-unit remote `machine` & portable `remoteCwd`, DAG acyclicity in `dependsOn`, disjoint `ownedPaths` across concurrent `write` units, and existing `readRoute` targets) |
 | `CTX-017` | `warn` | Detects git-aware semantic drift on active canonical docs whose `code_refs` exceeded configured diff thresholds since `verified_commit` (exempts canonical IDs in active change `touches_canonical`; disable with `--no-git-drift`) |

@@ -1,7 +1,7 @@
 {
   "name": "herdr-sdd",
   "displayName": "Herdr SDD Stack",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "description": "Spec-Driven SDLC orchestration, live generative Top HUD, repository context compiler, and interactive architecture guides for Herdr 0.9.5+.",
   "author": {
     "name": "igenexxx",

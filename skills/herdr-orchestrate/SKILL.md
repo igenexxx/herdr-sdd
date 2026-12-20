@@ -5,7 +5,7 @@ license: MIT
 compatibility: "Requires Herdr 0.9.5+ (HERDR_ENV=1), git, Python 3.10+ stdlib, Node.js 20+, and herdr-hud on macOS, WSL2, or Linux."
 metadata:
   author: igenexxx
-  version: "1.0.0"
+  version: "2.0.0"
 ---
 
 # Team Lead & Delivery Manager SDLC Orchestration (`Herdr` + `herdr-hud`)
@@ -18,9 +18,9 @@ The main tab (`$HERDR_TAB_ID`) holds **only two panes**: the adaptive top **`her
 Load `herdr` and `herdr-hud` skills if not already in context (or run `herdr --skill` once).
 
 ### Deep Reference Guides
-- **[Safety 2.0 Hooks, OS Sandboxing, Pluggable VCS (`git`/`jj`) & Worktrees](references/safety-hooks-and-worktrees.md)** — `init-worktree --vcs-mode`, `vcs-rollback` (workspace-isolated vs `--global-op`), `VcsAdapter` (`git`/`jj`), `record-event`, `rebuild-state`, `PreToolUse` dialect hooks + `.jj` guards, `bwrap`/`sandbox-exec` probes, `--no-sandbox` audit, `verify-branch` codes.
+- **[Safety 2.0 Hooks, OS Sandboxing, Pluggable VCS (`git`/`jj`), Remote Workers & Worktrees](references/safety-hooks-and-worktrees.md)** — `init-worktree --vcs-mode`, `vcs-rollback` (isolated vs `--global-op`), `VcsAdapter` (`git`/`jj`), remote `herdr --machine` (`probe-machines`, `remote-plan --dry-run`), `record-event`, `rebuild-state`, `PreToolUse` hooks + `.jj` guards, `bwrap`/`sandbox-exec`, `verify-branch` codes.
 - **[Model Routing, Cross-Provider `429` Failover & Subagents](references/model-routing-and-subagents.md)** — 4-tier routing (`config/model-routing.json`), `probe-harness`/`resolve-models --blocked-kind`, `fallbackKinds`/`blockedKinds[]`/`unit.failover`, autonomous flags, `subagentPolicy`, `executionMode` table.
-- **[Phase Playbooks, OTLP FinOps, Browser Gate, Warm Reuse & Brief Template](references/phase-playbooks.md)** — autonomous `repo-context`, `render.py`/`full_render.py`, `herdr-hud otlp` + `build_otlp_env` + `budget_override_usd`, `quota_failover` respawn, cross-tab `spec:egm`, Browser Gate (§4.3), warm reuse + `caffeinate`, Brief/Report template, `vcs-rollback` recovery.
+- **[Phase Playbooks, OTLP FinOps, MCP Platform, Browser Gate, Warm Reuse & Brief Template](references/phase-playbooks.md)** — autonomous `repo-context`, `render.py`/`full_render.py`, `herdr-hud otlp` + `budget_override_usd`, `herdr-sdd-mcp` (Tasks, §7 Elicitation, MCP Apps), `quota_failover`, cross-tab `spec:egm`, Browser Gate (§4.3), warm reuse + `caffeinate`, Brief template.
 
 ---
 
@@ -124,6 +124,7 @@ herdr agent prompt "<agent>" "<optional-mode-prefix>Read .orchestrator/brief-<un
 
 - **Read-back verification:** Never record `"running"` (via `orch-guard.py record-event`) until `herdr agent list` / `herdr agent read "<agent>" --lines 40` confirms active execution.
 - **Safety 2.0 contract:** Dialect rules (`agy` exit-0 JSON deny vs `claude`/`copilot` exit-2 stderr), sandbox flags (`--sandbox`, `--sandbox workspace-write`, `sandbox.enabled`), linked-worktree `<git-common-dir>` writability, and `--no-sandbox` audit logs are in [safety-hooks-and-worktrees.md](references/safety-hooks-and-worktrees.md).
+- **Remote workers (`herdr --machine`):** Units declaring `machine` / `remoteCwd` in `plan.json` are hydrated into `state.json`, rendered with `@<machine>` badges in `herdr-hud` (skipping local `stale` flips), and planned via `orch-guard.py probe-machines` + `remote-plan --dry-run` (strict allowlisted remote subcommands; see [safety-hooks-and-worktrees.md](references/safety-hooks-and-worktrees.md)).
 
 ### 4.2 Routing, Parallelism, Browser Gate & Warm Reuse
 - **Dynamic model routing, `429` failover & `executionMode`:** Never hardcode model IDs. Use `orch-guard.py probe-harness` / `resolve-models` (`fast -> balanced -> paired -> frontier`; retry auto-escalation; `--blocked-model`; repeatable `--blocked-kind` with `fallbackKinds`, cumulative `blockedKinds[]`, and `unit.failover` events; `subagentPolicy`). Default `executionMode` to `single`; count heavy native modes (`/swarm`, `claude:agent-team`, etc.) as 2–3 WIP slots (cap 3). See [model-routing-and-subagents.md](references/model-routing-and-subagents.md).
@@ -167,7 +168,7 @@ Prompt stays 1 line; all scoped context lives in `.orchestrator/briefs/<unit>-<r
 
 Resolve non-human questions autonomously: (1) repo context (`spec`/charter -> ADRs -> playbooks -> `decisions.md` -> code/tests), (2) timeboxed spike (`u<nn>-spike-<slug>`, 45m default), (3) log every decision in `.orchestrator/decisions.md` (`needs-owner-review` if provisional) and propagate to briefs.
 
-**Always reserved for the human** (batch into one chat prompt + `herdr-hud update --phase "⚠ APPROVAL: ..."` while independent work continues):
+**Always reserved for the human** (batch into one chat prompt + `herdr-hud update --phase "⚠ APPROVAL: ..."`, or route via MCP Elicitation `sdd_request_approval` on `herdr-sdd-mcp`, while independent work continues):
 - `git push`, opening/merging PRs/MRs, or any remote mutation;
 - deploying outside the charter, production/customer deploys, or destructive teardown;
 - deleting data/users/storage/resources not created by this run;

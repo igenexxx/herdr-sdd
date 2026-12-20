@@ -140,3 +140,23 @@ Before every local squash-merge, run `orch-guard.py verify-branch --base <base> 
 | `DIRTY_WORKTREE` | Uncommitted or untracked files outside git-excluded `.orchestrator/` and `.evidence/`. |
 | `READONLY_UNIT_MODIFIED` | A `mode == "readonly"` unit committed changes or left a dirty worktree. |
 | `SYMLINK_ESCAPE` | Changed symlink target escapes `worktreeRoot` or violates `ownedPaths`/`immutablePaths`. |
+
+## 6. Remote SSH Workers (`herdr --machine` via `scripts/remote_machine.py`)
+
+Units in `plan.json` may target a saved Herdr SSH machine via optional `"machine"` and portable `"remoteCwd"` fields (validated by `CTX-016` and hydrated into `.orchestrator/state.json` by `orch-guard.py hydrate`):
+
+```bash
+# Discover saved Herdr SSH machines and live reachability (`herdr machine list/status --json`)
+python3 "$SKILLS_DIR/herdr-orchestrate/scripts/orch-guard.py" probe-machines --json
+
+# Generate an allowlisted dry-run `herdr --machine <label> ...` argv sequence without remote mutations
+python3 "$SKILLS_DIR/herdr-orchestrate/scripts/orch-guard.py" remote-plan \
+  --plan context/changes/<slug>/plan.json --unit "<unit-id>" [--machine "<label>"] --dry-run --json
+```
+
+### Fail-Closed Remote Validation Contract
+- **Machine label:** strict `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$` without `..` (rejects leading `-`/`.`, spaces, control chars, and shell metacharacters).
+- **Portable `remoteCwd`:** strict `^(?:~/|[A-Za-z0-9_])[A-Za-z0-9_./-]{0,255}$` rejecting `..` path segments, shell metacharacters, OS home/drive prefixes, and user dot-config prefixes (`~/.ssh`, `~/.aws`, `~/.claude`, `~/.gemini`, `~/.cursor`, or any `~/.<dotdir>`).
+- **Strict API subcommand allowlist (`REMOTE_ALLOWED_SUBCOMMANDS`):** `build_remote_herdr_argv()` permits ONLY `{"workspace", "tab", "pane", "agent", "worktree", "api"}` and rejects unknown/local-only subcommands as well as any leading-`-` option in `subcommand_args[0]` (`--machine`, `--remote`, `--session`, etc.).
+- **Placement readiness:** `plan_remote_placement()` verifies the target machine is saved, `enabled: true`, and `reachable: true`, returning structured `{"ok": false, "ready": false, "reason": ...}` otherwise.
+- **HUD & Doctor integration:** `herdr-hud` renders sanitized `@<machine>` unit badges (`<= 20` chars) and skips local-pane `stale` flips and local `git diff` probes whenever `unit.machine` is set; `herdr-sdd-doctor` reports saved/reachable counts in top-level `machines` and local MCP readiness in `prereqs.mcp`.

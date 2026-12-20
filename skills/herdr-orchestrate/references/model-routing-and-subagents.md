@@ -55,7 +55,7 @@ python3 "$SKILLS_DIR/herdr-orchestrate/scripts/orch-guard.py" resolve-models \
   - When no viable fallback exists, the unit retains `failoverExhausted = true` (signaling watchdog / Lead to fall back to `quota_cooldown`).
   - Every unit that actually switches harness kind emits a `unit.failover` event (`fromKind`, `toKind`, `reason`, `model`, `blockedKinds`) into `.orchestrator/events.jsonl` under the active state lock (avoiding `flock` self-deadlock), and `resolve-models` returns top-level `blockedKinds` plus per-unit `failoverFromKind` and `failoverExhausted`.
 - **Exotic-CLI fallback:** If `probe-harness` reports `warnings` (broken shim or non-standard CLI flags), read `<kind> --help` once and pass explicit per-unit flags or update `.orchestrator/harness-capabilities.json` (never edit router source code ad hoc).
-- **Plan overrides:** `plan.json` may declare root `defaultKind`, `fallbackKinds`, `budgetUsd`, `vcsMode`, and optional per-unit overrides (`kind`, `modelTier`, `model`, `effort`, `subagentPolicy`, `budgetUsd`, `fallbackKinds`), validated by `CTX-016`.
+- **Plan overrides:** `plan.json` may declare root `defaultKind`, `fallbackKinds`, `budgetUsd`, `vcsMode`, and optional per-unit overrides (`kind`, `modelTier`, `model`, `effort`, `subagentPolicy`, `budgetUsd`, `fallbackKinds`, `machine`, `remoteCwd`), validated by `CTX-016`.
 
 ### Intra-Pane Subagent Policies (`subagentPolicy`)
 

@@ -771,12 +771,12 @@ test('single-file-starter.html sanitizes SVG coordinates, escapes single quotes,
   );
 });
 
-test('package.json engines parity specifies Node >=20.0.0 for both JS skills and version 1.0.0 for interactive-architecture-guide', () => {
+test('package.json engines parity specifies Node >=20.0.0 for both JS skills and version 2.0.0 for interactive-architecture-guide', () => {
   const iagPkg = JSON.parse(fs.readFileSync(path.join(SKILL_ROOT, 'package.json'), 'utf8'));
   const rcPkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'skills', 'repo-context', 'package.json'), 'utf8'));
   assert.equal(iagPkg.engines?.node, '>=20.0.0');
   assert.equal(rcPkg.engines?.node, '>=20.0.0');
-  assert.equal(iagPkg.version, '1.0.0');
+  assert.equal(iagPkg.version, '2.0.0');
 });
 
 test('isExternalUri and GDE-003/GDE-004 reject data:, file:, javascript:, blob:, ftp:, HTML-entity URIs, and backslash-relative URLs', () => {

@@ -156,10 +156,15 @@ class InstallScriptTests(unittest.TestCase):
     def _assert_links(self, home: Path, *, present: bool) -> None:
         self.assertEqual((home / ".local" / "bin" / "herdr-hud").is_symlink(), present)
         self.assertEqual((home / ".local" / "bin" / "herdr-sdd-doctor").is_symlink(), present)
+        self.assertEqual((home / ".local" / "bin" / "herdr-sdd-mcp").is_symlink(), present)
         if present:
             self.assertEqual(
                 (home / ".local" / "bin" / "herdr-sdd-doctor").resolve(),
                 (REPO_ROOT / "plugin" / "herdr-sdd-doctor").resolve(),
+            )
+            self.assertEqual(
+                (home / ".local" / "bin" / "herdr-sdd-mcp").resolve(),
+                (REPO_ROOT / "mcp_server" / "herdr-sdd-mcp").resolve(),
             )
         for skill in SKILLS:
             agent_link = home / ".agents" / "skills" / skill
@@ -250,6 +255,7 @@ class InstallScriptTests(unittest.TestCase):
 
             self.assertFalse((home / ".local" / "bin" / "herdr-hud").exists())
             self.assertFalse((home / ".local" / "bin" / "herdr-sdd-doctor").exists())
+            self.assertFalse((home / ".local" / "bin" / "herdr-sdd-mcp").exists())
             for skill in SKILLS:
                 self.assertFalse((home / ".agents" / "skills" / skill).exists())
             for _, skills_rel in new_harnesses:
@@ -306,6 +312,56 @@ class InstallScriptTests(unittest.TestCase):
             self.assertEqual(res_un.returncode, 0, res_un.stderr + res_un.stdout)
             self.assertTrue(doc_link.is_file() and not doc_link.is_symlink())
             self.assertEqual(doc_link.read_text(encoding="utf-8"), "custom-wrapper")
+
+    def test_mcp_bin_crlf_strip_chmod_symlink_and_real_file_preservation(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            tmp = Path(raw)
+            fake_repo = tmp / "fake-repo"
+            hud_bin = fake_repo / "skills" / "herdr-hud" / "bin" / "herdr-hud"
+            hud_bin.parent.mkdir(parents=True)
+            hud_bin.write_bytes(b"#!/usr/bin/env bash\necho hud\n")
+            hud_bin.chmod(0o755)
+            for skill in SKILLS:
+                (fake_repo / "skills" / skill).mkdir(parents=True, exist_ok=True)
+            mcp_bin = fake_repo / "mcp_server" / "herdr-sdd-mcp"
+            mcp_bin.parent.mkdir(parents=True)
+            mcp_bin.write_bytes(b"#!/usr/bin/env python3\r\nprint('mcp')\r\n")
+            mcp_bin.chmod(0o644)
+
+            home = tmp / "home"
+            home.mkdir()
+            env = {
+                "HOME": str(home),
+                "PATH": str(_make_clean_bin(tmp)),
+                "SHELL": "/bin/bash",
+                "HERDR_SDD_PLATFORM": "linux",
+            }
+            res = _run_installer(["--repo-dir", str(fake_repo), "--no-sidebar", "--no-plugin", "--no-modify-path"], env)
+            self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
+            self.assertIn("herdr-sdd-mcp --version", res.stdout)
+
+            # CRLF stripped and executable bit set on mcp_server/herdr-sdd-mcp.
+            self.assertNotIn(b"\r", mcp_bin.read_bytes())
+            self.assertTrue(os.access(mcp_bin, os.X_OK))
+
+            mcp_link = home / ".local" / "bin" / "herdr-sdd-mcp"
+            self.assertTrue(mcp_link.is_symlink())
+            self.assertEqual(mcp_link.resolve(), mcp_bin.resolve())
+
+            # --uninstall removes managed symlink cleanly.
+            res_un1 = _run_installer(["--uninstall"], env)
+            self.assertEqual(res_un1.returncode, 0, res_un1.stderr + res_un1.stdout)
+            self.assertFalse(mcp_link.exists() or mcp_link.is_symlink())
+
+            # Reinstall, replace symlink with a real file: --uninstall must preserve it.
+            res2 = _run_installer(["--repo-dir", str(fake_repo), "--no-sidebar", "--no-plugin", "--no-modify-path"], env)
+            self.assertEqual(res2.returncode, 0, res2.stderr + res2.stdout)
+            mcp_link.unlink()
+            mcp_link.write_text("custom-mcp-wrapper", encoding="utf-8")
+            res_un2 = _run_installer(["--uninstall"], env)
+            self.assertEqual(res_un2.returncode, 0, res_un2.stderr + res_un2.stdout)
+            self.assertTrue(mcp_link.is_file() and not mcp_link.is_symlink())
+            self.assertEqual(mcp_link.read_text(encoding="utf-8"), "custom-mcp-wrapper")
 
     def test_no_plugin_and_no_sidebar_decoupled_with_doctor_integration_upgrades(self) -> None:
         # Case 1: --no-sidebar MUST skip sidebar + doctor upgrades, yet STILL link native plugin.
@@ -434,6 +490,7 @@ class InstallScriptTests(unittest.TestCase):
             self.assertIn("doctor.py --fix-integrations", res.stdout)
             self.assertFalse((home / ".local" / "bin" / "herdr-hud").exists())
             self.assertFalse((home / ".local" / "bin" / "herdr-sdd-doctor").exists())
+            self.assertFalse((home / ".local" / "bin" / "herdr-sdd-mcp").exists())
             self.assertFalse((home / ".agents" / "skills").exists())
             self.assertFalse((home / ".cursor" / "skills").exists())
             self.assertFalse((home / ".bashrc").exists())
@@ -459,6 +516,7 @@ class InstallScriptTests(unittest.TestCase):
             self.assertIn("--no-plugin", res.stdout)
             self.assertIn("--no-sidebar", res.stdout)
             self.assertIn("--uninstall", res.stdout)
+            self.assertIn("herdr-sdd-mcp", res.stdout)
 
     def test_ci_enforces_py310_target_and_logging_herdr_stub_output(self) -> None:
         # Regression: test_install.py must stay Python 3.10 syntax-compatible and CI must enforce py310.

@@ -1,6 +1,6 @@
 {
   "name": "repo-context",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "description": "Agent Skill and deterministic validator for managing repository engineering context (AGENTS.md + context/)",
   "type": "module",
   "engines": {

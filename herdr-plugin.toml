@@ -1,6 +1,6 @@
 id = "herdr-sdd"
 name = "Herdr SDD Stack"
-version = "1.0.0"
+version = "2.0.0"
 description = "Spec-Driven SDLC orchestration dashboard, branch verification, blocked-unit jumper, artifact viewer, and 24-harness doctor for Herdr 0.9.5+."
 min_herdr_version = "0.9.5"
 platforms = ["linux", "macos"]

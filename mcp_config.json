@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "herdr-sdd": {
+      "command": "python3",
+      "args": ["${PLUGIN_ROOT}/mcp_server/herdr_sdd_mcp.py"]
+    }
+  }
+}

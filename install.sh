@@ -28,7 +28,7 @@ usage() {
   printf '%s\n' \
     "Usage: ./install.sh [OPTIONS]" "" \
     "Install or uninstall the Herdr SDD Stack (skills, herdr-hud, herdr-sdd-doctor," \
-    "and native Herdr plugin) on macOS, WSL, or Linux." "" \
+    "herdr-sdd-mcp, and native Herdr plugin) on macOS, WSL, or Linux." "" \
     "Options:" \
     "  --uninstall        Remove managed symlinks and unlink native plugin" \
     "  --dry-run          Print planned actions without changing the filesystem" \
@@ -146,7 +146,7 @@ check_prereqs() {
 
 fix_bin_permissions() {
   local bin_path tmp
-  for bin_path in "$REPO_DIR/skills/herdr-hud/bin/herdr-hud" "$REPO_DIR/plugin/herdr-sdd-doctor"; do
+  for bin_path in "$REPO_DIR/skills/herdr-hud/bin/herdr-hud" "$REPO_DIR/plugin/herdr-sdd-doctor" "$REPO_DIR/mcp_server/herdr-sdd-mcp"; do
     [ -f "$bin_path" ] || continue
     if LC_ALL=C grep -q $'\r' "$bin_path" 2>/dev/null; then
       log "Stripping CRLF line endings from $bin_path"
@@ -172,6 +172,7 @@ install_links() {
   run_cmd mkdir -p "$HOME/.local/bin" "$HOME/.agents/skills"
   run_cmd ln -sfn "$REPO_DIR/skills/herdr-hud/bin/herdr-hud" "$HOME/.local/bin/herdr-hud"
   if [ -f "$REPO_DIR/plugin/herdr-sdd-doctor" ]; then run_cmd ln -sfn "$REPO_DIR/plugin/herdr-sdd-doctor" "$HOME/.local/bin/herdr-sdd-doctor"; fi
+  if [ -f "$REPO_DIR/mcp_server/herdr-sdd-mcp" ]; then run_cmd ln -sfn "$REPO_DIR/mcp_server/herdr-sdd-mcp" "$HOME/.local/bin/herdr-sdd-mcp"; fi
   for s in "${SKILLS[@]}"; do run_cmd ln -sfn "$REPO_DIR/skills/$s" "$HOME/.agents/skills/$s"; done
   herdr_bin="$(find_native_bin herdr || true)"
   if [ -n "$herdr_bin" ] && [ ! -f "$HOME/.agents/skills/herdr/SKILL.md" ]; then
@@ -272,6 +273,7 @@ do_uninstall() {
   for pair in "${HARNESS_SKILL_MAP[@]}"; do dirs+=("$HOME/${pair#*:}"); done
   [ -L "$HOME/.local/bin/herdr-hud" ] && run_cmd rm -f "$HOME/.local/bin/herdr-hud"
   [ -L "$HOME/.local/bin/herdr-sdd-doctor" ] && run_cmd rm -f "$HOME/.local/bin/herdr-sdd-doctor"
+  [ -L "$HOME/.local/bin/herdr-sdd-mcp" ] && run_cmd rm -f "$HOME/.local/bin/herdr-sdd-mcp"
   for hdir in "${dirs[@]}"; do
     for s in "${SKILLS[@]}"; do [ -L "$hdir/$s" ] && run_cmd rm -f "$hdir/$s"; done
   done
@@ -292,7 +294,7 @@ main() {
   ensure_local_bin_on_path
   configure_herdr
   check_egm
-  log "Done! Open a new shell (if PATH was updated) and run: herdr-hud --version && herdr-sdd-doctor"
+  log "Done! Open a new shell (if PATH was updated) and run: herdr-hud --version && herdr-sdd-doctor && herdr-sdd-mcp --version"
 }
 
 main "$@"

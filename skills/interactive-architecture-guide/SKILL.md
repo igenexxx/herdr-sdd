@@ -12,7 +12,7 @@ license: MIT
 compatibility: "Requires Node.js 20+ (ESM stdlib only) for validation; generated single-file guides open offline in modern browsers."
 metadata:
   author: igenexxx
-  version: "1.0.0"
+  version: "2.0.0"
 ---
 
 # Interactive Architecture Guide Skill
@@ -61,17 +61,24 @@ Choose the simplest topology that fits the dataset size:
 
 1. **Resolve language & mode:** Apply Section 1 (default `en`) and Section 2 (prefer `single-file` unless data size justifies `multi-file`).
 2. **Discover verified architecture facts:** Inspect the repository using `codebase-memory-mcp` (`get_architecture`, `search_graph`, `check_index_coverage`), IaC stacks/constructs, and entrypoints so every node, edge, IAM rule, and cited file path is 100% real.
-3. **Design non-overlapping SVG layout:** Copy the icon symbols from [templates/svg-aws-icons-defs.svg](templates/svg-aws-icons-defs.svg) (adding custom service icons as needed) and place nodes onto a tiered grid following [references/architecture-and-animation-spec.md](references/architecture-and-animation-spec.md).
+3. **Design or compile a non-overlapping SVG layout:** Either copy icon symbols from [templates/svg-aws-icons-defs.svg](templates/svg-aws-icons-defs.svg) onto a tiered grid per [references/architecture-and-animation-spec.md](references/architecture-and-animation-spec.md), **or** compile a D2 (`.d2`), LikeC4 (`.c4`/`.likec4`), or JSON graph model (`.json`) directly into a zero-overlap offline `single-file` HTML guide via `scripts/layout-guide.mjs` (zero-dep `builtin` orthogonal layout or optional compile-time `ELK.js` via `--elk-module` / `HERDR_ELK_MODULE` with recursive LCA edge translation).
 4. **Build the guide:**
-   - For `single-file`: start from [templates/single-file-starter.html](templates/single-file-starter.html), populate `<script type="application/json" id="guide-data">` (`nodes`, `edges`, `scenarios`, using `iacOrConfigCode` or legacy `cdkCode`), optional feature-flag toggles, and localized `UI_STRINGS`, and write `guide/index.html`.
+   - For `single-file`: start from [templates/single-file-starter.html](templates/single-file-starter.html) (or emit via `scripts/layout-guide.mjs --out guide/index.html`), populate `<script type="application/json" id="guide-data">` (`nodes`, `edges`, `scenarios`, using `iacOrConfigCode` or legacy `cdkCode`), optional feature-flag toggles, and localized `UI_STRINGS`, and write `guide/index.html`. MCP hosts supporting `io.modelcontextprotocol/ui` can also render any repo-contained single-file guide inside chat via `herdr-sdd-mcp` tool `sdd_architecture_guide` (`ui://herdr-sdd/architecture-guide`).
    - For `multi-file`: split scenarios into `guide/data/manifest.json` + `guide/data/scenarios/*.json` and wire [templates/multi-file-loader.mjs](templates/multi-file-loader.mjs) with the `file:` guard banner.
 5. **Wire launch ergonomics:** Update `guide/README.md` and add a convenient command in `Taskfile.yml` or `package.json` (`open guide/index.html` for `single-file`, or `npx -y http-server guide -p 8080 -c-1 -o` for `multi-file`).
 6. **Run the deterministic validator** (Section 5) and fix every reported error before replying.
 
-## 5. Deterministic Validator Command
+## 5. Compile-Time Layout & Deterministic Validator Commands
 
 ```bash
 # Replace <GUIDE_SKILL_DIR> with the directory containing this SKILL.md (e.g. ~/.agents/skills/interactive-architecture-guide)
+# Compile D2 (.d2), LikeC4 (.c4/.likec4), or JSON (.json) into an offline single-file HTML guide
+node <GUIDE_SKILL_DIR>/scripts/layout-guide.mjs \
+  --input architecture.d2 --engine auto --direction RIGHT --lang en --out guide/index.html
+# Optional external ELK.js layout (compile-time only; never bundled into core deps or output HTML):
+node <GUIDE_SKILL_DIR>/scripts/layout-guide.mjs \
+  --input architecture.c4 --engine elk --elk-module /path/to/elkjs/lib/elk.bundled.js --out guide/index.html
+
 # Default English single-file guide with repo code-path verification
 node <GUIDE_SKILL_DIR>/scripts/validate-guide.mjs \
   --entry guide/index.html --repo .

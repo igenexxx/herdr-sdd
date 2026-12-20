@@ -1,8 +1,14 @@
 {
   "name": "herdr-sdd",
   "displayName": "Herdr SDD Stack",
-  "version": "1.0.0",
-  "description": "Spec-Driven SDLC orchestration, live generative Top HUD, repository context compiler, and interactive architecture guides for Herdr 0.9.5+.",
+  "version": "2.0.0",
+  "description": "Spec-Driven SDLC orchestration, live generative Top HUD, local MCP server & MCP Apps, Visual 2.0 layout, remote workers, and repository context compiler for Herdr 0.9.5+.",
+  "mcpServers": {
+    "herdr-sdd": {
+      "command": "python3",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/mcp_server/herdr_sdd_mcp.py"]
+    }
+  },
   "author": {
     "name": "igenexxx",
     "url": "https://github.com/igenexxx"

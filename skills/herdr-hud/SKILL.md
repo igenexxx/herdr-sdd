@@ -5,7 +5,7 @@ license: MIT
 compatibility: "Requires Herdr 0.9.5+ (HERDR_ENV=1) and Python 3.10+ stdlib on macOS, WSL2, or Linux."
 metadata:
   author: igenexxx
-  version: "1.0.0"
+  version: "2.0.0"
 ---
 
 # Herdr HUD (Generative Top Bar + Native Sidebar)
@@ -51,9 +51,10 @@ Layer 1 (Row 1) is owned by `herdr-hud` itself: it always renders the live Pulse
   3. there is genuinely no live disk/git/test/log/port signal worth measuring beyond generic step/unit labels (never invent fake filler metrics).
 
 ### Contract for `<session_dir>/render.py`
-- Env vars provided: `HUD_COLS`, `HUD_ROWS`, `HUD_TOTAL_ROWS`, `HUD_SESSION_DIR`, `HUD_SNAPSHOT_PATH`, `HUD_PROJECT_DIR`, `HUD_WORKSPACE_ID`, `HUD_LEAD_PANE_ID`, `HUD_SRC_DIR` (also prepended to `PYTHONPATH`), `HUD_VIEW` (`1..4`), `HUD_HIDE_DONE` (`1`/`0`), `HUD_SCROLL` (`0..N`). **Optional** ANSI-safe building blocks (use freely or write raw ANSI/Unicode — never a mandatory template): `style`, `strip_ansi`, `pad_ansi`, `columns`, `kv_row`, `sparkline`, `format_progress_bar`, `auto_progress_bar`, `render_view_tabs` from `herdr_hud.ansi`, `SPINNER_FRAMES` / `format_duration` from `herdr_hud.pulse`, `render_sdd_dashboard` from `herdr_hud.sdd`, and `load_finops` / `evaluate_budget` / `render_finops_badge` / `build_otlp_env` from `herdr_hud.finops_view`.
+- Env vars provided: `HUD_COLS`, `HUD_ROWS`, `HUD_TOTAL_ROWS`, `HUD_SESSION_DIR`, `HUD_SNAPSHOT_PATH`, `HUD_PROJECT_DIR`, `HUD_WORKSPACE_ID`, `HUD_LEAD_PANE_ID`, `HUD_SRC_DIR` (also prepended to `PYTHONPATH`), `HUD_VIEW` (`1..4`), `HUD_HIDE_DONE` (`1`/`0`), `HUD_SCROLL` (`0..N`). **Optional** ANSI-safe building blocks (use freely or write raw ANSI/Unicode — never a mandatory template): `style`, `strip_ansi`, `pad_ansi`, `columns`, `kv_row`, `sparkline`, `format_progress_bar`, `auto_progress_bar`, `render_view_tabs` from `herdr_hud.ansi`, `SPINNER_FRAMES` / `format_duration` from `herdr_hud.pulse`, `render_sdd_dashboard` from `herdr_hud.sdd`, and `load_finops` / `evaluate_budget` / `render_finops_badge` / `format_machine_badge` / `build_otlp_env` from `herdr_hud.finops_view`.
 - Layer 1 automatically discovers workers across the current workspace, linked Git worktree workspaces, and panes registered via `--worker` (always pass a real `pane_id` like `w1:p2`, not a string alias), preferring dynamic `herdr pane rename` labels over static startup names. It also surfaces currently executing utility panes (`deploy:*`, `cmd:*`) as `<N> cmd` and the lead agent's active background shells (e.g. Claude Code's `1 shell still running`) as `bg:<N>`, without letting unrelated idle tabs hide the lead's status.
-- Built-in SDD fallback (`herdr_hud.sdd.render_sdd_dashboard`) is **opt-in**: pass `--sdd` (and optionally `--plan <path>`) to `herdr-hud start` to render change progress, gate pills, worktree diff stats, FinOps badges (`💰 $X.XX/$Y.YY · N% cache`, `⚠ BUDGET`), and watchdog status (`↻ FAILOVER <from>→<to>`, `⏸ QUOTA`, `⚠ STALL`) when no custom `render.*` script exists. Non-SDD sessions never leak stale `.orchestrator/state.json` or unrelated `plan.json` units.
+- Built-in SDD fallback (`herdr_hud.sdd.render_sdd_dashboard`) is **opt-in**: pass `--sdd` (and optionally `--plan <path>`) to `herdr-hud start` to render change progress, gate pills, worktree diff stats, sanitized remote `@<machine>` unit badges (units with `unit.machine` skip local-pane `stale` flips and local `git diff`), FinOps badges (`💰 $X.XX/$Y.YY · N% cache`, `⚠ BUDGET`), and watchdog status (`↻ FAILOVER <from>→<to>`, `⏸ QUOTA`, `⚠ STALL`) when no custom `render.*` script exists. Non-SDD sessions never leak stale `.orchestrator/state.json` or unrelated `plan.json` units.
+- **MCP App mirror (`herdr-sdd-mcp`):** MCP hosts supporting `io.modelcontextprotocol/ui` can also render the live dashboard inside chat via tool `sdd_hud_dashboard` and resource `ui://herdr-sdd/hud-dashboard` (`text/html;profile=mcp-app`, offline CSP).
 - For multi-hour / overnight orchestrations, launch `herdr-hud watch --session-dir "$SESSION_DIR"` in a labelled utility pane (`cmd:watchdog`) for Zero-LLM FinOps budget circuit breaking, worker `429` `quota_failover` busy-Lead retry, quota cooldown auto-resume, stall detection, and safe idle-Lead wakeups.
 - `HUD_SNAPSHOT_PATH` (also piped on `stdin`) contains JSON:
   - `elapsed_sec`, `tick`, `viewport` (`cols`, `canvas_rows`)

@@ -137,3 +137,23 @@ Write `.orchestrator/report-<unit>-<role>.md` in `<dir>` with: verdict, changed/
     --state .orchestrator/state.json --out .orchestrator/handoff.md
   ```
   Then `/compact Keep handoff.md, state.json, and active charter rules; drop raw worker diffs/logs` (or rotate to a fresh Lead session reading `handoff.md` + `state.json`).
+
+## 8. Thin Local MCP Server (`herdr-sdd-mcp`), MCP Apps & Remote Worker Dispatch
+
+### 8.1 Local MCP Server (`mcp_server/` — `herdr-sdd-mcp`)
+Zero-dependency Python `3.10+` MCP server exposing canonical Herdr SDD tooling over **stdio** (default) and loopback-only **`127.0.0.1` Streamable HTTP** (`/mcp`, inheriting `Host`/`Origin` `403`, mandatory `Content-Type: application/json` `415`, `Transfer-Encoding` `400`, `<= 2 MiB` `413`, `NaN` `400`, `Mcp-Session-Id` tracking with `MAX_SESSIONS=64`, and `16`-handler concurrency cap `503`):
+
+```bash
+# Registered automatically via root mcp_config.json (Antigravity) and inline .claude-plugin/plugin.json (Claude Code)
+herdr-sdd-mcp --transport stdio --repo .
+herdr-sdd-mcp --transport http --host 127.0.0.1 --port 0 --repo . [--session-dir "$session_dir"]
+```
+
+- **7 Zero-Duplication Tools:** `sdd_validate_context`, `sdd_validate_guide`, `sdd_doctor`, `sdd_verify_branch` (validates sibling linked worktrees via `git rev-parse --git-common-dir`), `sdd_hud_dashboard` (`_meta.ui.resourceUri = ui://herdr-sdd/hud-dashboard`), `sdd_architecture_guide` (`_meta.ui.resourceUri = ui://herdr-sdd/architecture-guide`, static JSON extraction with zero code execution), and `sdd_request_approval` (§7 MCP Elicitation).
+- **Durable MCP Tasks (`io.modelcontextprotocol/tasks`) & §7 Elicitation:** Long-running tool calls accept `params.task` (`tasks/get` inline result/error/elicitation, `tasks/result`, `tasks/list`, `tasks/cancel`, `tasks/update`). `sdd_request_approval` (`git_push | budget_override_usd | global_op_rollback | deploy_prod`) builds a flat primitive `mode: "form"` elicitation schema (`approved`, `rationale`, optional `budgetLimitUsd`), returning a non-blocking `input_required` task resumable via `tasks/update` unless an interactive elicitation callback is explicitly wired.
+- **Offline MCP Apps (`io.modelcontextprotocol/ui`):** `ui://herdr-sdd/hud-dashboard` and `ui://herdr-sdd/architecture-guide` serve `text/html;profile=mcp-app` with empty `connectDomains`/`resourceDomains` CSP, zero external URLs, zero `innerHTML`, and the full `postMessage` bridge (`event.source === window.parent`, `ui/initialize` -> `ui/notifications/initialized`, `tool-result`, `host-context-changed`, `size-changed`, `tools/call`).
+
+### 8.2 Remote Worker Dispatch (`herdr --machine`)
+1. Run `orch-guard.py probe-machines --json` (or inspect `herdr-sdd-doctor --json` `.machines`) to verify saved SSH targets are enabled and reachable.
+2. Run `orch-guard.py remote-plan --plan context/changes/<slug>/plan.json --unit "<uid>" [--machine "<label>"] --dry-run --json` to validate `unit.machine` / `unit.remoteCwd` and obtain the allowlisted `herdr --machine <label> worktree|tab|agent ...` command sequence.
+3. Dispatch only after confirming `ready: true` and human charter scope; HUD automatically displays `@<machine>` badges without falsely marking remote panes `stale`.

@@ -1,6 +1,6 @@
-# Практическое руководство: связка `repo-context` + `herdr-orchestrate` + `herdr-hud`
+# Практическое руководство: связка `repo-context` + `herdr-orchestrate` + `herdr-hud` (`v2.0.0`)
 
-> Полное руководство по эксплуатации автономного Spec-Driven SDLC-конвейера поверх [Herdr `0.9.5+`](https://herdr.dev) — от 10-минутных задач с живым верхним HUD на Protocol 22 сокете до многодневных марафонов с локальным OTLP FinOps-коллектором и бюджетным предохранителем, кросс-провайдерным `429`-failover, подключаемыми воркспейсами Git / Jujutsu (`jj`), мультибэкенд-интеропом `repo-context` (`CTX-015`/`CTX-017`), Safety 2.0 `PreToolUse`-хуками, OS-песочницей, нативным плагином Herdr и 24-харнес диагностикой `herdr-sdd-doctor`.
+> Полное руководство по эксплуатации автономного Spec-Driven SDLC-конвейера поверх [Herdr `0.9.5+`](https://herdr.dev) — от 10-минутных задач с живым верхним HUD на Protocol 22 сокете до многодневных марафонов с локальным OTLP FinOps-коллектором и бюджетным предохранителем, кросс-провайдерным `429`-failover, подключаемыми воркспейсами Git / Jujutsu (`jj`), удалёнными SSH-воркерами (`herdr --machine`), тонким локальным MCP-сервером `herdr-sdd-mcp` (MCP Tasks, §7 Elicitation и оффлайн MCP Apps), компилятором диаграмм Visual 2.0 (`layout-guide.mjs` для D2/LikeC4/JSON + `ELK.js`), мультибэкенд-интеропом `repo-context` (`CTX-015`/`CTX-017`), Safety 2.0 `PreToolUse`-хуками, OS-песочницей, нативным плагином Herdr и 24-харнес диагностикой `herdr-sdd-doctor`.
 
 ---
 
@@ -12,42 +12,41 @@
 ┌─────────────────────────────────────────────────────────────────────────────┐
 │ 1. НАМЕРЕНИЕ, ИНТЕРОП И СЕМАНТИЧЕСКИЙ ДРЕЙФ — repo-context                  │
 │    • AGENTS.md + канонический context/ + change-пак + plan.json (dependsOn, │
-│      disjoint ownedPaths, readRoute, budgetUsd, fallbackKinds, vcsMode)     │
+│      disjoint ownedPaths, budgetUsd, fallbackKinds, vcsMode, machine/cwd)   │
 │    • validate-context.mjs (CTX-001..CTX-017): интероп OpenSpec / Spec Kit / │
 │      Kiro / Beads (CTX-015) и git-дрейф code_refs (CTX-017, --no-git-drift) │
 └────────────────────────────────────┬────────────────────────────────────────┘
                                      ▼
 ┌─────────────────────────────────────────────────────────────────────────────┐
-│ 2. ИСПОЛНЕНИЕ, FAILOVER, GIT/JJ VCS И SAFETY 2.0 — herdr-orchestrate        │
+│ 2. ИСПОЛНЕНИЕ, FAILOVER, GIT/JJ VCS, REMOTE & SAFETY 2.0 — herdr-orchestrate│
 │    • Лид в главной вкладке ($HERDR_PANE_ID, 80% снизу, 100% ширины)         │
-│    • orch-guard.py init-worktree (--vcs-mode auto|git|jj): GitVcsAdapter /  │
-│      JjVcsAdapter, PreToolUse-хуки + защита .jj/** и команд jj + песочница  │
+│    • orch-guard.py init-worktree (--vcs-mode auto|git|jj), probe-machines / │
+│      remote-plan --dry-run (herdr --machine + allowlist), PreToolUse + bwrap│
 │    • Кросс-провайдерный 429 failover (resolve-models --blocked-kind,        │
-│      накопительный blockedKinds[], unit.failover), vcs-rollback (isolated / │
-│      --global-op), flock events.jsonl и Refinery verify-branch (git и jj)   │
+│      blockedKinds[], unit.failover), vcs-rollback, flock events & verify    │
 └────────────────────────────────────┬────────────────────────────────────────┘
                                      ▼
 ┌─────────────────────────────────────────────────────────────────────────────┐
 │ 3. НАБЛЮДЕНИЕ, FINOPS И ВЫЖИВАНИЕ ($0 LLM-токенов) — herdr-hud              │
 │    • Protocol 22 AF_UNIX сокет herdr.sock + верхняя полоса + сайдбар        │
 │    • herdr-hud otlp (127.0.0.1 /v1/metrics,/v1/traces): finops.json +       │
-│      PII-очищенный 0o600 otel-traces.jsonl + бейджи $X.XX/$Y.YY и ⚠ BUDGET  │
+│      PII-очищенный 0o600 otel-traces.jsonl + бейджи $X.XX/$Y.YY, @<machine> │
 │    • herdr-hud watch: бюджетный breaker (budget_override_usd), воркер 429   │
 │      quota_failover с ретраем занятого Лида (↻ FAILOVER), cooldown и stall  │
 └────────────────────────────────────┬────────────────────────────────────────┘
                                      ▼
 ┌─────────────────────────────────────────────────────────────────────────────┐
-│ 4. НАТИВНЫЙ ПЛАГИН HERDR И ДИАГНОСТИКА — herdr-plugin.toml + doctor         │
-│    • 5 действий (sdd:dashboard, sdd:verify-branch, sdd:jump-blocked,        │
-│      sdd:doctor, sdd:open-artifact), 2 панели (popup/split), 2 link-хендлера│
-│    • herdr-sdd-doctor: 24 харнеса, 9 skill-корней, 18 интеграций, проба     │
-│      bwrap/sandbox-exec, опциональная проверка jj и bind OTLP 127.0.0.1:0   │
+│ 4. ЛОКАЛЬНЫЙ MCP-СЕРВЕР, НАТИВНЫЙ ПЛАГИН И ДИАГНОСТИКА — mcp_server + doctor│
+│    • herdr-sdd-mcp (stdio + 127.0.0.1 Streamable HTTP /mcp): 7 тулов, MCP   │
+│      Tasks, §7 Elicitation (sdd_request_approval), оффлайн MCP Apps         │
+│    • herdr-plugin.toml (5 действий, 2 панели, 2 link-хендлера) + doctor     │
+│      (24 харнеса, bwrap/Seatbelt, jj, OTLP, prereqs.mcp и remote machines)  │
 └────────────────────────────────────┬────────────────────────────────────────┘
                                      ▼
 ┌─────────────────────────────────────────────────────────────────────────────┐
-│ 5. ВИЗУАЛЬНАЯ ДОКУМЕНТАЦИЯ ПОСЛЕ СБОРКИ — interactive-architecture-guide    │
-│    • Zero-server SVG-гайд guide/index.html (<script id="guide-data"> без    │
-│      node:vm), O(N) парсер, декодирование HTML-сущностей в URI и GDE-001..6 │
+│ 5. ВИЗУАЛЬНАЯ ДОКУМЕНТАЦИЯ VISUAL 2.0 — interactive-architecture-guide      │
+│    • layout-guide.mjs (D2/LikeC4/JSON -> builtin ортогональный или ELK.js   │
+│      с LCA-трансляцией) -> оффлайн guide/index.html под validate-guide.mjs  │
 └─────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -82,11 +81,11 @@ cd herdr-sdd && ./install.sh
 herdr-sdd-doctor
 ```
 
-Скрипт `install.sh` сам определит платформу (`macos` / `wsl` / `linux`), проверит нативные `python3 >= 3.10` и `node >= 20` (на **WSL** отфильтрует Windows `/mnt/c/.../*.exe` и предупредит, если установлен только Windows `herdr.exe`), пробросит `herdr-hud` и `herdr-sdd-doctor` в `~/.local/bin`, разложит симлинки 4 скиллов в `~/.agents/skills` и во все найденные харнесы из `$HOME`-относительной таблицы 9 харнесов (`~/.claude`, `~/.gemini/config`, `~/.codex`, `~/.copilot`, `~/.cursor`, `~/.config/opencode`, `~/.hermes`, `~/.kiro`, `~/.pi/agent`), добавит `~/.local/bin` в `~/.zshrc` / `~/.bashrc`, настроит сайдбар Herdr (`setup-sidebar`), обновит устаревшие интеграции через `plugin/doctor.py --fix-integrations` и (при запущенном сервере Herdr) идемпотентно прилинкует нативный плагин (`herdr plugin link`).
+Скрипт `install.sh` сам определит платформу (`macos` / `wsl` / `linux`), проверит нативные `python3 >= 3.10` и `node >= 20` (на **WSL** отфильтрует Windows `/mnt/c/.../*.exe` и предупредит, если установлен только Windows `herdr.exe`), пробросит `herdr-hud`, `herdr-sdd-doctor` и `herdr-sdd-mcp` в `~/.local/bin`, разложит симлинки 4 скиллов в `~/.agents/skills` и во все найденные харнесы из `$HOME`-относительной таблицы 9 харнесов (`~/.claude`, `~/.gemini/config`, `~/.codex`, `~/.copilot`, `~/.cursor`, `~/.config/opencode`, `~/.hermes`, `~/.kiro`, `~/.pi/agent`), добавит `~/.local/bin` в `~/.zshrc` / `~/.bashrc`, настроит сайдбар Herdr (`setup-sidebar`), обновит устаревшие интеграции через `plugin/doctor.py --fix-integrations` и (при запущенном сервере Herdr) идемпотентно прилинкует нативный плагин (`herdr plugin link`).
 
 Поддерживаются флаги: `--dry-run`, `--no-modify-path`, `--no-sidebar`, `--no-plugin` (полностью независим от `--no-sidebar`), `--repo-dir <dir>`, `--uninstall` (удаляет только симлинки и вызывает `herdr plugin unlink herdr-sdd`, не трогая реальные файлы и директории), `--help`.
 
-> **Для WSL:** запускай установщик, `herdr-sdd-doctor` и сам `herdr` внутри Linux-дистрибутива WSL (не в PowerShell/Git Bash), храни репозитории в `~/...` (ext4, не `/mnt/c/...`) и ставь нативный Linux `herdr` командой `curl -fsSL https://herdr.dev/install.sh | sh`. `.gitattributes` фиксирует `LF` для скриптов, `*.toml`, `herdr-hud` и `herdr-sdd-doctor`, чтобы `core.autocrlf=true` не ломал shebang'и.
+> **Для WSL:** запускай установщик, `herdr-sdd-doctor` и сам `herdr` внутри Linux-дистрибутива WSL (не в PowerShell/Git Bash), храни репозитории в `~/...` (ext4, не `/mnt/c/...`) и ставь нативный Linux `herdr` командой `curl -fsSL https://herdr.dev/install.sh | sh`. `.gitattributes` фиксирует `LF` для скриптов, `*.toml`, `herdr-hud`, `herdr-sdd-doctor` и `herdr-sdd-mcp`, чтобы `core.autocrlf=true` не ломал shebang'и.
 
 **Альтернатива — установка как нативного плагина (Herdr + кросс-харнес манифесты и `rules/AGENTS.md`):**
 
@@ -115,7 +114,7 @@ agy plugin install https://github.com/google/elephant-goldfish-model
 - **5 действий в палитре Herdr:** `sdd:dashboard` (popup-дашборд), `sdd:verify-branch` (детерминированная проверка ветки), `sdd:jump-blocked` (переход к первой заблокированной/упавшей панели воркера), `sdd:doctor` (отчёт диагностики), `sdd:open-artifact` (безопасный read-only просмотр файла воркспейса до 400 строк с блокировкой секретов и symlink-побегов).
 - **2 панели:** `sdd-dashboard` (`popup`, `88% × 78%`) и `sdd-doctor` (`split`).
 - **2 кликабельных link-хендлера в терминале:** `.orchestrator/report-*.md` и `context/changes/...`.
-- **`herdr-sdd-doctor`:** проверяет версии `python3 >= 3.10`, `node >= 20`, `git`, `herdr >= 0.9.5` (Protocol 22), `herdr-hud`, `egm`, опциональную готовность **Jujutsu (`jj`)** (бинарник, версия и признак colocated `.jj/`+`.git`) и пробу локального loopback-бинда **OTLP (`127.0.0.1:0`)**, статус плагина `herdr-sdd`, живую пробу OS-песочницы (`bwrap` на Linux/WSL, `/usr/bin/sandbox-exec` на macOS), все **24 харнеса Herdr** (`pi..muse`, отсеивая WSL `/mnt/*` и IDE-бинарник `cursor --merge`), **9 skill-корней** и **18 интеграций** (`herdr integration status`). Флаг `--fix-integrations` обновляет устаревшие интеграции только для реально установленных нативных харнесов (`--install-missing` дополнительно ставит отсутствующие; `--json` отдаёт структурированный отчёт).
+- **`herdr-sdd-doctor`:** проверяет версии `python3 >= 3.10`, `node >= 20`, `git`, `herdr >= 0.9.5` (Protocol 22), `herdr-hud`, `egm`, опциональную готовность **Jujutsu (`jj`)** (бинарник, версия и признак colocated `.jj/`+`.git`), пробу локального loopback-бинда **OTLP (`127.0.0.1:0`)**, готовность локального MCP-сервера (`prereqs.mcp`) и список сохранённых/доступных SSH-машин Herdr (`machines`), статус плагина `herdr-sdd` (`v2.0.0`), живую пробу OS-песочницы (`bwrap` на Linux/WSL, `/usr/bin/sandbox-exec` на macOS), все **24 харнеса Herdr** (`pi..muse`, отсеивая WSL `/mnt/*` и IDE-бинарник `cursor --merge`), **9 skill-корней** и **18 интеграций** (`herdr integration status`). Флаг `--fix-integrations` обновляет устаревшие интеграции только для реально установленных нативных харнесов (`--install-missing` дополнительно ставит отсутствующие; `--json` отдаёт структурированный отчёт).
 
 ### 2.3. Нативный сайдбар Herdr (`$goal`, `$progress`, `$task`)
 
@@ -179,11 +178,11 @@ herdr server reload-config
 
 ---
 
-### Сценарий Г: Живой архитектурный гайд по готовому коду
+### Сценарий Г: Живой архитектурный гайд по готовому коду (Visual 2.0)
 
 > Через `interactive-architecture-guide` построй интерактивный архитектурный гайд (на русском) по текущему репозиторию и проверь его через `validate-guide.mjs --repo .`.
 
-*(По умолчанию гайд генерируется на техническом английском `lang="en"`. В `single-file` данные графа хранятся в `<script type="application/json" id="guide-data">` без `node:vm`, парсер гарантирует линейное время `O(N)` без ReDoS, отклоняет `<!--` и побеги симлинков `isInsideDir`, а SVG-шаблон защищён от NaN/XSS.)*
+*(По умолчанию гайд генерируется на техническом английском `lang="en"`. Также можно скомпилировать модель D2 `.d2`, LikeC4 `.c4`/`.likec4` или JSON `.json` напрямую в оффлайн `single-file` HTML через `layout-guide.mjs` с встроенным беззависимостным ортогональным движком `--engine builtin` или опциональным внешним `ELK.js` `--engine elk --elk-module ...`, с LCA-трансляцией рёбер вложенных контейнеров; результат проходит `validate-guide.mjs --strict` и открывается в чате через MCP App `ui://herdr-sdd/architecture-guide`.)*
 
 ---
 
@@ -242,6 +241,14 @@ herdr server reload-config
 - **Мультибэкенд-интероп SDD и git-дрейф в `repo-context` (`CTX-015`, `CTX-017`):** `change_backend` поддерживает `repo-context`, `openspec` (`openspec/`), `spec-kit` (`.specify/` + `.specify/specs/` или `specs/`), `kiro` (`.kiro/specs/`) и `beads` (`.beads/` + открытые задачи `.beads/issues.jsonl`), блокируя двойной учёт активных трекеров (`CTX-015`). Новое правило `CTX-017` предупреждает о значительном git-дрейфе файлов из `code_refs` с момента `verified_commit` (автоматически исключая канонические документы из `touches_canonical` активного change-пака до `fold`; отключается флагом `--no-git-drift`).
 - **3 политики сессий и независимость ролей:** `REUSE_WARM` → `COMPACT_AND_REUSE` → `START_FRESH`; автор кода никогда не ревьюит сам себя; при перенацеливании worktree/workspace на новый юнит повторно вызывается `orch-guard.py init-worktree` для обновления политики и хуков.
 
+### 4.5. Локальный MCP-сервер (`herdr-sdd-mcp`), MCP Apps, Visual 2.0 и удалённые воркеры (`herdr --machine`)
+
+- **Тонкий локальный MCP-сервер (`mcp_server/` — `herdr-sdd-mcp`, Python 3.10+ stdlib):** поддерживает `--transport stdio` (по умолчанию) и loopback-only `--transport http --host 127.0.0.1 --port 0` (`/mcp` с проверками `Host`/`Origin` `403`, обязательным `Content-Type: application/json` `415`, запретом `Transfer-Encoding` `400`, лимитом `2 MiB` `413`, защитой от `NaN` `400`, сессиями `Mcp-Session-Id` до `64` и семафором на `16` обработчиков `503`). Регистрируется с нулём предупреждений через корневой `mcp_config.json` (Antigravity) и встроенный `mcpServers` в `.claude-plugin/plugin.json` (Claude Code).
+  - **7 тулов без дублирования логики:** `sdd_validate_context`, `sdd_validate_guide`, `sdd_doctor`, `sdd_verify_branch` (проверяет соседние linked worktree через `git rev-parse --git-common-dir`), `sdd_hud_dashboard`, `sdd_architecture_guide` и `sdd_request_approval`.
+  - **Durable MCP Tasks (`io.modelcontextprotocol/tasks`) и §7 Elicitation:** асинхронные задачи (`tasks/get`, `tasks/result`, `tasks/list`, `tasks/cancel`, `tasks/update`) и неблокирующие запросы человеческих подтверждений (`git_push`, `budget_override_usd`, `global_op_rollback`, `deploy_prod`) в статусе `input_required` со строгой проверкой схемы.
+  - **Оффлайн MCP Apps (`io.modelcontextprotocol/ui`):** `ui://herdr-sdd/hud-dashboard` и `ui://herdr-sdd/architecture-guide` (`text/html;profile=mcp-app`, пустой CSP `connectDomains`/`resourceDomains`, ноль внешних URL и `innerHTML`, `postMessage`-мост с проверкой `event.source === window.parent`).
+- **Удалённые SSH-воркеры (`herdr --machine`, `scripts/remote_machine.py`):** в `plan.json` юнита можно указать `machine` и переносимый `remoteCwd` (проверяется `CTX-016` и гидратируется в `state.json`). Команды `orch-guard.py probe-machines --json` и `orch-guard.py remote-plan --plan ... --unit ... --dry-run --json` проверяют доступность сохранённой SSH-машины и строят dry-run argv строго по белому списку подкоманд (`workspace`, `tab`, `pane`, `agent`, `worktree`, `api`, отклоняя ведущий `-` и небезопасные пути). В `herdr-hud` удалённые юниты отображаются с очищенным бейджем `@<machine>` и не помечаются ложно как `stale` из-за отсутствия локального `paneId`.
+
 ---
 
 ## 5. Шпаргалка CLI-команд, Herdr и Troubleshooting
@@ -249,10 +256,11 @@ herdr server reload-config
 ### Основные CLI-команды
 
 ```bash
-# === Диагностика и плагин ===
-herdr-sdd-doctor                                     # Проверка 24 харнесов, песочницы, плагина и интеграций
-herdr-sdd-doctor --json                              # Машиночитаемый JSON-отчёт
+# === Диагностика, локальный MCP и плагин ===
+herdr-sdd-doctor                                     # Проверка 24 харнесов, песочницы, плагина, jj, OTLP, MCP и SSH-машин
+herdr-sdd-doctor --json                              # Машиночитаемый JSON-отчёт (включая prereqs.mcp и machines)
 herdr-sdd-doctor --fix-integrations                  # Обновить устаревшие интеграции для установленных харнесов
+herdr-sdd-mcp --transport stdio --repo .             # Запустить локальный MCP-сервер по stdio (или --transport http --port 0)
 herdr plugin action list                             # Показать 5 действий плагина herdr-sdd
 herdr plugin action invoke herdr-sdd.sdd:dashboard   # Открыть popup-дашборд SDD
 
@@ -285,11 +293,15 @@ python3 ~/.agents/skills/herdr-orchestrate/scripts/orch-guard.py verify-branch \
   --base main --worktree ../repo-wt/u01 --plan context/changes/<slug>/plan.json --unit u01 [--vcs-mode auto|git|jj]
 python3 ~/.agents/skills/herdr-orchestrate/scripts/orch-guard.py vcs-rollback \
   --worktree ../repo-wt/u01 --target "<commit-ref-or-op-id>" [--vcs-mode auto|git|jj] [--global-op] [--state .orchestrator/state.json]
+python3 ~/.agents/skills/herdr-orchestrate/scripts/orch-guard.py probe-machines --json
+python3 ~/.agents/skills/herdr-orchestrate/scripts/orch-guard.py remote-plan \
+  --plan context/changes/<slug>/plan.json --unit u01 [--machine build-linux-1] --dry-run --json
 python3 ~/.agents/skills/herdr-orchestrate/scripts/orch-guard.py handoff \
-  --state .orchestrator/state.json --out .orchestrator/handoff.md --note "Slice 3 merged"
+  --state .orchestrator/state.json --out .orchestrator/handoff.md --note "Slice 4 merged"
 
-# === Валидаторы ===
+# === Валидаторы и Visual 2.0 компилятор ===
 node ~/.agents/skills/repo-context/scripts/validate-context.mjs --repo . --mode active --strict [--no-git-drift]
+node ~/.agents/skills/interactive-architecture-guide/scripts/layout-guide.mjs --input model.d2 --engine auto --out guide/index.html
 node ~/.agents/skills/interactive-architecture-guide/scripts/validate-guide.mjs --entry guide/index.html --repo .
 ```
 

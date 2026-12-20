@@ -486,13 +486,15 @@ class TestLoopbackHttpSecurityAndSessions(unittest.TestCase):
                 self.assertEqual(st_after_del, 404)
 
                 # Semaphore saturation -> 503 then recovers -> 200
-                permits = [srv._httpd.concurrency_sem.acquire(blocking=False) for _ in range(16)]
-                self.assertTrue(all(permits))
+                acquired = 0
                 try:
+                    for _ in range(16):
+                        self.assertTrue(srv._httpd.concurrency_sem.acquire(timeout=2.0))
+                        acquired += 1
                     st_busy, _, _ = _http_post_rpc(port, _init_msg())
                     self.assertEqual(st_busy, 503)
                 finally:
-                    for _ in permits:
+                    for _ in range(acquired):
                         srv._httpd.concurrency_sem.release()
                 st_ok, _, _ = _http_post_rpc(port, _init_msg())
                 self.assertEqual(st_ok, 200)

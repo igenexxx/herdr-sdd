@@ -14,7 +14,7 @@ license: MIT
 compatibility: "Requires Node.js 20+ (ESM stdlib only) on macOS, WSL2, or Linux."
 metadata:
   author: igenexxx
-  version: "1.0.0"
+  version: "2.0.0"
 ---
 
 # Repo Context Lifecycle Skill
@@ -77,7 +77,7 @@ Select the mode from the user's request and repository state:
 1. Check `context/index.md`: if an external `change_backend` (`openspec`, `spec-kit`, `kiro`, or `beads`) is enabled, delegate feature tracking to that backend per [openspec-interop.md](references/openspec-interop.md) instead of creating a duplicate pack in `context/changes/`.
 2. Otherwise read only the canonical docs on the relevant reading route and create `context/changes/<YYYY-MM-DD>-<slug>/{README,spec,gates}.md` from `templates/change-pack/`.
 3. List every affected canonical doc ID in `touches_canonical`, list `invariants_preserved`, write explicit `### ADDED` / `### MODIFIED` / `### REMOVED` deltas in `spec.md`, and break implementation into atomic `- [ ]` tasks in `gates.md`.
-4. For multi-unit or `herdr-orchestrate` deliveries, also generate `context/changes/<YYYY-MM-DD>-<slug>/plan.json` from [plan.template.json](templates/change-pack/plan.template.json) ([change-plan.schema.json](schemas/change-plan.schema.json)) with explicit `dependsOn`, disjoint `ownedPaths` per parallel `write` unit, minimal `readRoute`, `immutablePaths`, `verifyCmds`, and optional Slice 3 `budgetUsd`, `fallbackKinds`, and `vcsMode` (`auto|git|jj`).
+4. For multi-unit or `herdr-orchestrate` deliveries, also generate `context/changes/<YYYY-MM-DD>-<slug>/plan.json` from [plan.template.json](templates/change-pack/plan.template.json) ([change-plan.schema.json](schemas/change-plan.schema.json)) with explicit `dependsOn`, disjoint `ownedPaths` per parallel `write` unit, minimal `readRoute`, `immutablePaths`, `verifyCmds`, and optional `budgetUsd`, `fallbackKinds`, `vcsMode` (`auto|git|jj`), and per-unit remote fields (`machine`, `remoteCwd`).
 5. Run validator (`--mode active`) so `CTX-016` verifies DAG acyclicity, disjoint `ownedPaths`, and valid `readRoute` targets before a single agent spawns.
 
 ### 3a. Autonomous Marathon Pipeline (`repo-context` -> `herdr-orchestrate` -> `herdr-hud`)
@@ -110,7 +110,7 @@ For multi-hour / multi-day greenfield builds (`init` -> `plan/roadmap.md` Slices
 # Single repository (pass --no-git-drift to skip CTX-017 git diff checks)
 node <REPO_CONTEXT_SKILL_DIR>/scripts/validate-context.mjs --repo . --mode active --strict
 
-# Multi-repo workspace audit (JSON)
+# Multi-repo workspace audit (JSON) — also exposed via MCP tool `sdd_validate_context` on `herdr-sdd-mcp`
 node <REPO_CONTEXT_SKILL_DIR>/scripts/validate-context.mjs --workspace . --json
 ```
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import json
+import os
 import re
 import unittest
 from collections.abc import Mapping
@@ -25,7 +26,7 @@ EXPECTED_ORCHESTRATE_REFS: tuple[str, ...] = (
     "safety-hooks-and-worktrees.md",
     "phase-playbooks.md",
 )
-EXPECTED_VERSION = "1.0.0"
+EXPECTED_VERSION = "2.0.0"
 EXPECTED_AUTHOR = "igenexxx"
 EXPECTED_LICENSE = "MIT"
 MAX_SKILL_MD_BYTES = 24_000
@@ -281,6 +282,9 @@ class SkillFrontmatterRepoTests(unittest.TestCase):
             "herdr_hud.__version__": read_python_dunder_version(
                 REPO_ROOT / "skills" / "herdr-hud" / "src" / "herdr_hud" / "__init__.py"
             ),
+            "mcp_server.__version__": read_python_dunder_version(
+                REPO_ROOT / "mcp_server" / "__init__.py"
+            ),
             "skills/repo-context/package.json": json.loads(
                 (SKILLS_DIR / "repo-context" / "package.json").read_text(encoding="utf-8")
             )["version"],
@@ -292,7 +296,7 @@ class SkillFrontmatterRepoTests(unittest.TestCase):
             fm = parse_frontmatter((SKILLS_DIR / skill_name / "SKILL.md").read_text(encoding="utf-8"))
             versions[f"skills/{skill_name}/SKILL.md"] = fm["metadata"]["version"]
 
-        self.assertEqual(len(versions), 12, f"Expected 12 version parity sources, got {sorted(versions)}")
+        self.assertEqual(len(versions), 13, f"Expected 13 version parity sources, got {sorted(versions)}")
         for source, ver in versions.items():
             with self.subTest(source=source):
                 self.assertEqual(ver, EXPECTED_VERSION, f"{source} has version {ver!r}, expected {EXPECTED_VERSION!r}")
@@ -322,6 +326,34 @@ class SkillFrontmatterRepoTests(unittest.TestCase):
                 self.assertGreater(len(ref_path.read_bytes()), 100)
                 self.assertIn(f"references/{ref_name}", skill_text)
 
+    def test_v2_release_readiness_and_mcp_manifests(self) -> None:
+        for asset_rel in ("LICENSE", "assets/icon.svg"):
+            asset_path = REPO_ROOT / asset_rel
+            with self.subTest(asset=asset_rel):
+                self.assertTrue(asset_path.is_file(), f"Missing release asset {asset_rel}")
+                self.assertGreater(len(asset_path.read_bytes()), 0, f"Empty release asset {asset_rel}")
+
+        mcp_cfg_path = REPO_ROOT / "mcp_config.json"
+        self.assertTrue(mcp_cfg_path.is_file(), "Missing root mcp_config.json")
+        mcp_cfg = json.loads(mcp_cfg_path.read_text(encoding="utf-8"))
+        agy_srv = mcp_cfg["mcpServers"]["herdr-sdd"]
+        self.assertEqual(agy_srv["command"], "python3")
+        self.assertEqual(agy_srv["args"], ["${PLUGIN_ROOT}/mcp_server/herdr_sdd_mcp.py"])
+        agy_target = REPO_ROOT / agy_srv["args"][0].replace("${PLUGIN_ROOT}/", "")
+        self.assertTrue(agy_target.is_file(), f"Missing MCP target {agy_target}")
+
+        claude_plugin = json.loads((REPO_ROOT / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
+        claude_srv = claude_plugin["mcpServers"]["herdr-sdd"]
+        self.assertEqual(claude_srv["command"], "python3")
+        self.assertEqual(claude_srv["args"], ["${CLAUDE_PLUGIN_ROOT}/mcp_server/herdr_sdd_mcp.py"])
+        claude_target = REPO_ROOT / claude_srv["args"][0].replace("${CLAUDE_PLUGIN_ROOT}/", "")
+        self.assertTrue(claude_target.is_file(), f"Missing Claude MCP target {claude_target}")
+
+        launcher = REPO_ROOT / "mcp_server" / "herdr-sdd-mcp"
+        self.assertTrue(launcher.is_file(), "Missing mcp_server/herdr-sdd-mcp launcher")
+        self.assertTrue(os.access(launcher, os.X_OK), "mcp_server/herdr-sdd-mcp must be executable")
+        self.assertNotIn(b"\r", launcher.read_bytes(), "mcp_server/herdr-sdd-mcp must use LF endings")
+
 
 class FrontmatterParserAndValidatorEdgeCaseTests(unittest.TestCase):
     def test_parses_folded_and_literal_block_scalars_and_crlf(self) -> None:
@@ -338,7 +370,7 @@ class FrontmatterParserAndValidatorEdgeCaseTests(unittest.TestCase):
             'compatibility: "Python 3.10+ only"\r\n'
             "metadata:\r\n"
             "  author: igenexxx\r\n"
-            '  version: "1.0.0"\r\n'
+            f'  version: "{EXPECTED_VERSION}"\r\n'
             "---\r\n"
             "# Body\r\n"
         )
@@ -356,7 +388,7 @@ class FrontmatterParserAndValidatorEdgeCaseTests(unittest.TestCase):
             'compatibility: "macOS, WSL2, or Linux — Python 3.10+"\n'
             "metadata:\n"
             "  author: igenexxx\n"
-            '  version: "1.0.0"\n'
+            f'  version: "{EXPECTED_VERSION}"\n'
             "---\n"
         )
         fm = parse_frontmatter(doc)
@@ -382,7 +414,7 @@ class FrontmatterParserAndValidatorEdgeCaseTests(unittest.TestCase):
             "description": "Concise description of what and when.",
             "license": "MIT",
             "compatibility": "Requires Node.js 20+.",
-            "metadata": {"author": "igenexxx", "version": "1.0.0"},
+            "metadata": {"author": "igenexxx", "version": EXPECTED_VERSION},
         }
         cases: tuple[tuple[str, dict[str, Any], str], ...] = (
             ("uppercase_name", {**base, "name": "Valid-Skill"}, "valid-skill"),
@@ -396,8 +428,8 @@ class FrontmatterParserAndValidatorEdgeCaseTests(unittest.TestCase):
             ("empty_compatibility", {**base, "compatibility": ""}, "valid-skill"),
             ("compatibility_too_long", {**base, "compatibility": "c" * 501}, "valid-skill"),
             ("missing_metadata", {k: v for k, v in base.items() if k != "metadata"}, "valid-skill"),
-            ("non_string_metadata_value", {**base, "metadata": {"author": "igenexxx", "version": 1.0}}, "valid-skill"),
-            ("wrong_author", {**base, "metadata": {"author": "someone", "version": "1.0.0"}}, "valid-skill"),
+            ("non_string_metadata_value", {**base, "metadata": {"author": "igenexxx", "version": 2.0}}, "valid-skill"),
+            ("wrong_author", {**base, "metadata": {"author": "someone", "version": EXPECTED_VERSION}}, "valid-skill"),
             ("wrong_version", {**base, "metadata": {"author": "igenexxx", "version": "0.9.0"}}, "valid-skill"),
         )
         for label, fm, expected_name in cases:
