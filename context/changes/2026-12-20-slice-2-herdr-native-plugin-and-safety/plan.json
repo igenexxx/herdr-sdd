@@ -1,0 +1,263 @@
+{
+  "schemaVersion": "1.0",
+  "changeSlug": "2026-12-20-slice-2-herdr-native-plugin-and-safety",
+  "tier": "L",
+  "baseBranch": "main",
+  "immutablePaths": [
+    "context/architecture/guardrails-and-nfr.md",
+    "context/changes/2026-12-20-slice-2-herdr-native-plugin-and-safety/README.md",
+    "context/changes/2026-12-20-slice-2-herdr-native-plugin-and-safety/spec.md",
+    "context/changes/2026-12-20-slice-2-herdr-native-plugin-and-safety/gates.md",
+    "context/changes/2026-12-20-slice-2-herdr-native-plugin-and-safety/plan.json"
+  ],
+  "globalVerifyCmds": [
+    "bash -n install.sh",
+    "python3 -m unittest discover -s tests -v",
+    "(cd skills/herdr-hud && PYTHONPATH=src python3 -m unittest discover -s tests -v)",
+    "python3 -m unittest discover -s skills/herdr-orchestrate/tests -v",
+    "node --test skills/repo-context/scripts/validate-context.test.mjs",
+    "node --test skills/interactive-architecture-guide/scripts/validate-guide.test.mjs",
+    "node skills/repo-context/scripts/validate-context.mjs --repo . --mode active --strict"
+  ],
+  "allowTestSkips": false,
+  "allowLintSuppressions": false,
+  "allowTestDeletions": false,
+  "defaultKind": "agy",
+  "units": [
+    {
+      "id": "u01",
+      "title": "Protocol 22 socket transport, event stream & 3-state watchdog diff filter",
+      "role": "dev-back",
+      "mode": "write",
+      "dependsOn": [],
+      "ownedPaths": [
+        "skills/herdr-hud/**"
+      ],
+      "readRoute": [
+        "context/changes/2026-12-20-slice-2-herdr-native-plugin-and-safety/spec.md",
+        "context/discussion/open-questions.md",
+        "context/architecture/guardrails-and-nfr.md",
+        "skills/herdr-hud/src/herdr_hud/herdr_client.py",
+        "skills/herdr-hud/src/herdr_hud/cli.py",
+        "skills/herdr-hud/src/herdr_hud/config.py",
+        "skills/herdr-hud/src/herdr_hud/lifecycle.py",
+        "skills/herdr-hud/src/herdr_hud/runner.py",
+        "skills/herdr-hud/src/herdr_hud/watchdog.py",
+        "skills/herdr-hud/src/herdr_hud/sdd.py",
+        "skills/herdr-hud/config/defaults.json",
+        "skills/herdr-hud/tests/test_watchdog_and_sdd.py"
+      ],
+      "verifyCmds": [
+        "(cd skills/herdr-hud && PYTHONPATH=src python3 -m unittest discover -s tests -v)",
+        "(command -v ruff >/dev/null 2>&1 && ruff check --isolated skills/herdr-hud/src skills/herdr-hud/tests) || uvx ruff check --isolated skills/herdr-hud/src skills/herdr-hud/tests"
+      ],
+      "modelTier": "paired"
+    },
+    {
+      "id": "u02",
+      "title": "Flock events.jsonl, PreToolUse Safety 2.0, worktrees & branch_guard hardening",
+      "role": "dev-back",
+      "mode": "write",
+      "dependsOn": [],
+      "ownedPaths": [
+        "skills/herdr-orchestrate/scripts/**",
+        "skills/herdr-orchestrate/config/**",
+        "skills/herdr-orchestrate/tests/**"
+      ],
+      "readRoute": [
+        "context/changes/2026-12-20-slice-2-herdr-native-plugin-and-safety/spec.md",
+        "context/discussion/open-questions.md",
+        "context/architecture/guardrails-and-nfr.md",
+        "skills/herdr-orchestrate/scripts/orch-guard.py",
+        "skills/herdr-orchestrate/scripts/branch_guard.py",
+        "skills/herdr-orchestrate/scripts/harness_probe.py",
+        "skills/herdr-orchestrate/scripts/model_router.py",
+        "skills/herdr-orchestrate/config/model-routing.json",
+        "skills/herdr-orchestrate/tests/test_orch_guard.py"
+      ],
+      "verifyCmds": [
+        "python3 -m unittest discover -s skills/herdr-orchestrate/tests -v",
+        "(command -v ruff >/dev/null 2>&1 && ruff check --isolated skills/herdr-orchestrate/scripts skills/herdr-orchestrate/tests) || uvx ruff check --isolated skills/herdr-orchestrate/scripts skills/herdr-orchestrate/tests"
+      ],
+      "modelTier": "paired"
+    },
+    {
+      "id": "u03",
+      "title": "Architecture guide parser/SVG hardening & Node engines parity",
+      "role": "dev-front",
+      "mode": "write",
+      "dependsOn": [],
+      "ownedPaths": [
+        "skills/interactive-architecture-guide/**",
+        "skills/repo-context/package.json"
+      ],
+      "readRoute": [
+        "context/changes/2026-12-20-slice-2-herdr-native-plugin-and-safety/spec.md",
+        "context/architecture/guardrails-and-nfr.md",
+        "skills/interactive-architecture-guide/scripts/lib/parser.mjs",
+        "skills/interactive-architecture-guide/scripts/lib/rules.mjs",
+        "skills/interactive-architecture-guide/templates/single-file-starter.html",
+        "skills/interactive-architecture-guide/scripts/validate-guide.test.mjs",
+        "skills/interactive-architecture-guide/package.json",
+        "skills/repo-context/package.json"
+      ],
+      "verifyCmds": [
+        "node --test skills/interactive-architecture-guide/scripts/validate-guide.test.mjs",
+        "node --test skills/repo-context/scripts/validate-context.test.mjs"
+      ],
+      "modelTier": "balanced"
+    },
+    {
+      "id": "u04",
+      "title": "Native herdr-plugin.toml manifest, plugin actions & 24-harness doctor",
+      "role": "dev-infra",
+      "mode": "write",
+      "dependsOn": [],
+      "ownedPaths": [
+        "herdr-plugin.toml",
+        "plugin/**",
+        "tests/test_plugin_and_doctor.py"
+      ],
+      "readRoute": [
+        "context/changes/2026-12-20-slice-2-herdr-native-plugin-and-safety/spec.md",
+        "context/discussion/open-questions.md",
+        "context/architecture/guardrails-and-nfr.md",
+        "skills/herdr-hud/src/herdr_hud/cli.py",
+        "skills/herdr-hud/src/herdr_hud/sdd.py",
+        "skills/herdr-orchestrate/scripts/orch-guard.py",
+        "skills/herdr-orchestrate/scripts/harness_probe.py",
+        "skills/herdr-orchestrate/config/model-routing.json"
+      ],
+      "verifyCmds": [
+        "python3 -m unittest tests/test_plugin_and_doctor.py -v",
+        "(command -v ruff >/dev/null 2>&1 && ruff check --isolated plugin tests/test_plugin_and_doctor.py) || uvx ruff check --isolated plugin tests/test_plugin_and_doctor.py"
+      ],
+      "modelTier": "paired"
+    },
+    {
+      "id": "u05",
+      "title": "Split SKILL.md under 24KB, upgrade install.sh, CI, parity tests & docs",
+      "role": "dev-infra",
+      "mode": "write",
+      "dependsOn": [
+        "u01",
+        "u02",
+        "u03",
+        "u04"
+      ],
+      "ownedPaths": [
+        "skills/herdr-orchestrate/SKILL.md",
+        "skills/herdr-orchestrate/README.md",
+        "skills/herdr-orchestrate/references/**",
+        "install.sh",
+        ".gitattributes",
+        "tests/test_install.py",
+        "tests/test_skill_frontmatter.py",
+        ".github/workflows/ci.yml",
+        "README.md",
+        "docs/herdr-sdd-guide.md"
+      ],
+      "readRoute": [
+        "context/changes/2026-12-20-slice-2-herdr-native-plugin-and-safety/spec.md",
+        "context/changes/2026-12-20-slice-2-herdr-native-plugin-and-safety/gates.md",
+        "skills/herdr-orchestrate/SKILL.md",
+        "skills/herdr-orchestrate/README.md",
+        "install.sh",
+        ".gitattributes",
+        "tests/test_install.py",
+        "tests/test_skill_frontmatter.py",
+        ".github/workflows/ci.yml",
+        "README.md",
+        "docs/herdr-sdd-guide.md"
+      ],
+      "verifyCmds": [
+        "bash -n install.sh",
+        "(command -v shellcheck >/dev/null 2>&1 && shellcheck install.sh) || uvx --from shellcheck-py shellcheck install.sh",
+        "python3 -m unittest discover -s tests -v",
+        "(command -v ruff >/dev/null 2>&1 && ruff check --isolated tests) || uvx ruff check --isolated tests"
+      ],
+      "modelTier": "paired"
+    },
+    {
+      "id": "u06",
+      "title": "QA full matrix & live Gate G2 (socket, plugin, hooks, doctor, agy-skill)",
+      "role": "qa",
+      "mode": "readonly",
+      "dependsOn": [
+        "u05"
+      ],
+      "readRoute": [
+        "context/changes/2026-12-20-slice-2-herdr-native-plugin-and-safety/spec.md",
+        "context/changes/2026-12-20-slice-2-herdr-native-plugin-and-safety/gates.md",
+        "context/changes/2026-12-20-slice-2-herdr-native-plugin-and-safety/plan.json"
+      ],
+      "verifyCmds": [
+        "bash -n install.sh",
+        "(command -v shellcheck >/dev/null 2>&1 && shellcheck install.sh) || uvx --from shellcheck-py shellcheck install.sh",
+        "(command -v ruff >/dev/null 2>&1 && ruff check --isolated plugin skills/herdr-hud/src skills/herdr-hud/tests skills/herdr-orchestrate/scripts skills/herdr-orchestrate/tests tests) || uvx ruff check --isolated plugin skills/herdr-hud/src skills/herdr-hud/tests skills/herdr-orchestrate/scripts skills/herdr-orchestrate/tests tests",
+        "python3 -m unittest discover -s tests -v",
+        "(cd skills/herdr-hud && PYTHONPATH=src python3 -m unittest discover -s tests -v)",
+        "python3 -m unittest discover -s skills/herdr-orchestrate/tests -v",
+        "node --test skills/repo-context/scripts/validate-context.test.mjs",
+        "node --test skills/interactive-architecture-guide/scripts/validate-guide.test.mjs",
+        "node skills/repo-context/scripts/validate-context.mjs --repo . --mode active --strict"
+      ],
+      "requiredGates": [
+        "socket",
+        "plugin",
+        "hooks",
+        "doctor",
+        "agy-skill"
+      ],
+      "modelTier": "balanced"
+    },
+    {
+      "id": "u07",
+      "title": "Adversarial security, architecture, LOC & diff review",
+      "role": "rev",
+      "mode": "readonly",
+      "dependsOn": [
+        "u05"
+      ],
+      "readRoute": [
+        "context/changes/2026-12-20-slice-2-herdr-native-plugin-and-safety/spec.md",
+        "context/changes/2026-12-20-slice-2-herdr-native-plugin-and-safety/gates.md",
+        "context/architecture/guardrails-and-nfr.md",
+        "context/architecture/conventions.md"
+      ],
+      "modelTier": "frontier"
+    },
+    {
+      "id": "u08",
+      "title": "Verify & fold Slice 2 into canonical context and archive change pack",
+      "role": "docs",
+      "mode": "write",
+      "dependsOn": [
+        "u06",
+        "u07"
+      ],
+      "allowImmutableEdits": true,
+      "ownedPaths": [
+        "AGENTS.md",
+        "context/**"
+      ],
+      "readRoute": [
+        "AGENTS.md",
+        "context/index.md",
+        "context/plan/roadmap.md",
+        "context/architecture/architecture.md",
+        "context/architecture/data-contracts.md",
+        "context/architecture/guardrails-and-nfr.md",
+        "context/architecture/conventions.md",
+        "context/discussion/open-questions.md",
+        "context/changes/2026-12-20-slice-2-herdr-native-plugin-and-safety/README.md",
+        "context/changes/2026-12-20-slice-2-herdr-native-plugin-and-safety/spec.md",
+        "context/changes/2026-12-20-slice-2-herdr-native-plugin-and-safety/gates.md"
+      ],
+      "verifyCmds": [
+        "node skills/repo-context/scripts/validate-context.mjs --repo . --mode active --strict"
+      ],
+      "modelTier": "balanced"
+    }
+  ]
+}
