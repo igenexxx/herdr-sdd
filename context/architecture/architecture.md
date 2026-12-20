@@ -31,6 +31,7 @@ code_refs:
   - skills/herdr-hud/src/herdr_hud/otlp_collector.py
   - skills/herdr-hud/src/herdr_hud/otlp_accumulator.py
   - skills/herdr-hud/src/herdr_hud/finops_view.py
+  - skills/herdr-hud/src/herdr_hud/telemetry.py
   - skills/herdr-hud/src/herdr_hud/sdd.py
   - skills/herdr-orchestrate/scripts/orch-guard.py
   - skills/herdr-orchestrate/scripts/branch_guard.py
@@ -54,7 +55,7 @@ code_refs:
   - skills/interactive-architecture-guide/scripts/lib/elk-adapter.mjs
   - skills/interactive-architecture-guide/scripts/lib/path-extractor.mjs
 updated_at: "2026-12-20"
-verified_commit: "1ab5429"
+verified_commit: "258d2a4"
 ---
 
 # System Architecture & Component Topology
@@ -92,8 +93,8 @@ verified_commit: "1ab5429"
                                        v
 +-----------------------------------------------------------------------------+
 | Layer 3: Live HUD, FinOps & Watchdog (skills/herdr-hud/, Python 3.10+)      |
-|   cli.py (--transport, otlp) -> socket_client.py (AF_UNIX) + event_stream   |
-|   otlp_collector.py + otlp_accumulator.py -> finops.json + otel-traces.jsonl|
+|   cli.py (--transport, otlp, otlp-env) -> socket_client + event_stream      |
+|   otlp_collector + otlp_accumulator + telemetry -> finops.json + otlp.json  |
 |   lifecycle.py -> sidebar.py | runner.py -> pulse + canvas + sdd (@machine) |
 |   watchdog.py + watchdog_filters.py (3-state diff, budget & 429 failover)   |
 +--------------------------------------+--------------------------------------+
@@ -126,8 +127,8 @@ verified_commit: "1ab5429"
    `orch-guard.py init-worktree` writes `0o700` unit policies outside the worktree (resolving `.jj/repo` pointers on Jujutsu workspaces), installs dialect-specific `PreToolUse` hooks (`agy`, `claude`, `copilot`) routed to `pre_tool_guard.py` + `shell_guard.py` (guarding both `.git` and `.jj` control planes and commands), excludes generated hooks in `.git/info/exclude` and `.jj/repo/config.toml`, probes `bwrap`/`sandbox-exec` functionally, and records `worktree.init`; Refinery `branch_guard.py` + `VcsAdapter` enforce the second deterministic gate (`PLAN_NOT_FOUND`, `UNKNOWN_UNIT`, `DIRTY_WORKTREE`, `READONLY_UNIT_MODIFIED`, `SYMLINK_ESCAPE`).
 3. **Concurrency-Safe Orchestration State & `429` Failover (Implemented — Slices 2–3):**
    `event_log.py` guards `.orchestrator/events.jsonl` and atomic `state.json` materialization (`tempfile` + `os.replace`) with advisory `fcntl.flock` on `.orchestrator/.state.lock` across `hydrate`, `resolve-models`, `handoff`, `record-event`, and `rebuild-state`. On worker `429` hits, `watchdog.py` persists `quota_failover` (retrying wakeup if Lead is busy), and `failover_router.py` persists cumulative `blockedKinds[]`, switches queued units across `fallbackKinds[]`, and emits `unit.failover`.
-4. **Zero-Dep OTLP FinOps Loop (Implemented — Slice 3):**
-   `herdr-hud otlp` (`otlp_collector.py` + `otlp_accumulator.py`) binds `127.0.0.1:0` -> workers receive `build_otlp_env(endpoint, unit_id)` -> collector aggregates `/v1/metrics` & `/v1/traces` into single-writer `<session_dir>/finops.json` and PII-redacted `0o600` `<session_dir>/otel-traces.jsonl` -> `finops_view.py` renders `⚠ BUDGET` / `↻ FAILOVER` badges while `watchdog.py` pauses new waves on `budgetUsd` breach (resumable via `budget_override_usd`).
+4. **Zero-Dep OTLP FinOps Loop (Implemented — Slice 3+):**
+   `herdr-hud start` auto-starts an embedded `127.0.0.1:0` `OtlpCollectorServer` inside `HudRunner` (`--no-otlp` opt-out; standalone `herdr-hud otlp` for `sidebar-only`), writing `<session_dir>/otlp.json` -> workers inherit unified OTLP env vars via `herdr-hud otlp-env --unit <uid> --slice <slug> --format shell` -> collector aggregates `/v1/metrics` & `/v1/traces` across Claude/Gemini/Codex/GenAI into single-writer `<session_dir>/finops.json` (`total_tokens`, `by_unit`, `by_slice`) and PII-redacted `0o600` `<session_dir>/otel-traces.jsonl` -> `telemetry.py` & `finops_view.py` render aggregated session/slice/unit tokens, frozen completed timers, and `⚠ BUDGET` / `↻ FAILOVER` badges while `watchdog.py` pauses new waves on `budgetUsd` breach (resumable via `budget_override_usd`).
 5. **Thin Local MCP Platform & Visual 2.0 Pipeline (Implemented — Slice 4):**
    `mcp_server/herdr-sdd-mcp` wraps existing CLI validators/guards and read-only HUD/guide artifacts over stdio or `127.0.0.1` Streamable HTTP, managing durable async tasks (`TaskManager`), §7 human approvals (`sdd_request_approval` Elicitation), and offline `ui://` MCP Apps (`ui_hud.py`, `ui_guide.py`). `layout-guide.mjs` compiles D2/LikeC4/JSON models through `layout-engine.mjs` (`builtin`) or optional `elk-adapter.mjs` (recursive container + true LCA edge translation) into single-file offline HTML validated by `validate-guide.mjs --strict`.
 

@@ -33,7 +33,7 @@ code_refs:
   - skills/interactive-architecture-guide/config/validator-rules.json
   - skills/interactive-architecture-guide/scripts/lib/model-parsers.mjs
 updated_at: "2026-12-20"
-verified_commit: "1ab5429"
+verified_commit: "258d2a4"
 ---
 
 # Data Contracts, Schemas & Wire Formats

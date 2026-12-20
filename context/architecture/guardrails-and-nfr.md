@@ -33,7 +33,7 @@ code_refs:
   - skills/interactive-architecture-guide/scripts/lib/layout-engine.mjs
   - plugin/herdr_sdd_plugin.py
 updated_at: "2026-12-20"
-verified_commit: "1ab5429"
+verified_commit: "258d2a4"
 ---
 
 # Production Guardrails & FinOps NFRs

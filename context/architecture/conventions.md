@@ -28,7 +28,7 @@ code_refs:
   - tests/test_plugin_and_doctor.py
   - tests/test_mcp_server.py
 updated_at: "2026-12-20"
-verified_commit: "1ab5429"
+verified_commit: "258d2a4"
 ---
 
 # Repository Conventions, Testing & Packaging
