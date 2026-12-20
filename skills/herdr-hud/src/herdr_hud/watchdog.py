@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import os
-import re
 import signal
 import subprocess
 import time
@@ -14,27 +13,23 @@ from pathlib import Path
 from typing import Any
 
 from .config import AppConfig
+from .event_stream import HerdrEventStream
 from .herdr_client import HerdrCommandError, HerdrPort
 from .herdr_insights import parse_pane_detection
 from .pulse import related_workspace_ids
+from .socket_client import AdaptiveHerdrClient, SocketHerdrClient
 from .state import read_json_file, write_json_atomic
+from .watchdog_filters import (
+    _match_quota_hit,
+    _parse_quota_cooldown_sec,
+    _tail_from_hit,
+)
 
 TERMINAL_UNIT_STATUSES = frozenset({"merged", "done", "skipped", "failed"})
 WAKEABLE_LEAD_STATUSES = frozenset({"idle", "done"})
-_MIN_QUOTA_COOLDOWN_SEC = 30
 _DETECTION_ERRORS = (
     HerdrCommandError, OSError, RuntimeError, subprocess.SubprocessError,
     ValueError, TypeError, AttributeError, LookupError,
-)
-_RETRY_IN_RE = re.compile(
-    r"\bretry\s+in\s+(?:(?P<h>\d+)\s*(?:hours?|hrs?|h)(?![a-z]))?\s*"
-    r"(?:(?P<m>\d+)\s*(?:minutes?|mins?|m)(?![a-z]))?\s*"
-    r"(?:(?P<s>\d+)\s*(?:seconds?|secs?|s)(?![a-z]))?",
-    re.IGNORECASE,
-)
-_RETRY_AFTER_RE = re.compile(
-    r"\bretry-after\s*(?:[:=]\s*|\s+)(\d+)\s*(?:seconds?|secs?|s)?(?![a-z])",
-    re.IGNORECASE,
 )
 
 
@@ -82,39 +77,6 @@ def lead_is_wakeable(snapshot: Mapping[str, Any], lead_pane_id: str, herdr: Herd
     return int(det.get("bg_shells", 0)) == 0 and int(det.get("subagent_count", 0)) == 0
 
 
-def _non_diff_lines(text: str) -> list[str]:
-    return [s for line in text.splitlines() if (s := line.lstrip()) and s[0] not in ("+", "-")]
-
-
-def _match_quota_hit(text: str, patterns: tuple[str, ...]) -> str:
-    lowered = tuple(pat.lower() for pat in patterns)
-    for line in reversed(_non_diff_lines(text)):
-        low = line.lower()
-        if any(pat in low for pat in lowered):
-            return line[:160]
-    return ""
-
-
-def _tail_from_hit(tail: str, hit: str) -> str:
-    lines = _non_diff_lines(tail)
-    for idx in range(len(lines) - 1, -1, -1):
-        if lines[idx][:160] == hit:
-            return "\n".join(lines[idx:])
-    return hit
-
-
-def _parse_quota_cooldown_sec(text: str, *, default_sec: int, max_sec: int) -> int:
-    """Parse relative retry duration from error text, clamped to [30, max_sec]."""
-    if m := _RETRY_AFTER_RE.search(text):
-        return max(_MIN_QUOTA_COOLDOWN_SEC, min(int(m.group(1)), max_sec))
-    for m in _RETRY_IN_RE.finditer(text):
-        h, mins, s = m.group("h"), m.group("m"), m.group("s")
-        if h is not None or mins is not None or s is not None:
-            total = int(h or 0) * 3600 + int(mins or 0) * 60 + int(s or 0)
-            return max(_MIN_QUOTA_COOLDOWN_SEC, min(total, max_sec))
-    return default_sec
-
-
 def _pane_revision(snapshot: Mapping[str, Any], pane_id: str) -> int:
     for pane in snapshot.get("panes", []):
         if isinstance(pane, Mapping) and str(pane.get("pane_id", "")) == pane_id:
@@ -139,6 +101,7 @@ class MarathonWatchdog:
         interval_sec: float | None = None, clock: Callable[[], float] = time.time,
         sleep_fn: Callable[[float], None] = time.sleep,
         git_fingerprint_fn: Callable[[str], str] = default_git_fingerprint,
+        event_stream: HerdrEventStream | None = None,
     ) -> None:
         self._cfg = cfg
         self._herdr = herdr
@@ -147,6 +110,8 @@ class MarathonWatchdog:
         self._clock = clock
         self._sleep = sleep_fn
         self._git_fp = git_fingerprint_fn
+        self._events = event_stream
+        self._hud_pane_id = ""
         self._stop = False
         self._unit_progress: dict[str, UnitProgress] = {}
         self._seen_quota_sigs: set[str] = set()
@@ -282,6 +247,7 @@ class MarathonWatchdog:
         project_dir = str(session.get("project_dir") or os.getcwd())
         lead_pane_id = str(session.get("lead_pane_id", ""))
         workspace_id = str(session.get("workspace_id", ""))
+        self._hud_pane_id = str(session.get("hud_pane_id", ""))
         orch_state = read_json_file(Path(project_dir) / ".orchestrator" / "state.json")
 
         if _all_units_terminal(orch_state):
@@ -327,6 +293,19 @@ class MarathonWatchdog:
         self._save_watchdog_state(hud_state, {"status": "watching", "updated_at": now})
         return {"done": False, "action": "watching"}
 
+    def _wait_interval(self, stream: HerdrEventStream | None) -> None:
+        if stream is None:
+            self._sleep(self._interval)
+            return
+        deadline = self._clock() + self._interval
+        while not self._stop:
+            remaining = deadline - self._clock()
+            if remaining <= 0:
+                break
+            self._sleep(min(0.25, remaining))
+            if not self._stop and stream.drain_wakeup(ignore_pane_id=self._hud_pane_id):
+                break
+
     def run_forever(self, *, once: bool = False) -> int:
         """Run watchdog loop until delivery completes or interrupted."""
         def _stop_handler(_signum: int, _frame: Any) -> None:
@@ -334,9 +313,18 @@ class MarathonWatchdog:
 
         signal.signal(signal.SIGINT, _stop_handler)
         signal.signal(signal.SIGTERM, _stop_handler)
-        while not self._stop:
-            res = self.step()
-            if once or res.get("done"):
-                return 0
-            self._sleep(self._interval)
+        owned_stream: HerdrEventStream | None = None
+        stream = self._events
+        if not once and stream is None and isinstance(self._herdr, (SocketHerdrClient, AdaptiveHerdrClient)):
+            owned_stream = HerdrEventStream(socket_path=self._herdr.socket_path)
+            stream = owned_stream
+        try:
+            while not self._stop:
+                res = self.step()
+                if once or res.get("done"):
+                    return 0
+                self._wait_interval(stream)
+        finally:
+            if owned_stream is not None:
+                owned_stream.close()
         return 0

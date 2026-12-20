@@ -12,10 +12,11 @@ from typing import Any
 
 from . import __version__
 from .config import AppConfig, HudConfigurationError, load_config
-from .herdr_client import HerdrCommandError, SubprocessHerdrClient
+from .herdr_client import HerdrCommandError
 from .lifecycle import HudEnvironmentError, HudLifecycleService, read_caller_context
 from .runner import HudRunner
 from .sidebar import apply_sidebar_config
+from .socket_client import create_herdr_client
 from .state import resolve_session_dir
 from .watchdog import MarathonWatchdog
 
@@ -36,6 +37,12 @@ def _build_parser() -> argparse.ArgumentParser:
         description="Generative Top Horizontal HUD + Native Sidebar metadata for Herdr.",
     )
     parser.add_argument("--version", action="version", version=f"herdr-hud {__version__}")
+    parser.add_argument(
+        "--transport",
+        choices=("auto", "socket", "subprocess"),
+        default=None,
+        help="Herdr IPC transport mode (default: $HERDR_HUD_TRANSPORT or auto).",
+    )
     sub = parser.add_subparsers(dest="command", required=True)
 
     p_start = sub.add_parser("start", help="Start (or reuse) adaptive Top HUD + Sidebar session.")
@@ -138,7 +145,7 @@ def _cmd_stop(args: argparse.Namespace, cfg: AppConfig, service: HudLifecycleSer
 
 
 def _cmd_run(args: argparse.Namespace, cfg: AppConfig, _service: HudLifecycleService) -> int:
-    herdr = SubprocessHerdrClient(cfg.herdr)
+    herdr = create_herdr_client(cfg.herdr, transport=getattr(args, "transport", None))
     runner = HudRunner(
         cfg=cfg,
         herdr=herdr,
@@ -162,7 +169,7 @@ def _cmd_watch(args: argparse.Namespace, cfg: AppConfig, _service: HudLifecycleS
         lead_pane_id=caller.pane_id,
         explicit_dir=args.session_dir,
     )
-    herdr = SubprocessHerdrClient(cfg.herdr)
+    herdr = create_herdr_client(cfg.herdr, transport=getattr(args, "transport", None))
     dog = MarathonWatchdog(cfg=cfg, herdr=herdr, session_dir=session_dir, interval_sec=args.interval)
     return dog.run_forever(once=args.once)
 
@@ -182,8 +189,10 @@ def main(argv: Sequence[str] | None = None, *, executable_path: Path | None = No
     parser = _build_parser()
     args = parser.parse_args(argv)
     try:
+        if args.transport:
+            os.environ["HERDR_HUD_TRANSPORT"] = args.transport
         cfg = load_config()
-        herdr = SubprocessHerdrClient(cfg.herdr)
+        herdr = create_herdr_client(cfg.herdr, transport=args.transport)
         exe = executable_path or Path(sys.argv[0]).resolve()
         service = HudLifecycleService(cfg=cfg, herdr=herdr, executable_path=exe)
         return _HANDLERS[args.command](args, cfg, service)

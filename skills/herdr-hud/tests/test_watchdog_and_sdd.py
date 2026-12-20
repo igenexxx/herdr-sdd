@@ -13,8 +13,14 @@ from typing import Any
 from herdr_hud.ansi import strip_ansi
 from herdr_hud.config import HudConfigurationError, default_config_path, load_config
 from herdr_hud.herdr_client import HerdrCommandError, PaneRect
-from herdr_hud.sdd import _format_unit_row, _short_model, render_sdd_dashboard
+from herdr_hud.sdd import (
+    _format_unit_row,
+    _render_gate_pills,
+    _short_model,
+    render_sdd_dashboard,
+)
 from herdr_hud.watchdog import MarathonWatchdog, lead_is_wakeable
+from herdr_hud.watchdog_filters import filter_non_diff_lines
 
 
 class FakeWatchHerdr:
@@ -595,6 +601,138 @@ class SddAndWatchdogTest(unittest.TestCase):
                 self.assertEqual(res["action"], "quota_cooldown")
                 saved = json.loads((session_dir / "state.json").read_text(encoding="utf-8"))
                 self.assertEqual(saved["watchdog"]["resume_at"], 7000.0 + expected_sec)
+
+    def test_filter_non_diff_lines_3_state_matrix_and_bulleted_errors(self) -> None:
+        cases = (
+            (
+                "bulleted_quota_outside_diff",
+                "- Error: HTTP 429 Too Many Requests\n  - retry-after: 90\n",
+                ["- Error: HTTP 429 Too Many Requests", "- retry-after: 90"],
+            ),
+            (
+                "counted_hunk_with_blank_context_then_bulleted_error",
+                (
+                    "diff --git a/cfg.json b/cfg.json\n"
+                    "index 111..222 100644\n"
+                    "--- a/cfg.json\n"
+                    "+++ b/cfg.json\n"
+                    "@@ -10,4 +10,5 @@\n"
+                    " context line 1\n"
+                    "\n"
+                    '- "status: 429",\n'
+                    '+ "credit balance",\n'
+                    '+ "resource_exhausted",\n'
+                    " context line 2\n"
+                    "- Error: HTTP 429 Too Many Requests\n"
+                ),
+                ["- Error: HTTP 429 Too Many Requests"],
+            ),
+            (
+                "counted_hunk_zero_old_count_addition_only",
+                (
+                    "diff --git a/new.py b/new.py\n"
+                    "new file mode 100644\n"
+                    "--- /dev/null\n"
+                    "+++ b/new.py\n"
+                    "@@ -0,0 +1,2 @@\n"
+                    "+credit balance\n"
+                    "+status: 429\n"
+                    "- Error: HTTP 429\n"
+                ),
+                ["- Error: HTTP 429"],
+            ),
+            (
+                "counted_hunk_omitted_counts_and_no_newline_marker",
+                (
+                    "@@ -5 +5 @@\n"
+                    "-rate limit\n"
+                    "\\ No newline at end of file\n"
+                    "+ok\n"
+                    "\\ No newline at end of file\n"
+                    "- Error: insufficient_quota\n"
+                ),
+                ["- Error: insufficient_quota"],
+            ),
+            (
+                "uncounted_headerless_diff_exits_on_blank_and_prompt",
+                (
+                    "--- a/a.json\n"
+                    "+++ b/a.json\n"
+                    '  + "status: 429"\n'
+                    '  - "credit balance"\n'
+                    "\n"
+                    "- Error: HTTP 429\n"
+                    "--- a/b.json\n"
+                    "+++ b/b.json\n"
+                    '+ "rate limit"\n'
+                    "❯ pytest\n"
+                    "- Error: resource_exhausted\n"
+                ),
+                ["- Error: HTTP 429", "❯ pytest", "- Error: resource_exhausted"],
+            ),
+            (
+                "rename_only_and_binary_headers_do_not_swallow_following_error",
+                (
+                    "diff --git a/old.png b/new.png\n"
+                    "similarity index 100%\n"
+                    "rename from old.png\n"
+                    "rename to new.png\n"
+                    "- Error: HTTP 429\n"
+                ),
+                ["- Error: HTTP 429"],
+            ),
+            (
+                "truncated_counted_hunk_interrupted_by_non_diff_error",
+                (
+                    "@@ -1,5 +1,5 @@\n"
+                    '- "status: 429"\n'
+                    "Error: credit balance exhausted\n"
+                ),
+                ["Error: credit balance exhausted"],
+            ),
+        )
+        for name, raw, expected in cases:
+            with self.subTest(case=name):
+                self.assertEqual(filter_non_diff_lines(raw), expected)
+
+        # End-to-end watchdog verifies bulleted "- Error: HTTP 429" triggers quota_cooldown
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            session_dir = self._setup_watchdog_env(root, [{"id": "u01", "status": "running", "paneId": "w9:p2"}])
+            fake = FakeWatchHerdr()
+            fake.pane_tails["w9:p2"] = (
+                "@@ -1,2 +1,2 @@\n"
+                " keep\n"
+                '- "credit balance"\n'
+                '+ "ok"\n'
+                "- Error: HTTP 429 Too Many Requests\n"
+            )
+            now = [8000.0]
+            dog = self._make_watchdog(fake, session_dir, now)
+            res = dog.step()
+            self.assertEqual(res["action"], "quota_cooldown")
+
+    def test_sdd_gate_pills_strip_gate_number_prefix(self) -> None:
+        unit_stages = {
+            "status": "running",
+            "stageStates": {
+                "G2-socket": "pass",
+                "G2-plugin": "running",
+                "G2-hooks": "fail",
+                "G10-e2e": "pending",
+                "qa": "pass",
+            },
+        }
+        rendered_stages = strip_ansi(_render_gate_pills(unit_stages))
+        self.assertEqual(rendered_stages, "SOC✓ PLU⠋ HOO✗ E2E○ QA✓")
+        self.assertNotIn("G2-", rendered_stages)
+
+        unit_required = {
+            "status": "pending",
+            "requiredGates": ["G2-socket", "G2-plugin", "G2-hooks", "G2-"],
+        }
+        rendered_req = strip_ansi(_render_gate_pills(unit_required))
+        self.assertEqual(rendered_req, "SOC○ PLU○ HOO○ G2-○")
 
 
 if __name__ == "__main__":

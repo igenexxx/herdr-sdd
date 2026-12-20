@@ -18,6 +18,7 @@ from typing import Any, TextIO
 from .ansi import RESET, fit_lines_to_viewport
 from .canvas import CanvasContext, is_full_frame_renderer, render_canvas
 from .config import AppConfig
+from .event_stream import HerdrEventStream
 from .herdr_client import HerdrCommandError, HerdrPort
 from .herdr_insights import (
     empty_detection,
@@ -36,6 +37,7 @@ from .pulse import (
     select_utility_candidates,
 )
 from .sidebar import sync_sidebar_metadata
+from .socket_client import AdaptiveHerdrClient, SocketHerdrClient
 from .state import read_json_file, write_json_atomic
 
 ALT_SCREEN_ENTER = "\x1b[?1049h\x1b[?25l\x1b[?7l"
@@ -87,6 +89,7 @@ class HudRunner:
         interval_sec: float | None = None, out: TextIO | None = None,
         clock: Callable[[], float] = time.time,
         size_fn: Callable[[], tuple[int, int]] | None = None,
+        event_stream: HerdrEventStream | None = None,
     ) -> None:
         self._cfg = cfg
         self._herdr = herdr
@@ -95,6 +98,8 @@ class HudRunner:
         self._out = out or sys.stdout
         self._clock = clock
         self._size_fn = size_fn or self._terminal_size
+        self._events = event_stream
+        self._hud_pane_id = ""
         self._tracker = StatusClockTracker()
         self._stop = False
         self._dirty = True
@@ -160,6 +165,7 @@ class HudRunner:
         tab_id = str(session.get("tab_id") or os.environ.get("HERDR_TAB_ID", ""))
         lead_pane_id = str(session.get("lead_pane_id", ""))
         hud_pane_id = str(session.get("hud_pane_id") or os.environ.get("HERDR_PANE_ID", ""))
+        self._hud_pane_id = hud_pane_id
         project_dir = str(session.get("project_dir") or os.getcwd())
         sdd_enabled = bool(session.get("sdd_enabled", False))
         plan_path = str(session.get("plan_path", ""))
@@ -259,16 +265,22 @@ class HudRunner:
             signal.signal(signal.SIGWINCH, _handle_winch)
 
     def _wait_for_next_tick(self, stdin_fd: int | None) -> None:
-        deadline = self._clock() + self._interval
+        start = self._clock()
+        deadline, debounce_until = start + self._interval, start + 0.25
         while not self._stop and not self._dirty:
-            remaining = deadline - self._clock()
+            now = self._clock()
+            remaining = deadline - now
             if remaining <= 0:
                 break
+            if self._events is not None and now >= debounce_until and self._events.drain_wakeup(ignore_pane_id=self._hud_pane_id):
+                self._dirty = True
+                break
+            wait_sec = min(0.1, remaining)
             if stdin_fd is None:
-                time.sleep(min(0.1, remaining))
+                time.sleep(wait_sec)
                 continue
             try:
-                ready, _, _ = select.select([stdin_fd], [], [], min(0.1, remaining))
+                ready, _, _ = select.select([stdin_fd], [], [], wait_sec)
             except (InterruptedError, OSError, ValueError):
                 continue
             if ready:
@@ -307,6 +319,10 @@ class HudRunner:
         stdin_fd = sys.stdin.fileno() if is_tty else None
         old_term = termios.tcgetattr(stdin_fd) if stdin_fd is not None else None
 
+        owned_events: HerdrEventStream | None = None
+        if self._events is None and isinstance(self._herdr, (SocketHerdrClient, AdaptiveHerdrClient)):
+            owned_events = HerdrEventStream(socket_path=self._herdr.socket_path)
+            self._events = owned_events
         try:
             if stdin_fd is not None:
                 tty.setcbreak(stdin_fd)
@@ -322,6 +338,9 @@ class HudRunner:
                 tick += 1
                 self._wait_for_next_tick(stdin_fd)
         finally:
+            if owned_events is not None:
+                owned_events.close()
+                self._events = None
             if stdin_fd is not None and old_term is not None:
                 termios.tcsetattr(stdin_fd, termios.TCSADRAIN, old_term)
             self._out.write(ALT_SCREEN_LEAVE)

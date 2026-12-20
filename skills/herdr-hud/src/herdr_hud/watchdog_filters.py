@@ -1,0 +1,137 @@
+"""3-state unified diff filter and quota/retry matchers for MarathonWatchdog."""
+
+from __future__ import annotations
+
+import re
+
+_MIN_QUOTA_COOLDOWN_SEC = 30
+_RETRY_IN_RE = re.compile(
+    r"\bretry\s+in\s+(?:(?P<h>\d+)\s*(?:hours?|hrs?|h)(?![a-z]))?\s*"
+    r"(?:(?P<m>\d+)\s*(?:minutes?|mins?|m)(?![a-z]))?\s*"
+    r"(?:(?P<s>\d+)\s*(?:seconds?|secs?|s)(?![a-z]))?",
+    re.IGNORECASE,
+)
+_RETRY_AFTER_RE = re.compile(
+    r"\bretry-after\s*(?:[:=]\s*|\s+)(\d+)\s*(?:seconds?|secs?|s)?(?![a-z])",
+    re.IGNORECASE,
+)
+
+_DIFF_HEADER_START_RE = re.compile(r"^\s*(?:diff --git |---\s+(?:a/|/dev/null))")
+_DIFF_HEADER_CONT_RE = re.compile(
+    r"^\s*(?:index |new file|deleted file|old mode|new mode|similarity |dissimilarity |rename |copy |Binary files )"
+)
+_DIFF_PLUS_HEADER_RE = re.compile(r"^\s*\+\+\+\s+(?:b/|/dev/null)")
+_HUNK_HEADER_RE = re.compile(r"^\s*@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
+_SHELL_PROMPT_RE = re.compile(r"^\s*[$❯>#](?:\s|$)")
+
+_OUTSIDE = 0
+_HEADER = 1
+_HUNK_UNCOUNTED = 2
+_HUNK_COUNTED = 3
+
+
+def _parse_hunk_counts(match: re.Match[str]) -> tuple[int, int]:
+    old_cnt = int(match.group(2)) if match.group(2) is not None else 1
+    new_cnt = int(match.group(4)) if match.group(4) is not None else 1
+    return old_cnt, new_cnt
+
+
+def _step_counted_hunk(line: str, stripped: str, rem_old: int, rem_new: int) -> tuple[bool, int, int]:
+    """Consume one counted-hunk line; return (consumed, new_rem_old, new_rem_new)."""
+    if not stripped:
+        if rem_old > 0 and rem_new > 0:
+            return True, rem_old - 1, rem_new - 1
+        return False, 0, 0
+    if stripped.startswith("\\ "):
+        return True, rem_old, rem_new
+    if stripped[0] == "-" and rem_old > 0:
+        return True, rem_old - 1, rem_new
+    if stripped[0] == "+" and rem_new > 0:
+        return True, rem_old, rem_new - 1
+    if line[0] in (" ", "\t") and rem_old > 0 and rem_new > 0:
+        return True, rem_old - 1, rem_new - 1
+    return False, 0, 0
+
+
+def _try_enter_diff(line: str) -> tuple[int, int, int] | None:
+    if _DIFF_HEADER_START_RE.match(line):
+        return _HEADER, 0, 0
+    if _DIFF_PLUS_HEADER_RE.match(line):
+        return _HUNK_UNCOUNTED, 0, 0
+    if m := _HUNK_HEADER_RE.match(line):
+        rem_old, rem_new = _parse_hunk_counts(m)
+        return (_HUNK_COUNTED if (rem_old > 0 or rem_new > 0) else _OUTSIDE), rem_old, rem_new
+    return None
+
+
+def filter_non_diff_lines(text: str) -> list[str]:
+    """Return non-empty stripped lines outside unified diffs while preserving bulleted errors."""
+    out: list[str] = []
+    state = _OUTSIDE
+    rem_old = 0
+    rem_new = 0
+
+    for line in text.splitlines():
+        stripped = line.lstrip()
+        if state == _HUNK_COUNTED:
+            consumed, rem_old, rem_new = _step_counted_hunk(line, stripped, rem_old, rem_new)
+            if consumed:
+                continue
+            state = _OUTSIDE
+        elif state == _HUNK_UNCOUNTED:
+            if not stripped:
+                state = _OUTSIDE
+                continue
+            if entered := _try_enter_diff(line):
+                state, rem_old, rem_new = entered
+                continue
+            if _SHELL_PROMPT_RE.match(line):
+                state = _OUTSIDE
+            elif stripped.startswith("\\ ") or stripped[0] in ("+", "-") or line[0] in (" ", "\t"):
+                continue
+            else:
+                state = _OUTSIDE
+        elif state == _HEADER:
+            if _DIFF_HEADER_CONT_RE.match(line):
+                continue
+            if entered := _try_enter_diff(line):
+                state, rem_old, rem_new = entered
+                continue
+            state = _OUTSIDE
+
+        if not stripped:
+            continue
+        if entered := _try_enter_diff(line):
+            state, rem_old, rem_new = entered
+            continue
+        out.append(stripped)
+    return out
+
+
+def _match_quota_hit(text: str, patterns: tuple[str, ...]) -> str:
+    lowered = tuple(pat.lower() for pat in patterns)
+    for line in reversed(filter_non_diff_lines(text)):
+        low = line.lower()
+        if any(pat in low for pat in lowered):
+            return line[:160]
+    return ""
+
+
+def _tail_from_hit(tail: str, hit: str) -> str:
+    lines = filter_non_diff_lines(tail)
+    for idx in range(len(lines) - 1, -1, -1):
+        if lines[idx][:160] == hit:
+            return "\n".join(lines[idx:])
+    return hit
+
+
+def _parse_quota_cooldown_sec(text: str, *, default_sec: int, max_sec: int) -> int:
+    """Parse relative retry duration from error text, clamped to [30, max_sec]."""
+    if m := _RETRY_AFTER_RE.search(text):
+        return max(_MIN_QUOTA_COOLDOWN_SEC, min(int(m.group(1)), max_sec))
+    for m in _RETRY_IN_RE.finditer(text):
+        h, mins, s = m.group("h"), m.group("m"), m.group("s")
+        if h is not None or mins is not None or s is not None:
+            total = int(h or 0) * 3600 + int(mins or 0) * 60 + int(s or 0)
+            return max(_MIN_QUOTA_COOLDOWN_SEC, min(total, max_sec))
+    return default_sec

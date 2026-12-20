@@ -58,6 +58,7 @@ _DIFF_INS_RE = re.compile(r"(\d+)\s+insertion")
 _DIFF_DEL_RE = re.compile(r"(\d+)\s+deletion")
 _MODEL_DATE_RE = re.compile(r"-\d{8}$")
 _MODEL_VENDOR_RE = re.compile(r"^(?:claude|gemini)-", re.IGNORECASE)
+_GATE_PREFIX_RE = re.compile(r"^G\d+-", re.IGNORECASE)
 
 
 def discover_active_plan(project_dir: Path) -> Mapping[str, Any]:
@@ -167,10 +168,7 @@ def _short_worktree_diff(worktree: str) -> str:
     try:
         proc = subprocess.run(
             ["git", "-C", worktree, "diff", "--shortstat"],
-            capture_output=True,
-            text=True,
-            timeout=0.2,
-            check=False,
+            capture_output=True, text=True, timeout=0.2, check=False,
         )
     except (subprocess.TimeoutExpired, OSError):
         return ""
@@ -222,12 +220,17 @@ def _render_progress_blocks(units: list[dict[str, Any]]) -> str:
     return f"{blocks} {style(f'{done_cnt}/{len(units)} ({pct}%)', fg='green' if done_cnt == len(units) else 'white')}"
 
 
+def _gate_label(name: Any) -> str:
+    raw = str(name)
+    return (_GATE_PREFIX_RE.sub("", raw) or raw)[:3].upper()
+
+
 def _render_gate_pills(unit: Mapping[str, Any]) -> str:
     status = str(unit.get("status", "pending"))
     stage_states = unit.get("stageStates") if isinstance(unit.get("stageStates"), Mapping) else {}
     if stage_states:
         pills = [
-            style(f"{str(name)[:3].upper()}{glyph}", fg=fg)
+            style(f"{_gate_label(name)}{glyph}", fg=fg)
             for name, st in list(stage_states.items())[:5]
             for glyph, fg in [_GATE_GLYPH.get(str(st), ("○", "gray"))]
         ]
@@ -238,7 +241,7 @@ def _render_gate_pills(unit: Mapping[str, Any]) -> str:
         return style("stale", fg="gray")
     req_gates = unit.get("requiredGates") if isinstance(unit.get("requiredGates"), list) else []
     if req_gates:
-        return " ".join(style(f"{str(g)[:3].upper()}○", fg="gray") for g in req_gates[:4])
+        return " ".join(style(f"{_gate_label(g)}○", fg="gray") for g in req_gates[:4])
     stage = str(unit.get("currentStage") or status or "pending")
     _, fg = _UNIT_STATUS_STYLE.get(status, ("○", "gray"))
     return style(stage, fg=fg)
