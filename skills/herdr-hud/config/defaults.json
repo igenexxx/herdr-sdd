@@ -33,6 +33,7 @@
     "poll_interval_sec": 15.0,
     "stall_timeout_sec": 1500,
     "quota_cooldown_sec": 1800,
+    "max_quota_cooldown_sec": 21600,
     "wake_cooldown_sec": 180,
     "pane_tail_lines": 30,
     "quota_patterns": [
@@ -42,7 +43,17 @@
       "usage limit",
       "too many requests",
       "http 429",
-      "overloaded_error"
+      "overloaded_error",
+      "resource_exhausted",
+      "5-hour limit",
+      "retry-after",
+      "hit your limit",
+      "status: 429"
+    ],
+    "billing_patterns": [
+      "credit balance",
+      "insufficient_quota",
+      "billing hard limit"
     ]
   },
   "sdd": {

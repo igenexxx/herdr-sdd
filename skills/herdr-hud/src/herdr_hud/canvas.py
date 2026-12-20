@@ -5,11 +5,18 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Mapping, Sequence
+from typing import Any
 
-from .ansi import auto_progress_bar, format_progress_bar, join_badges, render_view_tabs, style
+from .ansi import (
+    auto_progress_bar,
+    format_progress_bar,
+    join_badges,
+    render_view_tabs,
+    style,
+)
 from .pulse import SPINNER_FRAMES, WorkerBadgeData, format_duration
 from .sdd import render_sdd_dashboard
 

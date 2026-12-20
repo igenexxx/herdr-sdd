@@ -10,18 +10,30 @@ import sys
 import termios
 import time
 import tty
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict
 from pathlib import Path
-from typing import Any, Callable, Mapping, Sequence, TextIO
+from typing import Any, TextIO
 
 from .ansi import RESET, fit_lines_to_viewport
 from .canvas import CanvasContext, is_full_frame_renderer, render_canvas
 from .config import AppConfig
 from .herdr_client import HerdrCommandError, HerdrPort
-from .herdr_insights import empty_detection, extract_workspace_tabs, merge_detections, parse_pane_detection
+from .herdr_insights import (
+    empty_detection,
+    extract_workspace_tabs,
+    merge_detections,
+    parse_pane_detection,
+)
 from .pulse import (
-    STATUS_PRIORITY, StatusClockTracker, WorkerBadgeData, build_utility_workers,
-    extract_workspace_workers, related_workspace_ids, render_pulse_bar, select_utility_candidates,
+    STATUS_PRIORITY,
+    StatusClockTracker,
+    WorkerBadgeData,
+    build_utility_workers,
+    extract_workspace_workers,
+    related_workspace_ids,
+    render_pulse_bar,
+    select_utility_candidates,
 )
 from .sidebar import sync_sidebar_metadata
 from .state import read_json_file, write_json_atomic
@@ -71,13 +83,8 @@ class HudRunner:
     """Runs the 1 Hz flicker-free two-layer HUD loop inside the top Herdr pane."""
 
     def __init__(
-        self,
-        *,
-        cfg: AppConfig,
-        herdr: HerdrPort,
-        session_dir: Path,
-        interval_sec: float | None = None,
-        out: TextIO | None = None,
+        self, *, cfg: AppConfig, herdr: HerdrPort, session_dir: Path,
+        interval_sec: float | None = None, out: TextIO | None = None,
         clock: Callable[[], float] = time.time,
         size_fn: Callable[[], tuple[int, int]] | None = None,
     ) -> None:
@@ -177,7 +184,7 @@ class HudRunner:
             tracked_tabs=tracked_tabs,
         )
         custom_workers = state.get("workers") if isinstance(state.get("workers"), Mapping) else {}
-        tracked_panes = frozenset(str(k) for k in custom_workers.keys())
+        tracked_panes = frozenset(str(k) for k in custom_workers)
         util_workers: list[WorkerBadgeData] = []
         detection = empty_detection()
         tabs: list[dict[str, Any]] = []
@@ -218,43 +225,20 @@ class HudRunner:
             tokens_text=str(detection.get("tokens_text", "")),
         )
         live_pane_ids = (
-            frozenset(
-                str(p["pane_id"])
-                for p in snapshot.get("panes", [])
-                if isinstance(p, Mapping) and p.get("pane_id")
-            )
-            if not snapshot_error
-            else None
+            frozenset(str(p["pane_id"]) for p in snapshot.get("panes", []) if isinstance(p, Mapping) and p.get("pane_id"))
+            if not snapshot_error else None
         )
         live_tab_ids = (
-            frozenset(
-                str(t["tab_id"])
-                for t in snapshot.get("tabs", [])
-                if isinstance(t, Mapping) and t.get("tab_id")
-            )
-            if not snapshot_error
-            else None
+            frozenset(str(t["tab_id"]) for t in snapshot.get("tabs", []) if isinstance(t, Mapping) and t.get("tab_id"))
+            if not snapshot_error else None
         )
         canvas_ctx = CanvasContext(
-            session_dir=self._session_dir,
-            snapshot_path=snapshot_path,
-            cols=cols,
-            rows=effective_rows,
-            total_rows=total_rows,
-            workspace_id=workspace_id,
-            tab_id=tab_id,
-            lead_pane_id=lead_pane_id,
-            state=state,
-            workers=workers,
-            payload=payload,
-            timeout_sec=self._cfg.hud.renderer_timeout_sec,
-            max_error_preview_chars=self._cfg.hud.max_error_preview_chars,
-            project_dir=project_dir,
-            sdd_enabled=sdd_enabled,
-            plan_path=plan_path,
-            sdd_state_max_age_sec=self._cfg.sdd.state_max_age_sec,
-            live_pane_ids=live_pane_ids,
-            live_tab_ids=live_tab_ids,
+            session_dir=self._session_dir, snapshot_path=snapshot_path, cols=cols, rows=effective_rows,
+            total_rows=total_rows, workspace_id=workspace_id, tab_id=tab_id, lead_pane_id=lead_pane_id,
+            state=state, workers=workers, payload=payload, timeout_sec=self._cfg.hud.renderer_timeout_sec,
+            max_error_preview_chars=self._cfg.hud.max_error_preview_chars, project_dir=project_dir,
+            sdd_enabled=sdd_enabled, plan_path=plan_path, sdd_state_max_age_sec=self._cfg.sdd.state_max_age_sec,
+            live_pane_ids=live_pane_ids, live_tab_ids=live_tab_ids,
         )
         raw_canvas = render_canvas(canvas_ctx)
         if full_frame:

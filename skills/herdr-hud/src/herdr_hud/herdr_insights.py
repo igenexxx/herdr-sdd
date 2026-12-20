@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import re
-from typing import Any, Mapping, Sequence
+from collections.abc import Mapping, Sequence
+from typing import Any
 
 _BG_STILL_RUNNING_RE = re.compile(r"[·•]\s*(\d+)\s+shells?\s+still\s+running\b", re.IGNORECASE)
 _BG_STATUS_BAR_RE = re.compile(r"[·•]\s*(\d+)\s+shells?\s*[·•]", re.IGNORECASE)
@@ -44,7 +45,7 @@ def format_token_value(total: float) -> str:
         return f"{total / 1_000_000.0:.1f}M"
     if total >= 1_000.0:
         return f"{total / 1_000.0:.1f}k"
-    return str(int(round(total)))
+    return str(round(total))
 
 
 def _parse_bg_shells(lines: Sequence[str]) -> int:

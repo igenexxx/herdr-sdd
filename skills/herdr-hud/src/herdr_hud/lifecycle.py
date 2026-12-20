@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import shlex
 import time
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
-from typing import Any, Callable, Mapping, Sequence
+from typing import Any
 
 from .config import AppConfig
 from .herdr_client import (
@@ -54,13 +55,8 @@ class HudLifecycleService:
     """Coordinates Variant A (Top Horizontal HUD) + Variant B (Native Sidebar) lifecycle."""
 
     def __init__(
-        self,
-        *,
-        cfg: AppConfig,
-        herdr: HerdrPort,
-        executable_path: Path,
-        clock: Callable[[], float] = time.time,
-        sleep_fn: Callable[[float], None] = time.sleep,
+        self, *, cfg: AppConfig, herdr: HerdrPort, executable_path: Path,
+        clock: Callable[[], float] = time.time, sleep_fn: Callable[[float], None] = time.sleep,
     ) -> None:
         self._cfg = cfg
         self._herdr = herdr

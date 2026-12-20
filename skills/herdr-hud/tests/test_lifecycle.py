@@ -3,13 +3,11 @@
 from __future__ import annotations
 
 import json
-import sys
 import tempfile
 import unittest
+from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any, Mapping, Sequence
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from typing import Any
 
 from herdr_hud.config import load_config
 from herdr_hud.herdr_client import PaneRect
@@ -42,6 +40,9 @@ class FakeHerdrPort:
         return "❯ "
 
     def pane_read_recent(self, pane_id: str, lines: int = 30) -> str:
+        return ""
+
+    def pane_read_detection(self, pane_id: str, lines: int = 15) -> str:
         return ""
 
     def agent_prompt(self, target: str, message: str) -> None:

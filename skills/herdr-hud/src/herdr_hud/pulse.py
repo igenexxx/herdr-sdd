@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, Mapping, Sequence
+from typing import Any
 
 from .ansi import BG_PULSE, RESET, clip_ansi_line, join_badges, style, visible_width
 from .herdr_insights import parse_pane_detection
@@ -160,7 +161,7 @@ def extract_workspace_workers(
     """Extract sorted live agent entries for the workspace, linked worktrees, and tracked panes."""
     custom_workers = state.get("workers") if isinstance(state.get("workers"), Mapping) else {}
     ws_ids = related_workspace_ids(snapshot, workspace_id)
-    tracked_panes = frozenset(str(k) for k in custom_workers.keys())
+    tracked_panes = frozenset(str(k) for k in custom_workers)
     tab_labels = _tab_label_map(snapshot, ws_ids)
     pane_labels = _pane_label_map(snapshot, ws_ids, tracked_panes)
     raw_agents = snapshot.get("agents", [])

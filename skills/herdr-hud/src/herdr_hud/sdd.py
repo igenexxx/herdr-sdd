@@ -5,8 +5,9 @@ from __future__ import annotations
 import re
 import subprocess
 import time
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any
 
 from .ansi import style
 from .pulse import format_duration
@@ -55,6 +56,8 @@ _GATE_GLYPH: Mapping[str, tuple[str, str]] = {
 
 _DIFF_INS_RE = re.compile(r"(\d+)\s+insertion")
 _DIFF_DEL_RE = re.compile(r"(\d+)\s+deletion")
+_MODEL_DATE_RE = re.compile(r"-\d{8}$")
+_MODEL_VENDOR_RE = re.compile(r"^(?:claude|gemini)-", re.IGNORECASE)
 
 
 def discover_active_plan(project_dir: Path) -> Mapping[str, Any]:
@@ -186,6 +189,8 @@ def _render_watchdog_badge(hud_state: Mapping[str, Any], now: float) -> str:
     if status == "quota_cooldown":
         rem = max(0, int(float(wd.get("resume_at", now)) - now))
         return style(f"⏸ QUOTA {format_duration(rem)}", fg="yellow", bold=True)
+    if status == "billing_blocked":
+        return style("⛔ BILLING", fg="red", bold=True)
     if status == "stall_detected":
         stalled = str(wd.get("stalled_unit", "?"))
         return style(f"⚠ STALL {stalled}", fg="red", bold=True)
@@ -213,7 +218,7 @@ def _render_progress_blocks(units: list[dict[str, Any]]) -> str:
         for glyph, fg in [glyph_for.get(str(u.get("status", "pending")), ("□", "gray"))]
     )
     done_cnt = sum(1 for u in units if str(u.get("status", "")) in ("merged", "done"))
-    pct = int(round((done_cnt / len(units)) * 100)) if units else 0
+    pct = round((done_cnt / len(units)) * 100) if units else 0
     return f"{blocks} {style(f'{done_cnt}/{len(units)} ({pct}%)', fg='green' if done_cnt == len(units) else 'white')}"
 
 
@@ -239,12 +244,20 @@ def _render_gate_pills(unit: Mapping[str, Any]) -> str:
     return style(stage, fg=fg)
 
 
+def _short_model(raw: str) -> str:
+    name = raw.strip().rsplit("/", 1)[-1]
+    name = _MODEL_DATE_RE.sub("", name)
+    return _MODEL_VENDOR_RE.sub("", name)[:18]
+
+
 def _format_unit_row(unit: Mapping[str, Any], diff_stat: str) -> str:
     status = str(unit.get("status", "pending"))
     icon, fg = _UNIT_STATUS_STYLE.get(status, ("○", "gray"))
     uid = str(unit.get("id", "?"))
-    role = str(unit.get("role", ""))
-    role_part = f" [{role}]" if role else ""
+    role = str(unit.get("role") or "").strip()
+    tag = _short_model(str(unit.get("model") or "")) or str(unit.get("modelTier") or "").strip()[:18]
+    badge = f"{role}·{tag}" if (role and tag) else (role or tag)
+    role_part = f" [{badge}]" if badge else ""
     gates = _render_gate_pills(unit)
     diff_part = f" {style(diff_stat, fg='yellow')}" if diff_stat else ""
     title = str(unit.get("title", ""))

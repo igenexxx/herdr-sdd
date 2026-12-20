@@ -6,8 +6,9 @@ import argparse
 import json
 import os
 import sys
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
-from typing import Any, Callable, Mapping, Sequence
+from typing import Any
 
 from . import __version__
 from .config import AppConfig, HudConfigurationError, load_config
@@ -68,7 +69,11 @@ def _build_parser() -> argparse.ArgumentParser:
     p_run.add_argument("--interval", type=float, default=None, help="Refresh interval in seconds.")
 
     p_setup = sub.add_parser("setup-sidebar", help="Add $goal/$progress/$task tokens to Herdr config.toml.")
-    p_setup.add_argument("--config", default=_default_herdr_config_path())
+    p_setup.add_argument(
+        "--config",
+        default=_default_herdr_config_path(),
+        help="Path to Herdr config.toml.",
+    )
     p_setup.add_argument("--dry-run", action="store_true", help="Preview changes without modifying config.toml.")
 
     p_watch = sub.add_parser("watch", help="Run Zero-LLM Marathon Watchdog (quota cooldown, stall, idle wakeup).")

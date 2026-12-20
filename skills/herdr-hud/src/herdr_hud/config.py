@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import json
 import os
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any
 
 
 class HudConfigurationError(RuntimeError):
@@ -60,9 +61,11 @@ class WatchdogConfig:
     poll_interval_sec: float
     stall_timeout_sec: int
     quota_cooldown_sec: int
+    max_quota_cooldown_sec: int
     wake_cooldown_sec: int
     pane_tail_lines: int
     quota_patterns: tuple[str, ...]
+    billing_patterns: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -159,6 +162,10 @@ def load_config(
     pulse_raw = _require_section(raw, "pulse")
 
     herdr_bin = environ.get("HERDR_BIN_PATH") or _require_str(herdr_raw, "command")
+    quota_cooldown_sec = _require_int(watchdog_raw, "quota_cooldown_sec", lo=30, hi=86400)
+    max_quota_cooldown_sec = _require_int(
+        watchdog_raw, "max_quota_cooldown_sec", lo=quota_cooldown_sec, hi=86400
+    )
 
     return AppConfig(
         hud=HudDisplayConfig(
@@ -194,10 +201,12 @@ def load_config(
         watchdog=WatchdogConfig(
             poll_interval_sec=_require_float(watchdog_raw, "poll_interval_sec", lo=0.5, hi=300.0),
             stall_timeout_sec=_require_int(watchdog_raw, "stall_timeout_sec", lo=30, hi=86400),
-            quota_cooldown_sec=_require_int(watchdog_raw, "quota_cooldown_sec", lo=30, hi=86400),
+            quota_cooldown_sec=quota_cooldown_sec,
+            max_quota_cooldown_sec=max_quota_cooldown_sec,
             wake_cooldown_sec=_require_int(watchdog_raw, "wake_cooldown_sec", lo=10, hi=3600),
             pane_tail_lines=_require_int(watchdog_raw, "pane_tail_lines", lo=5, hi=200),
             quota_patterns=_require_str_tuple(watchdog_raw, "quota_patterns"),
+            billing_patterns=_require_str_tuple(watchdog_raw, "billing_patterns"),
         ),
         sdd=SddConfig(
             state_max_age_sec=_require_int(sdd_raw, "state_max_age_sec", lo=60, hi=604800),

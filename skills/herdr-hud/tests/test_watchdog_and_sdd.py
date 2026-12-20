@@ -4,19 +4,17 @@ from __future__ import annotations
 
 import json
 import os
-import sys
 import tempfile
 import unittest
+from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any, Mapping, Sequence
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from typing import Any
 
 from herdr_hud.ansi import strip_ansi
-from herdr_hud.config import load_config
-from herdr_hud.herdr_client import PaneRect
-from herdr_hud.sdd import render_sdd_dashboard
-from herdr_hud.watchdog import MarathonWatchdog
+from herdr_hud.config import HudConfigurationError, default_config_path, load_config
+from herdr_hud.herdr_client import HerdrCommandError, PaneRect
+from herdr_hud.sdd import _format_unit_row, _short_model, render_sdd_dashboard
+from herdr_hud.watchdog import MarathonWatchdog, lead_is_wakeable
 
 
 class FakeWatchHerdr:
@@ -25,6 +23,9 @@ class FakeWatchHerdr:
         self.worker_status = "working"
         self.worker_revision = 10
         self.pane_tails: dict[str, str] = {}
+        self.pane_detections: dict[str, str] = {}
+        self.detection_error: Exception | None = None
+        self.detection_calls: list[tuple[str, int]] = []
         self.prompts: list[tuple[str, str]] = []
 
     def snapshot(self) -> Mapping[str, Any]:
@@ -51,6 +52,12 @@ class FakeWatchHerdr:
 
     def pane_read_recent(self, pane_id: str, lines: int = 30) -> str:
         return self.pane_tails.get(pane_id, "")
+
+    def pane_read_detection(self, pane_id: str, lines: int = 15) -> str:
+        self.detection_calls.append((pane_id, lines))
+        if self.detection_error is not None:
+            raise self.detection_error
+        return self.pane_detections.get(pane_id, "")
 
     def agent_prompt(self, target: str, message: str) -> None:
         self.prompts.append((target, message))
@@ -311,6 +318,283 @@ class SddAndWatchdogTest(unittest.TestCase):
             res_idle = dog.step()
             self.assertEqual(res_idle["action"], "orphan_idle_woke")
             self.assertEqual(len(fake.prompts), 2)
+
+    def test_sdd_unit_row_renders_short_model_tier_and_role_badges(self) -> None:
+        short_cases = (
+            ("anthropic/claude-sonnet-4-5-20250929", "sonnet-4-5"),
+            ("openrouter/google/gemini-2.5-pro-20260501", "2.5-pro"),
+            ("Claude-Opus-4-20250514", "Opus-4"),
+            ("claude-20250929", "claude"),
+            ("openai/gpt-5.3-codex-extra-long-model-name-20261201", "gpt-5.3-codex-extr"),
+            ("provider/", ""),
+            ("   ", ""),
+        )
+        for raw, expected in short_cases:
+            with self.subTest(raw=raw):
+                got = _short_model(raw)
+                self.assertEqual(got, expected)
+                self.assertLessEqual(len(got), 18)
+
+        row_cases = (
+            (
+                {"id": "u01", "role": "dev-back", "model": "anthropic/claude-sonnet-4-5-20250929", "modelTier": "paired", "title": "API"},
+                "[dev-back·sonnet-4-5]",
+            ),
+            (
+                {"id": "u02", "role": "dev-back", "model": "", "modelTier": "paired", "title": "Fallback"},
+                "[dev-back·paired]",
+            ),
+            (
+                {"id": "u03", "role": "rev", "model": None, "modelTier": "frontier", "title": "Review"},
+                "[rev·frontier]",
+            ),
+            (
+                {"id": "u04", "role": "qa", "title": "Role only"},
+                "[qa]",
+            ),
+            (
+                {"id": "u05", "role": "dev-back", "model": "provider/", "modelTier": "balanced", "title": "Empty model falls back"},
+                "[dev-back·balanced]",
+            ),
+            (
+                {"id": "u06", "role": "", "model": "openai/gpt-5.3-codex-extra-long-model-name-20261201", "title": "No role"},
+                "[gpt-5.3-codex-extr]",
+            ),
+        )
+        for unit, expected_badge in row_cases:
+            with self.subTest(unit_id=unit["id"]):
+                rendered = strip_ansi(_format_unit_row(unit, ""))
+                self.assertIn(expected_badge, rendered)
+
+    def test_sdd_dashboard_renders_billing_blocked_badge(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            orch_dir = root / ".orchestrator"
+            orch_dir.mkdir()
+            (orch_dir / "state.json").write_text(
+                json.dumps({"changeSlug": "2026-12-20-demo", "units": [{"id": "u01", "role": "dev", "status": "running", "title": "Task"}]}),
+                encoding="utf-8",
+            )
+            lines = render_sdd_dashboard(
+                str(root),
+                {"watchdog": {"status": "billing_blocked", "target": "w9:p2", "reason": "credit balance"}},
+                cols=120,
+                max_rows=5,
+                now=1000.0,
+            )
+            self.assertIn("BILLING", strip_ansi(lines[0]))
+
+    def test_watchdog_config_defaults_and_range_validation(self) -> None:
+        self.assertEqual(self.cfg.watchdog.max_quota_cooldown_sec, 21600)
+        for pat in ("resource_exhausted", "5-hour limit", "retry-after", "hit your limit", "status: 429"):
+            self.assertIn(pat, self.cfg.watchdog.quota_patterns)
+        self.assertEqual(
+            self.cfg.watchdog.billing_patterns,
+            ("credit balance", "insufficient_quota", "billing hard limit"),
+        )
+
+        base_raw = json.loads(default_config_path().read_text(encoding="utf-8"))
+        with tempfile.TemporaryDirectory() as tmp:
+            bad_max = json.loads(json.dumps(base_raw))
+            bad_max["watchdog"]["max_quota_cooldown_sec"] = bad_max["watchdog"]["quota_cooldown_sec"] - 1
+            bad_path = Path(tmp) / "bad_max.json"
+            bad_path.write_text(json.dumps(bad_max), encoding="utf-8")
+            with self.assertRaises(HudConfigurationError) as ctx:
+                load_config(bad_path)
+            self.assertEqual(ctx.exception.code, "CONFIG_OUT_OF_RANGE")
+
+            bad_billing = json.loads(json.dumps(base_raw))
+            bad_billing["watchdog"]["billing_patterns"] = []
+            bad_billing_path = Path(tmp) / "bad_billing.json"
+            bad_billing_path.write_text(json.dumps(bad_billing), encoding="utf-8")
+            with self.assertRaises(HudConfigurationError) as ctx2:
+                load_config(bad_billing_path)
+            self.assertEqual(ctx2.exception.code, "CONFIG_INVALID_TYPE")
+
+    def _setup_watchdog_env(self, root: Path, units: list[dict[str, Any]]) -> Path:
+        session_dir = root / "session"
+        session_dir.mkdir(exist_ok=True)
+        orch_dir = root / ".orchestrator"
+        orch_dir.mkdir(exist_ok=True)
+        (session_dir / "session.json").write_text(
+            json.dumps({"workspace_id": "w9", "lead_pane_id": "w9:p1", "project_dir": str(root)}),
+            encoding="utf-8",
+        )
+        (orch_dir / "state.json").write_text(json.dumps({"units": units}), encoding="utf-8")
+        return session_dir
+
+    def _make_watchdog(self, fake: FakeWatchHerdr, session_dir: Path, clock_box: list[float]) -> MarathonWatchdog:
+        return MarathonWatchdog(
+            cfg=self.cfg,
+            herdr=fake,
+            session_dir=session_dir,
+            clock=lambda: clock_box[0],
+            git_fingerprint_fn=lambda _: "fp",
+        )
+
+    def test_watchdog_blocks_wakeup_and_idle_timer_when_bg_shells_or_subagents_active(self) -> None:
+        scenarios = (
+            ("bg_shells", "✻ Baked for 35s · 1 shell still running\n❯"),
+            ("subagents", "✻ Waiting for 2 background agents to finish\n  ◯ research  Scan codebase  1m02s"),
+        )
+        for label, detection_text in scenarios:
+            with self.subTest(scenario=label), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                session_dir = self._setup_watchdog_env(root, [{"id": "u01", "status": "pending"}])
+                fake = FakeWatchHerdr()
+                fake.worker_status = "idle"
+                fake.pane_detections["w9:p1"] = detection_text
+                now = [3000.0]
+                dog = self._make_watchdog(fake, session_dir, now)
+
+                self.assertFalse(lead_is_wakeable(fake.snapshot(), "w9:p1", fake))
+                self.assertIn(("w9:p1", 25), fake.detection_calls)
+
+                self.assertEqual(dog.step()["action"], "watching")
+                self.assertIsNone(dog._lead_idle_since)
+                now[0] += self.cfg.watchdog.wake_cooldown_sec + 30
+                self.assertEqual(dog.step()["action"], "watching")
+                self.assertIsNone(dog._lead_idle_since)
+                self.assertEqual(len(fake.prompts), 0)
+
+                # Once background work finishes, timer arms cleanly and wakes after cooldown
+                fake.pane_detections["w9:p1"] = ""
+                self.assertEqual(dog.step()["action"], "watching")
+                self.assertEqual(dog._lead_idle_since, now[0])
+                now[0] += self.cfg.watchdog.wake_cooldown_sec + 5
+                self.assertEqual(dog.step()["action"], "orphan_idle_woke")
+                self.assertEqual(len(fake.prompts), 1)
+
+    def test_watchdog_blocks_stall_and_quota_resume_while_subagents_active(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            session_dir = self._setup_watchdog_env(root, [{"id": "u01", "status": "running", "paneId": "w9:p2"}])
+            fake = FakeWatchHerdr()
+            fake.pane_detections["w9:p1"] = "✻ Waiting for 1 background agent to finish"
+            now = [3500.0]
+            dog = self._make_watchdog(fake, session_dir, now)
+
+            # Stall detected without waking Lead while subagent runs
+            self.assertEqual(dog.step()["action"], "watching")
+            now[0] += self.cfg.watchdog.stall_timeout_sec + 5
+            self.assertEqual(dog.step()["action"], "stall_detected")
+            self.assertEqual(len(fake.prompts), 0)
+
+            # Active quota cooldown expiration also awaits Lead while subagent runs
+            (session_dir / "state.json").write_text(
+                json.dumps({"watchdog": {"status": "quota_cooldown", "resume_at": now[0] - 10}}),
+                encoding="utf-8",
+            )
+            self.assertEqual(dog.step()["action"], "cooldown_await_lead")
+            self.assertEqual(len(fake.prompts), 0)
+
+    def test_watchdog_fails_closed_when_pane_read_detection_errors(self) -> None:
+        errors = (
+            HerdrCommandError(["pane", "read"], 1, "socket closed"),
+            OSError("broken pipe"),
+        )
+        for err in errors:
+            with self.subTest(error=type(err).__name__), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                session_dir = self._setup_watchdog_env(root, [{"id": "u01", "status": "pending"}])
+                fake = FakeWatchHerdr()
+                fake.worker_status = "idle"
+                fake.detection_error = err
+                now = [4000.0]
+                dog = self._make_watchdog(fake, session_dir, now)
+
+                self.assertFalse(lead_is_wakeable(fake.snapshot(), "w9:p1", fake))
+                self.assertEqual(dog.step()["action"], "watching")
+                self.assertIsNone(dog._lead_idle_since)
+                now[0] += self.cfg.watchdog.wake_cooldown_sec + 30
+                self.assertEqual(dog.step()["action"], "watching")
+                self.assertIsNone(dog._lead_idle_since)
+                self.assertEqual(len(fake.prompts), 0)
+
+    def test_watchdog_ignores_unified_diff_lines_for_quota_and_billing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            session_dir = self._setup_watchdog_env(root, [{"id": "u01", "status": "running", "paneId": "w9:p2"}])
+            fake = FakeWatchHerdr()
+            fake.pane_tails["w9:p2"] = (
+                "--- a/skills/herdr-hud/config/defaults.json\n"
+                "+++ b/skills/herdr-hud/config/defaults.json\n"
+                '+      "resource_exhausted",\n'
+                '+      "status: 429",\n'
+                '-      "rate limit",\n'
+                '+      "credit balance",\n'
+                '  +    "insufficient_quota",\n'
+                '  -    "billing hard limit",\n'
+                "tests passed: 30 ok"
+            )
+            now = [5000.0]
+            dog = self._make_watchdog(fake, session_dir, now)
+            res = dog.step()
+            self.assertEqual(res["action"], "watching")
+            saved = json.loads((session_dir / "state.json").read_text(encoding="utf-8"))
+            self.assertEqual(saved["watchdog"]["status"], "watching")
+
+    def test_watchdog_billing_hit_records_billing_blocked_without_retry_loop(self) -> None:
+        billing_lines = (
+            "Error: Your credit balance is too low to access the API.",
+            "HTTP 429 Too Many Requests: insufficient_quota for this account",
+            "Error: You have reached your billing hard limit.",
+        )
+        for line in billing_lines:
+            with self.subTest(line=line), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                session_dir = self._setup_watchdog_env(root, [{"id": "u01", "status": "running", "paneId": "w9:p2"}])
+                fake = FakeWatchHerdr()
+                fake.pane_tails["w9:p2"] = line
+                now = [6000.0]
+                dog = self._make_watchdog(fake, session_dir, now)
+
+                res1 = dog.step()
+                self.assertEqual(res1, {"done": False, "action": "billing_blocked"})
+                saved = json.loads((session_dir / "state.json").read_text(encoding="utf-8"))
+                self.assertEqual(
+                    saved["watchdog"],
+                    {"status": "billing_blocked", "target": "w9:p2", "reason": line, "updated_at": 6000.0},
+                )
+                self.assertEqual(len(fake.prompts), 0)
+
+                # Subsequent ticks after cooldown/idle never enter wakeup or retry loop
+                fake.worker_status = "idle"
+                now[0] += 3600.0
+                res2 = dog.step()
+                self.assertEqual(res2, {"done": False, "action": "billing_blocked"})
+                self.assertEqual(len(fake.prompts), 0)
+                saved2 = json.loads((session_dir / "state.json").read_text(encoding="utf-8"))
+                self.assertEqual(saved2["watchdog"]["status"], "billing_blocked")
+
+    def test_watchdog_parses_and_clamps_relative_quota_durations(self) -> None:
+        cases = (
+            ("retry_in_h_m", "Error: RESOURCE_EXHAUSTED, retry in 2h30m", 9000),
+            ("retry_after_multiline", "Error: status: 429\nRetry-After: 120", 120),
+            ("retry_in_h_m_s", "5-hour limit reached; please retry in 1h 5m 10s", 3910),
+            ("clamp_floor_retry_in", "Error: hit your limit, retry in 10s", 30),
+            ("clamp_floor_retry_after", "Retry-After: 0", 30),
+            ("clamp_ceiling_retry_in", "Error: rate limit, retry in 10h", 21600),
+            ("clamp_ceiling_retry_after", "Retry-After: 99999", 21600),
+            ("fallback_no_duration", "Error: status: 429 too many requests", 1800),
+            ("fallback_http_date", "Retry-After: Wed, 21 Oct 2026 07:28:00 GMT", 1800),
+            ("fallback_milliseconds", "Error: rate limit, retry in 500ms", 1800),
+            ("fallback_non_numeric", "Error: rate limit, retry in a moment", 1800),
+            ("ignore_stale_earlier_duration", "Error: rate limit, retry in 4h\nok\nError: status: 429", 1800),
+        )
+        for name, tail, expected_sec in cases:
+            with self.subTest(case=name), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                session_dir = self._setup_watchdog_env(root, [{"id": "u01", "status": "running", "paneId": "w9:p2"}])
+                fake = FakeWatchHerdr()
+                fake.pane_tails["w9:p2"] = tail
+                now = [7000.0]
+                dog = self._make_watchdog(fake, session_dir, now)
+
+                res = dog.step()
+                self.assertEqual(res["action"], "quota_cooldown")
+                saved = json.loads((session_dir / "state.json").read_text(encoding="utf-8"))
+                self.assertEqual(saved["watchdog"]["resume_at"], 7000.0 + expected_sec)
 
 
 if __name__ == "__main__":

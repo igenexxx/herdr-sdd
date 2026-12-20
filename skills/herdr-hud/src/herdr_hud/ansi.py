@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from typing import Iterable, List, Sequence
+from collections.abc import Iterable, Sequence
 
 ANSI_ESCAPE_RE = re.compile(
     r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])"
@@ -62,9 +62,9 @@ def visible_width(text: str) -> int:
     return sum(char_width(ch) for ch in strip_ansi(text))
 
 
-def _tokenize_ansi(text: str) -> List[tuple[bool, str]]:
+def _tokenize_ansi(text: str) -> list[tuple[bool, str]]:
     """Split text into (is_escape, segment) tuples."""
-    tokens: List[tuple[bool, str]] = []
+    tokens: list[tuple[bool, str]] = []
     pos = 0
     for match in ANSI_ESCAPE_RE.finditer(text):
         start, end = match.span()
@@ -86,7 +86,7 @@ def clip_ansi_line(line: str, max_cols: int, *, ellipsis: str = "…") -> str:
         return f"{clean_line}{RESET}" if "\x1b[" in clean_line else clean_line
 
     budget = max(0, max_cols - (char_width(ellipsis) if max_cols >= 2 else 0))
-    out: List[str] = []
+    out: list[str] = []
     used = 0
     truncated = False
 
@@ -109,7 +109,7 @@ def clip_ansi_line(line: str, max_cols: int, *, ellipsis: str = "…") -> str:
     return "".join(out) + suffix
 
 
-def fit_lines_to_viewport(lines: Sequence[str], rows: int, cols: int) -> List[str]:
+def fit_lines_to_viewport(lines: Sequence[str], rows: int, cols: int) -> list[str]:
     """Clip and pad a sequence of lines to exactly rows x cols."""
     if rows <= 0 or cols <= 0:
         return []
@@ -121,7 +121,7 @@ def fit_lines_to_viewport(lines: Sequence[str], rows: int, cols: int) -> List[st
 def join_badges(items: Iterable[str], separator: str, max_cols: int) -> str:
     """Join styled badges until adding another would exceed max_cols."""
     sep_width = visible_width(separator)
-    kept: List[str] = []
+    kept: list[str] = []
     used = 0
     for item in items:
         item_w = visible_width(item)
@@ -143,10 +143,10 @@ def format_progress_bar(done: int, total: int, *, width: int = 16) -> str:
     safe_total = max(1, int(total))
     clamped = max(0, min(int(done), safe_total))
     ratio = clamped / safe_total
-    filled = int(round(ratio * w))
+    filled = round(ratio * w)
     complete = clamped == safe_total
     bar = style("█" * filled, fg="green" if complete else "cyan") + style("░" * (w - filled), fg="gray", dim=True)
-    return f"{bar} {style(f'{int(round(ratio * 100))}%', fg='green' if complete else 'white')}"
+    return f"{bar} {style(f'{round(ratio * 100)}%', fg='green' if complete else 'white')}"
 
 
 def auto_progress_bar(progress_text: str, *, width: int = 14) -> str:
@@ -159,7 +159,7 @@ def auto_progress_bar(progress_text: str, *, width: int = 14) -> str:
     if (m := _RATIO_RE.search(text)) and int(m.group(2)) > 0:
         return f"{format_progress_bar(int(m.group(1)), int(m.group(2)), width=width)} {style(text, fg='gray')}"
     if m := _PCT_RE.search(text):
-        return f"{format_progress_bar(int(round(float(m.group(1)))), 100, width=width)} {style(text, fg='gray')}"
+        return f"{format_progress_bar(round(float(m.group(1))), 100, width=width)} {style(text, fg='gray')}"
     return style(text, fg="green")
 
 
@@ -180,7 +180,7 @@ def pad_ansi(text: str, width: int, *, align: str = "left") -> str:
     return f"{clipped}{' ' * pad}"
 
 
-def columns(col_blocks: Sequence[Sequence[str]], widths: Sequence[int], *, gap: str = " │ ") -> List[str]:
+def columns(col_blocks: Sequence[Sequence[str]], widths: Sequence[int], *, gap: str = " │ ") -> list[str]:
     """Place multiple vertical line blocks side-by-side with exact ANSI-safe column alignment."""
     count = min(len(col_blocks), len(widths))
     if count <= 0:
@@ -202,7 +202,7 @@ def sparkline(values: Sequence[float]) -> str:
     if span <= 0:
         return _SPARK_CHARS[3] * len(vals)
     scale = len(_SPARK_CHARS) - 1
-    return "".join(_SPARK_CHARS[min(scale, max(0, int(round((v - lo) / span * scale))))] for v in vals)
+    return "".join(_SPARK_CHARS[min(scale, max(0, round((v - lo) / span * scale)))] for v in vals)
 
 
 def kv_row(key: str, value: str, *, width: int = 26, key_fg: str = "gray") -> str:

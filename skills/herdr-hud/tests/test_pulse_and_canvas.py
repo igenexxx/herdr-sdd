@@ -4,19 +4,25 @@ from __future__ import annotations
 
 import json
 import os
-import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-
-from herdr_hud.ansi import auto_progress_bar, format_progress_bar, strip_ansi, visible_width
-from herdr_hud.canvas import CanvasContext, discover_renderer, is_full_frame_renderer, render_canvas
+from herdr_hud.ansi import (
+    auto_progress_bar,
+    format_progress_bar,
+    strip_ansi,
+    visible_width,
+)
+from herdr_hud.canvas import (
+    CanvasContext,
+    discover_renderer,
+    is_full_frame_renderer,
+    render_canvas,
+)
 from herdr_hud.config import load_config
 from herdr_hud.herdr_insights import extract_workspace_tabs, parse_pane_detection
-from herdr_hud.runner import HudRunner
 from herdr_hud.pulse import (
     StatusClockTracker,
     build_utility_workers,
@@ -25,6 +31,7 @@ from herdr_hud.pulse import (
     render_pulse_bar,
     select_utility_candidates,
 )
+from herdr_hud.runner import HudRunner
 
 
 class PulseBarTest(unittest.TestCase):
@@ -252,13 +259,13 @@ class CanvasRendererTest(unittest.TestCase):
             )
             # Default sdd_enabled=False must NOT render SDD units
             lines_off = render_canvas(self._make_ctx(root, project_dir=str(root), sdd_enabled=False))
-            plain_off = "\n".join(strip_ansi(l) for l in lines_off)
+            plain_off = "\n".join(strip_ansi(line) for line in lines_off)
             self.assertNotIn("u01", plain_off)
             self.assertNotIn("Browser flow", plain_off)
 
             # Opt-in sdd_enabled=True renders SDD units
             lines_on = render_canvas(self._make_ctx(root, project_dir=str(root), sdd_enabled=True))
-            plain_on = "\n".join(strip_ansi(l) for l in lines_on)
+            plain_on = "\n".join(strip_ansi(line) for line in lines_on)
             self.assertIn("u01", plain_on)
             self.assertIn("dev-back", plain_on)
             self.assertIn("u02", plain_on)
@@ -269,14 +276,14 @@ class CanvasRendererTest(unittest.TestCase):
             session_dir = Path(tmp)
             (session_dir / "render.py").write_text("import sys; sys.stderr.write('boom!\\n'); sys.exit(2)\n", encoding="utf-8")
             lines = render_canvas(self._make_ctx(session_dir))
-            plain = "\n".join(strip_ansi(l) for l in lines)
+            plain = "\n".join(strip_ansi(line) for line in lines)
             self.assertIn("Canvas renderer error (render.py)", plain)
             self.assertIn("boom!", plain)
 
     def test_fallback_renders_phase_and_progress(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             lines = render_canvas(self._make_ctx(Path(tmp)))
-            plain = "\n".join(strip_ansi(l) for l in lines)
+            plain = "\n".join(strip_ansi(line) for line in lines)
             self.assertIn("Testing", plain)
             self.assertIn("3/5", plain)
             self.assertIn("60%", plain)
@@ -320,7 +327,7 @@ class CanvasRendererTest(unittest.TestCase):
             ctx = self._make_ctx(Path(tmp))
             rich_payload = {**dict(ctx.payload), "tick": 1, "tabs": tabs, "detection": det}
             rich_ctx = CanvasContext(**{**ctx.__dict__, "payload": rich_payload})
-            plain = "\n".join(strip_ansi(l) for l in render_canvas(rich_ctx))
+            plain = "\n".join(strip_ansi(line) for line in render_canvas(rich_ctx))
             self.assertIn("Tabs:", plain)
             self.assertIn("oauth", plain)
             self.assertIn("Type-checking front with tsc", plain)

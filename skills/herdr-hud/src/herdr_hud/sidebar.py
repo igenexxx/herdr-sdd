@@ -5,8 +5,9 @@ from __future__ import annotations
 import shutil
 import subprocess
 import time
+from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any, Mapping, Sequence
+from typing import Any
 
 from .config import AppConfig, SidebarTokensConfig
 from .herdr_client import HerdrCommandError, HerdrPort

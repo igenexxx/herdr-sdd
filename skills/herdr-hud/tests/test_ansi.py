@@ -3,14 +3,22 @@
 from __future__ import annotations
 
 import json
-import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-
-from herdr_hud.ansi import clip_ansi_line, columns, fit_lines_to_viewport, kv_row, pad_ansi, render_view_tabs, sparkline, strip_ansi, style, visible_width
+from herdr_hud.ansi import (
+    clip_ansi_line,
+    columns,
+    fit_lines_to_viewport,
+    kv_row,
+    pad_ansi,
+    render_view_tabs,
+    sparkline,
+    strip_ansi,
+    style,
+    visible_width,
+)
 from herdr_hud.config import HudConfigurationError, load_config
 
 
