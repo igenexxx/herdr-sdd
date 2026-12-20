@@ -16,7 +16,7 @@ code_refs:
   - skills/repo-context/scripts/validate-context.mjs
   - skills/interactive-architecture-guide/scripts/validate-guide.mjs
 updated_at: "2026-12-20"
-verified_commit: "4592c4b"
+verified_commit: "dc560c1"
 ---
 
 # Herdr SDD Stack — Four-Slice Strategic Roadmap
@@ -31,7 +31,7 @@ verified_commit: "4592c4b"
 |---|---|---|---|---|
 | **Slice 1** | **P0** | Stabilization, Bugfixes, CI & Dogfooding | Fix live probe/watchdog/validator bugs, remove `node:vm`, sync HUD model badges, refine `rules/AGENTS.md`, add `agentskills.io` metadata, add GitHub Actions CI matrix, dogfood `repo-context` | **Completed (Archived)** ([README](../changes/archive/2026-12-20-slice-1-stabilization-and-ci/README.md)) |
 | **Slice 2** | **P1** | Herdr Native Plugin, Socket Subscriptions & Safety 2.0 | `herdr-plugin.toml` native plugin, direct `herdr.sock` Protocol 22 event client, `herdr worktree create --trust-repository`, `PreToolUse` hooks + `shell_guard` + OS sandboxing, `events.jsonl` + `flock`, `herdr-sdd-doctor` & 24-harness integrations, `< 24 KB` `SKILL.md` split | **Completed (Archived)** ([README](../changes/archive/2026-12-20-slice-2-herdr-native-plugin-and-safety/README.md)) |
-| **Slice 3** | **P2** | OTel FinOps, Multi-Provider Resilience & VCS/SDD Expansion | Local zero-dep `127.0.0.1` OTLP/HTTP JSON collector (`$` cost, cache-hit, budget breaker), cross-provider `429` failover (`agy <-> claude <-> codex`), Jujutsu (`jj`) `VcsAdapter`, Spec Kit / Kiro / Beads interop + `git log` drift checks | Planned |
+| **Slice 3** | **P2** | OTel FinOps, Multi-Provider Resilience & VCS/SDD Expansion | Local zero-dep `127.0.0.1` OTLP/HTTP JSON collector (`$` cost, cache-hit, budget breaker), cross-provider `429` failover (`agy <-> claude <-> codex`), Jujutsu (`jj`) `VcsAdapter`, Spec Kit / Kiro / Beads interop + `CTX-017` git drift | **Completed (Archived)** ([README](../changes/archive/2026-12-20-slice-3-otel-finops-failover-and-vcs-interop/README.md)) |
 | **Slice 4** | **P3** | MCP Platform, MCP Apps & Visual 2.0 | Thin local MCP server (MCP Tasks, Elicitation, MCP Apps for HUD & Architecture Guides), compile-time LikeC4/D2 + `ELK.js` SVG layout, `herdr --machine` remote workers, `agentskills.io` registry release | Planned |
 
 ---
@@ -57,19 +57,15 @@ verified_commit: "4592c4b"
   4. **Guide Hardening & Infra Parity:** `interactive-architecture-guide` linear `<script(?=[/\s>])` parser, raw `<!--` rejection, macOS-safe `isInsideDir`, `//` URL/root containment, SVG `num()`/`&#39;`/`getTotalLength()` guards, Node `>=20.0.0` `engines`; `skills/herdr-orchestrate/SKILL.md` split under `24 KB` + 3 `references/`; `install.sh` (`298` LOC, `$HOME`-relative map, `--no-plugin`, `herdr-sdd-doctor` symlink); 10-source `"1.0.0"` parity; CI `ruff --target-version py310` & `G2-loc`.
 - **Acceptance Gate G2 (Passed):** `175/175` automated tests, `ruff --target-version py310` & `shellcheck` 0 errors, `LOC_OK`, and all 5 live `G2` gates passed (`G2-socket` 60 socket calls / 0 CLI forks in 119ms, `G2-plugin` 0 warnings, `G2-hooks` 36/36 + 48 bypass vectors, `G2-doctor` 24 harnesses / 18 integrations / live `bwrap`, `G2-agy-skill` 0 size warnings).
 
-### Slice 3 (P2): OTel FinOps, Multi-Provider Resilience & VCS/SDD Expansion
-- **Prerequisites:** Complete Stage 0 Spike `T4` (OTLP/HTTP JSON capture).
+### Slice 3 (P2): OTel FinOps, Multi-Provider Resilience & VCS/SDD Expansion — Completed
+- **Archived Change Pack:** [2026-12-20-slice-3-otel-finops-failover-and-vcs-interop](../changes/archive/2026-12-20-slice-3-otel-finops-failover-and-vcs-interop/README.md) ([Completion Report](../changes/archive/2026-12-20-slice-3-otel-finops-failover-and-vcs-interop/report.md))
 - **Key Deliverables:**
-  1. **Zero-Dep Local OTLP/HTTP JSON Collector (`herdr-hud`):** Ephemeral `127.0.0.1` HTTP server receiving `/v1/metrics` and `/v1/traces`, computing real input/output/cache-read tokens, cache-hit ratio, and USD burn per unit/slice; budget circuit breaker (`budgetUsd` in `plan.json`) pausing new waves on cap breach; JSONL run trace export.
-  2. **Cross-Provider `429` Quota Failover:** When a model/provider hits rate limit, `watchdog` + `model_router` consult `fallbackKinds[]` to reroute queued units to an alternate healthy harness/tier instead of blocking the entire marathon for 30 minutes.
-  3. **Pluggable `VcsAdapter` (`git` + Jujutsu `jj`):** Abstract worktree creation, rebase/reparent, diff inspection, and rollback behind `VcsAdapter`, adding first-class `jj workspace` + `jj op log` rollback when `.jj/` or `"vcsMode": "jj"` is enabled.
-  4. **Expanded `repo-context` Interop & Semantic Drift:** Add clean interop (`CTX-015`) for GitHub Spec Kit (`.specify/`), Kiro (`.kiro/specs/`), and Beads (`.beads/`); add `CTX-017` git-aware staleness warning when files in `code_refs` changed significantly after `verified_commit`.
-  5. **Slice 2 Review Follow-Ups (`u07` non-blocking items):**
-     - `m-01`: Broaden `EXTERNAL_URL_RE` in `skills/interactive-architecture-guide/scripts/lib/rules.mjs` to `/^(?:[a-z][a-z0-9+.-]*:|\/\/)/i` so `data:`/`file:`/`javascript:` URI schemes are also rejected.
-     - `m-02`: Replace `html.matchAll(SCRIPT_TAG_RE)` in `skills/interactive-architecture-guide/scripts/lib/parser.mjs` `extractScriptBlocks` with a sequential `SCRIPT_OPEN_RE`/`SCRIPT_CLOSE_RE` cursor loop to eliminate `O(K * N)` rescanning on repeated `<script>x` without `</script>`.
-     - `N-01`: Filter leading-`-` `paneId`/`tabId` in `plugin/herdr_sdd_plugin.py` `_find_blocked_in_state`.
-     - `N-02`: Bump internal Node skill `package.json` `"version"` fields (`0.1.0`/`0.2.0` -> `"1.0.0"`) for complete version unity.
-- **Acceptance Gate G3:** Live OTLP test records real token/cost counters into HUD and triggers `⚠ BUDGET` circuit breaker; `jj` integration test creates parallel workspaces, runs `verify-branch`, and executes `jj op restore` rollback cleanly; Spec Kit interop tests pass `validate-context.mjs --strict`.
+  1. **Zero-Dep Local OTLP/HTTP JSON Collector (`herdr-hud`):** `otlp_collector.py`, `otlp_accumulator.py`, and `finops_view.py` bound strictly to `127.0.0.1` (`/v1/metrics`, `/v1/traces`), writing single-writer `finops.json` and PII-redacted `0o600` rotating `otel-traces.jsonl`; `budgetUsd`/`budget_override_usd` circuit breaker (`⚠ BUDGET`); and watchdog `quota_failover` busy-Lead retry + `jj`/unreadable-VCS fingerprint handling.
+  2. **Cross-Provider `429` Quota Failover (`herdr-orchestrate`):** `failover_router.py` with cumulative `blockedKinds[]`, `defaultFallbackKinds` propagation on `hydrate`, unlocked `unit.failover` event logging, and foreign `modelPinned` clearing.
+  3. **Pluggable `VcsAdapter` (`git` + Jujutsu `jj`) & Safety 2.0 `jj` Guards:** `vcs_adapter.py` (`GitVcsAdapter`, `JjVcsAdapter`), workspace-isolated default `vcs-rollback` (guarded revset protecting `immutable() | bookmarks() | remote_bookmarks() | (working_copies() ~ @)`) + explicit `--global-op` `jj op restore`, `.jj/**` & `jj` shell guards (`--config-toml`/aliases/`--config-file`/`op revert`), and TOML-safe `.jj/repo/config.toml` excludes.
+  4. **Expanded `repo-context` Interop & Semantic Drift:** `CTX-015` across OpenSpec, Spec Kit (`.specify/`), Kiro (`.kiro/specs/`), and Beads (`.beads/`), `CTX-017` git-aware semantic drift (`rules-drift.mjs`, `--no-git-drift`, active `touches_canonical` exemption, binary `--numstat`), and Slice 3 `plan.json` schema (`budgetUsd`, `fallbackKinds`, `vcsMode`).
+  5. **Slice 2 Follow-Ups, Doctor & 12-Source Parity:** Closed all 4 Slice 2 `u07` items (`m-01` `isExternalUri`, `m-02` `O(N)` cursor `extractScriptBlocks`, `N-01` `_safe_id`, `N-02` `"1.0.0"` Node `package.json` bump); added `doctor` optional `jj`/OTLP checks; enforced 12-source `"1.0.0"` parity, CI `G3-loc`, and `otlp`/`vcs-rollback` smoke checks.
+- **Acceptance Gate G3 (Passed):** `227/227` automated tests, `bash -n`/`shellcheck`/`ruff --target-version py310` 0 errors, `G3-loc` (`LOC_OK`), `doctor.py --json` (`ok: true`, `24` harnesses, `jj.ok=true`, `otlp.ok=true`), and all 4 live `G3` gates passed (`G3-otlp`, `G3-failover`, `G3-vcs-jj`, `G3-interop`).
 
 ### Slice 4 (P3): MCP Platform, MCP Apps & Visual 2.0
 - **Prerequisites:** Complete Stage 0 Spike `T5` (compile-time `ELK.js` layout).
@@ -77,4 +73,5 @@ verified_commit: "4592c4b"
   1. **Thin Local MCP Server (`herdr-sdd-mcp`):** Expose `orch-guard`, `validate-context`, `herdr-hud`, and `validate-guide` over stdio and loopback Streamable HTTP with **MCP Tasks** (durable unit/build handles), **MCP Elicitation** (structured §7 human approval prompts), and **MCP Apps (`io.modelcontextprotocol/ui`)** rendering live HUD & architecture guides inline inside compatible IDE/chat hosts.
   2. **Compile-Time Architecture Layout (`ELK.js` / LikeC4 / D2):** Optional build-time generator converting typed C4/D2 models into collision-free orthogonal SVG coordinates while preserving zero-server single-file `guide/index.html` output.
   3. **Remote Workers (`herdr --machine`) & `agentskills.io` Registry Release:** Support offloading heavy build/test units to saved SSH Herdr machines and publish validated `v2.0.0` packages across Herdr Plugin Marketplace, Claude/Codex/Antigravity plugins, and `npx skills`.
+  4. **Slice 3 Review Follow-Up (`u07` non-blocking Nit):** `N-03`: record an invalid local script error in `skills/interactive-architecture-guide/scripts/lib/parser.mjs` (`readLocalModuleSources`) for `<script src="?query">` / `<script src="#hash">` instead of silently skipping when `cleanSrc` is empty.
 - **Acceptance Gate G4:** MCP compliance suite passes tool/Task/Elicitation/MCP App rendering checks; generated ELK-laid-out single-file guide passes `validate-guide.mjs --strict` offline on `file://`; remote `--machine` dry-run/integration test passes.

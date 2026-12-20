@@ -16,18 +16,18 @@ code_refs:
   - install.sh
   - rules/AGENTS.md
 updated_at: "2026-12-20"
-verified_commit: "4592c4b"
+verified_commit: "dc560c1"
 ---
 
 # Herdr SDD Stack — Context Index
 
 > Canonical map of `herdr-sdd`. Start here, then follow the reading route for your task.
 
-**Status:** `active` | **Last updated:** 2026-12-20 | **Verified commit:** `4592c4b`
+**Status:** `active` | **Last updated:** 2026-12-20 | **Verified commit:** `dc560c1`
 
 ## 1. What We Are Building (One Paragraph)
 
-**Herdr SDD Stack** (`herdr-sdd`) is a cross-platform (macOS, WSL, native Linux), zero-dependency Spec-Driven Development (SDD) and multi-agent harness engineering stack built on top of [Herdr `0.9.5+`](https://herdr.dev) (Protocol 22). It unifies four orthogonal capabilities—repository context compilation & DAG validation (`repo-context`), multi-tab worktree SDLC orchestration with Pre-Execution Safety 2.0 hooks, OS sandboxing, `flock` event logging, and anti-reward-hacking verification (`herdr-orchestrate`), a Zero-LLM 1 Hz live Top HUD + Native Sidebar + Marathon Watchdog over direct Protocol 22 Unix socket transport (`herdr-hud`), and code-verified interactive SVG architecture walkthroughs (`interactive-architecture-guide`)—packaged as a native Herdr Plugin (`herdr-plugin.toml`) with a 24-harness `herdr-sdd-doctor`, evolving next into a local OTel GenAI FinOps collector, Jujutsu VCS adapter, and MCP Apps platform.
+**Herdr SDD Stack** (`herdr-sdd`) is a cross-platform (macOS, WSL, native Linux), zero-dependency Spec-Driven Development (SDD) and multi-agent harness engineering stack built on top of [Herdr `0.9.5+`](https://herdr.dev) (Protocol 22). It unifies four orthogonal capabilities—repository context compilation, multi-backend interop (`CTX-015` OpenSpec/Spec Kit/Kiro/Beads), `CTX-017` git-aware semantic drift, and DAG validation (`repo-context`), multi-tab worktree SDLC orchestration with Pre-Execution Safety 2.0 hooks (`.git` & `.jj`), OS sandboxing, `flock` event logging, cross-provider `429` quota failover, pluggable `git`/Jujutsu `VcsAdapter`, and anti-reward-hacking verification (`herdr-orchestrate`), a Zero-LLM 1 Hz live Top HUD + Native Sidebar + local `127.0.0.1` OTLP/HTTP JSON FinOps collector & budget circuit breaker + Marathon Watchdog over direct Protocol 22 Unix socket transport (`herdr-hud`), and code-verified interactive SVG architecture walkthroughs (`interactive-architecture-guide`)—packaged as a native Herdr Plugin (`herdr-plugin.toml`) with a 24-harness `herdr-sdd-doctor`, evolving next into a thin local MCP Platform, MCP Apps, and compile-time Visual 2.0 (Slice 4).
 
 ## 2. Document Map
 
@@ -44,13 +44,14 @@ verified_commit: "4592c4b"
 | Plan | [plan/roadmap.md](plan/roadmap.md) | Four-slice strategic roadmap (Slices 1–4, December 2026 -> 2027) |
 | Archived Change | [changes/archive/2026-12-20-slice-1-stabilization-and-ci/README.md](changes/archive/2026-12-20-slice-1-stabilization-and-ci/README.md) | Completed Slice 1 (P0) stabilization, bugfixes, CI matrix, and dogfooding |
 | Archived Change | [changes/archive/2026-12-20-slice-2-herdr-native-plugin-and-safety/README.md](changes/archive/2026-12-20-slice-2-herdr-native-plugin-and-safety/README.md) | Completed Slice 2 (P1) native Herdr plugin, Protocol 22 socket transport, Safety 2.0 & doctor |
+| Archived Change | [changes/archive/2026-12-20-slice-3-otel-finops-failover-and-vcs-interop/README.md](changes/archive/2026-12-20-slice-3-otel-finops-failover-and-vcs-interop/README.md) | Completed Slice 3 (P2) local OTLP FinOps collector, `429` failover, `git`/`jj` VcsAdapter & SDD interop/drift |
 
 ## 3. Reading Routes (Progressive Disclosure)
 
 1. **New to the repo:** `overview/vision` -> `architecture/stack-decision` -> `architecture/architecture` -> `plan/roadmap`
 2. **Before writing code:** `discussion/open-questions` -> `architecture/guardrails-and-nfr` -> `architecture/data-contracts` -> `architecture/conventions`
-3. **Completed Slice 1 & 2 records:** `changes/archive/2026-12-20-slice-1-stabilization-and-ci/report.md` -> `changes/archive/2026-12-20-slice-2-herdr-native-plugin-and-safety/report.md`
-4. **Designing OTel FinOps & VCS/SDD Expansion (Slice 3):** `architecture/architecture` -> `architecture/data-contracts` -> `discussion/open-questions` (`T4`) -> `plan/roadmap`
+3. **Completed Slice 1–3 records:** `changes/archive/2026-12-20-slice-1-stabilization-and-ci/report.md` -> `changes/archive/2026-12-20-slice-2-herdr-native-plugin-and-safety/report.md` -> `changes/archive/2026-12-20-slice-3-otel-finops-failover-and-vcs-interop/report.md`
+4. **Designing MCP Platform, MCP Apps & Visual 2.0 (Slice 4):** `architecture/architecture` -> `architecture/data-contracts` -> `discussion/open-questions` (`T5`) -> `plan/roadmap`
 
 ## 4. Conflict Precedence
 
@@ -66,4 +67,4 @@ verified_commit: "4592c4b"
 | Target host runtime | Herdr `0.9.5+` (Unix socket Protocol 22, native plugin v1, 24 agent kinds, 18 integrations) |
 | Supported OS / shells | macOS, WSL2 (native Linux distros on ext4), native Linux |
 | Data residency / telemetry | 100% local-first; zero outbound telemetry; OTLP collector binds strictly to `127.0.0.1` |
-| Current test baseline | 175 automated tests passing (`test_install`, `test_skill_frontmatter`, `test_plugin_and_doctor`, `herdr-hud`, `orch-guard`, `validate-context`, `validate-guide`) |
+| Current test baseline | 227 automated tests passing (`test_install`, `test_skill_frontmatter`, `test_plugin_and_doctor`, `herdr-hud`, `orch-guard`, `validate-context`, `validate-guide`) |

@@ -11,7 +11,7 @@ code_refs:
   - skills/repo-context/SKILL.md
   - skills/herdr-hud/SKILL.md
 updated_at: "2026-12-20"
-verified_commit: "712eba5"
+verified_commit: "dc560c1"
 ---
 
 # Ubiquitous Glossary
@@ -34,7 +34,9 @@ verified_commit: "712eba5"
 | **Zero-LLM Watchdog (`herdr-hud watch`)** | Deterministic supervisor handling quota `429` cooldown/rerouting, worker stall/thrash detection, and safe idle-Lead wakeups without consuming LLM tokens. |
 | **Native Herdr Plugin (`herdr-plugin.toml`)** | First-class Herdr `0.9.5+` workflow package declaring actions, event hooks, native panes (`overlay`/`popup`/`split`/`tab`/`zoomed`), startup hooks, and link handlers. |
 | **Herdr Protocol 22 Socket** | Local Unix domain socket (`herdr.sock`) exposing typed JSON RPC requests plus real-time `EventsSubscribeParams` push events (`PaneAgentStatusChangedEvent`, `PaneOutputMatchedEvent`). |
-| **OTLP Local Collector** | Optional zero-dependency `127.0.0.1` HTTP JSON receiver in `herdr-hud` ingesting OpenTelemetry GenAI token/cost/cache metrics from coding agents. |
-| **VCS Adapter** | Pluggable workspace isolation interface supporting both standard `git worktree` (default) and optional Jujutsu (`jj workspace` + `jj op log`). |
+| **OTLP Local Collector** | Zero-dependency `127.0.0.1` HTTP JSON receiver (`herdr-hud otlp`) ingesting OpenTelemetry GenAI token/cost/cache metrics into `finops.json` and PII-redacted `otel-traces.jsonl` with `budgetUsd` circuit breaking. |
+| **VCS Adapter** | Pluggable workspace isolation interface (`vcs_adapter.py`) supporting standard `git worktree` (default) and Jujutsu (`jj workspace` + workspace-isolated `vcs-rollback` & guarded `--global-op` `jj op restore`). |
+| **Quota Failover Router** | Cross-provider `429` rerouting (`failover_router.py` + `fallbackKinds[]` + cumulative `blockedKinds[]`) that switches queued units to an alternate healthy harness without stalling the entire marathon. |
+| **Semantic Drift (`CTX-017`)** | Git-aware `validate-context.mjs` check warning when `code_refs` files churn significantly after `verified_commit`, while exempting active change `touches_canonical` docs until fold. |
 | **EGM (`elephant-goldfish-model`)** | Open-source fresh-context spec review plugin pairing long-context authoring ("Elephant") with zero-memory stateless reviewers ("Goldfish"). |
 | **MCP Apps (`io.modelcontextprotocol/ui`)** | MCP extension allowing a local MCP server to render interactive HTML/SVG UI views (such as HUD or architecture guides) directly inside compatible IDE/chat clients. |

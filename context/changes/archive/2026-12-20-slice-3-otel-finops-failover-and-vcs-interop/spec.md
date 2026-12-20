@@ -2,7 +2,7 @@
 id: changes/2026-12-20-slice-3-otel-finops-failover-and-vcs-interop/spec
 title: "Slice 3 Delta Specification — OTel FinOps, Multi-Provider Failover & VCS/SDD Expansion"
 kind: change
-status: active
+status: archived
 owns:
   - slice-3-spec
 touches_canonical:
@@ -42,22 +42,22 @@ code_refs:
   - plugin/doctor.py
   - plugin/harness_audit.py
 updated_at: "2026-12-20"
-verified_commit: "712eba5"
+verified_commit: "dc560c1"
 ---
 
 # Slice 3 Delta Specification
 
-[<- Slice 3 README](README.md) | [Gates](gates.md) | [Executable Plan](plan.json)
+[<- Slice 3 README](README.md) | [Gates](gates.md) | [Executable Plan](plan.json) | [Report](report.md)
 
 ## Problem Statement & Runtime Flow
 Long-running multi-agent orchestrations currently lack real token/USD visibility, pause entire marathons for 30 minutes when one provider hits HTTP `429`, hardcode Git worktree commands instead of supporting Jujutsu (`jj`) workspaces, and validate only OpenSpec alongside manual staleness audits. Slice 3 connects four cohesive runtime loops without adding runtime dependencies:
 1. **FinOps Loop (`u01`):** Lead optionally launches `herdr-hud otlp --session-dir <dir> --plan <plan.json>` (e.g., in utility pane `cmd:otlp`) and passes `build_otlp_env(endpoint, unit_id)` to spawned workers; the collector writes `<session_dir>/finops.json` (single-writer, lock-free read by `sdd.py`/`runner.py`/`watchdog.py`) and PII-redacted `<session_dir>/otel-traces.jsonl`, triggering `⚠ BUDGET` when `budgetUsd` is breached.
 2. **Failover Loop (`u01` + `u02`):** When `watchdog.py` sees a worker `429` and an unblocked entry exists in `fallbackKinds[]`, it persists `quota_failover` and retries waking Lead until acknowledged; Lead runs `orch-guard.py resolve-models --blocked-kind <kind>`, which records cumulative `blockedKinds[]` and reroutes queued units to a healthy alternate harness.
 3. **Pluggable VCS Loop (`u02`):** `orch-guard.py init-worktree`, `verify-branch`, and `vcs-rollback` delegate workspace creation, diff/conflict inspection, rebase checks, and rollback to `GitVcsAdapter` or `JjVcsAdapter` while `pre_tool_guard.py`/`shell_guard.py`/`safety_hooks.py` enforce Safety 2.0 on both `.git` and `.jj` repositories.
-4. **Context Interop & Drift Loop (`u03` + `u04`):** `validate-context.mjs` enforces single-backend SSOT across OpenSpec, Spec Kit, Kiro, and Beads (`CTX-015`), warns on high-churn `code_refs` drift (`CTX-017`, exempting active change `touches_canonical`), and `u04` closes the four [Slice 2 `u07`](../archive/2026-12-20-slice-2-herdr-native-plugin-and-safety/report.md) follow-ups plus `doctor` `jj`/OTLP readiness.
+4. **Context Interop & Drift Loop (`u03` + `u04`):** `validate-context.mjs` enforces single-backend SSOT across OpenSpec, Spec Kit, Kiro, and Beads (`CTX-015`), warns on high-churn `code_refs` drift (`CTX-017`, exempting active change `touches_canonical`), and `u04` closes the four [Slice 2 `u07`](../2026-12-20-slice-2-herdr-native-plugin-and-safety/report.md) follow-ups plus `doctor` `jj`/OTLP readiness.
 
 ## Goals, Non-Goals & Hard Limits
-- **Goals:** (`u01`) local `127.0.0.1` OTLP/HTTP JSON collector + `finops.json` + `budgetUsd` breaker + watchdog failover; (`u02`) cross-provider `429` failover + pluggable `git`/`jj` `VcsAdapter` + Safety 2.0 `jj` guards; (`u03`) Spec Kit/Kiro/Beads `CTX-015` + `CTX-017` git drift + Slice 3 `plan.json` schema; (`u04`) Slice 2 `u07` `m-01`/`m-02`/`N-01`/`N-02` + `doctor` `jj`/OTLP prereqs; (`u05`) 12-source `"1.0.0"` parity ([conventions.md](../../architecture/conventions.md)), CI `G3-loc`, and docs sync.
+- **Goals:** (`u01`) local `127.0.0.1` OTLP/HTTP JSON collector + `finops.json` + `budgetUsd` breaker + watchdog failover; (`u02`) cross-provider `429` failover + pluggable `git`/`jj` `VcsAdapter` + Safety 2.0 `jj` guards; (`u03`) Spec Kit/Kiro/Beads `CTX-015` + `CTX-017` git drift + Slice 3 `plan.json` schema; (`u04`) Slice 2 `u07` `m-01`/`m-02`/`N-01`/`N-02` + `doctor` `jj`/OTLP prereqs; (`u05`) 12-source `"1.0.0"` parity ([conventions.md](../../../architecture/conventions.md)), CI `G3-loc`, and docs sync.
 - **Non-Goals:** Slice 4 MCP server/MCP Apps/`ELK.js`/`herdr --machine`; speculative `sandboxProfile`; non-loopback `0.0.0.0` listeners; raw prompt/completion persistence; third-party `pip`/`npm` deps.
 - **Hard Limits:** Every non-test source file `<= 350` LOC; every non-test `skills/repo-context/scripts/**/*.mjs` file `<= 249` lines (`split('\n').length <= 250`) with zero `switch (`, `else if`, or `let <var> = false|true`; `skills/repo-context/SKILL.md <= 219` lines; every `skills/*/SKILL.md < 24,000` bytes; Python `3.10+` (`ruff --target-version py310` clean); `allowLintSuppressions: false`.
 
@@ -76,7 +76,7 @@ Long-running multi-agent orchestrations currently lack real token/USD visibility
 ## ADDED — Unit `u01`: Local OTLP/HTTP JSON FinOps Collector, Budget Breaker & Watchdog Failover (`skills/herdr-hud/**`)
 
 ### 1.1 `otlp_collector.py` (~300 LOC) & `finops_view.py` (~180 LOC)
-- **Loopback Server & Edge Hardening ([guardrails-and-nfr.md](../../architecture/guardrails-and-nfr.md) §4):**
+- **Loopback Server & Edge Hardening ([guardrails-and-nfr.md](../../../architecture/guardrails-and-nfr.md) §4):**
   - `OtlpCollectorServer` uses stdlib `http.server.ThreadingHTTPServer` bound to `127.0.0.1` (`port=0` default; any bind host other than `"127.0.0.1"` raises `ValueError`). Configure `daemon_threads = True`, `request_queue_size = 16`, `RequestHandler.timeout = 5.0`, and a bounded semaphore (`max 16` concurrent handlers).
   - Request validation: reject non-`POST` (`405`), paths other than `/v1/metrics` and `/v1/traces` (`404`), any `Transfer-Encoding` header (`400`/`501`), missing/duplicate/invalid `Host` (must be single header matching `^(?:127\.0\.0\.1|localhost)(?::[0-9]{1,5})?$`, `403`), or present `Origin` not matching single-header `^http://(?:127\.0\.0\.1|localhost)(?::[0-9]{1,5})?$` (absent `Origin` allowed; `Origin: null` or `http://localhost.evil.com` -> `403`).
   - Body validation: require single `Content-Length` matching `^[0-9]+$` (`411` if absent/invalid), reject `> cfg.finops.max_payload_bytes` (`2_097_152`, `413`), parse with `json.loads(..., parse_constant=...)` rejecting `NaN`/`Infinity` and catching `(json.JSONDecodeError, UnicodeDecodeError, RecursionError)` (`400`), require JSON object root (`400`), and respond `200` with `{"partialSuccess":{}}`.
@@ -109,7 +109,7 @@ Long-running multi-agent orchestrations currently lack real token/USD visibility
 
 ### 2.2 Pluggable `VcsAdapter` (`vcs_adapter.py` ~330 LOC) & Safety 2.0 `jj` Integration
 - Refactor existing git command/diff/dirty helpers from `branch_guard.py` (`320/350` LOC) and workspace/root detection helpers from `safety_hooks.py` (`320/350` LOC) into `vcs_adapter.py` so every script stays `<= 340` LOC.
-- `detect_vcs_mode(repo_root, explicit_mode="auto")`: honors explicit `"git"`/`"jj"`; `"auto"` picks `"jj"` when `(repo_root / ".jj").is_dir()` else `"git"` ([Owner Q4](../../discussion/open-questions.md)); invalid mode raises `ValueError`. Validate `name`/`base_ref` (`^[A-Za-z0-9._/-]{1,128}$`, no leading `-` or `..`) and `op_id` (`^[0-9a-f]{4,128}$`). Never use `shell=True`.
+- `detect_vcs_mode(repo_root, explicit_mode="auto")`: honors explicit `"git"`/`"jj"`; `"auto"` picks `"jj"` when `(repo_root / ".jj").is_dir()` else `"git"` ([Owner Q4](../../../discussion/open-questions.md)); invalid mode raises `ValueError`. Validate `name`/`base_ref` (`^[A-Za-z0-9._/-]{1,128}$`, no leading `-` or `..`) and `op_id` (`^[0-9a-f]{4,128}$`). Never use `shell=True`.
 
 | Operation | `GitVcsAdapter` | `JjVcsAdapter` |
 |---|---|---|

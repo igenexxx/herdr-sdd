@@ -12,7 +12,7 @@ code_refs:
   - docs/herdr-sdd-guide.md
   - plugin.json
 updated_at: "2026-12-20"
-verified_commit: "712eba5"
+verified_commit: "dc560c1"
 ---
 
 # Product Vision & Scope
@@ -31,7 +31,7 @@ Running autonomous AI coding agents for 30 minutes to 48 hours routinely breaks 
 ## 2. Four-Layer Architecture Philosophy
 
 `herdr-sdd` treats **Agent = Model + Harness** by separating concerns across four composable layers:
-1. **Intent & Spec Compiler (`repo-context`):** Living SSOT (`AGENTS.md` + `context/`), Delta Spec change packs, executable `plan.json` DAGs, and deterministic validation (`CTX-001`..`CTX-016`).
+1. **Intent & Spec Compiler (`repo-context`):** Living SSOT (`AGENTS.md` + `context/`), Delta Spec change packs, executable `plan.json` DAGs, multi-backend interop (`CTX-015`), git-aware semantic drift (`CTX-017`), and deterministic validation (`CTX-001`..`CTX-017`).
 2. **Delivery & Verification Orchestrator (`herdr-orchestrate` + `orch-guard.py`):** Right-sized delivery tiers (`S`/`M`/`L`), real Herdr tabs/worktrees, live harness capability probing, pre-execution safety hooks + OS sandboxes, serialized Refinery rebase & anti-cheat verification, and episodic Lead shift rotation.
 3. **Zero-LLM Observability & Survival (`herdr-hud` + Native Herdr Plugin):** Direct Herdr Protocol 22 socket subscriptions, 1 Hz top generative canvas + native sidebar tokens, local OTLP GenAI FinOps telemetry, and Zero-LLM watchdog (`429` reroute/cooldown, stall/thrash circuit breaker).
 4. **Code-Verified Visual Documentation (`interactive-architecture-guide`):** Portable zero-server animated SVG guides (plus MCP Apps embedding) verified deterministically against actual repository file paths (`GDE-001`..`GDE-006`).
