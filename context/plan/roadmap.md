@@ -9,12 +9,14 @@ owns:
 code_refs:
   - README.md
   - install.sh
+  - herdr-plugin.toml
+  - plugin/doctor.py
   - skills/herdr-hud/src/herdr_hud/cli.py
   - skills/herdr-orchestrate/scripts/orch-guard.py
   - skills/repo-context/scripts/validate-context.mjs
   - skills/interactive-architecture-guide/scripts/validate-guide.mjs
 updated_at: "2026-12-20"
-verified_commit: "22a8e71"
+verified_commit: "4592c4b"
 ---
 
 # Herdr SDD Stack — Four-Slice Strategic Roadmap
@@ -28,7 +30,7 @@ verified_commit: "22a8e71"
 | Slice | Priority | Theme | Target Scope & Deliverables | Status |
 |---|---|---|---|---|
 | **Slice 1** | **P0** | Stabilization, Bugfixes, CI & Dogfooding | Fix live probe/watchdog/validator bugs, remove `node:vm`, sync HUD model badges, refine `rules/AGENTS.md`, add `agentskills.io` metadata, add GitHub Actions CI matrix, dogfood `repo-context` | **Completed (Archived)** ([README](../changes/archive/2026-12-20-slice-1-stabilization-and-ci/README.md)) |
-| **Slice 2** | **P1** | Herdr Native Plugin, Socket Subscriptions & Safety 2.0 | `herdr-plugin.toml` native plugin, direct `herdr.sock` Protocol 22 event client, `herdr worktree create --trust-repository`, `PreToolUse` hooks + OS sandboxing, `events.jsonl` + `flock`, `herdr-sdd doctor` & 24-harness integrations | Planned |
+| **Slice 2** | **P1** | Herdr Native Plugin, Socket Subscriptions & Safety 2.0 | `herdr-plugin.toml` native plugin, direct `herdr.sock` Protocol 22 event client, `herdr worktree create --trust-repository`, `PreToolUse` hooks + `shell_guard` + OS sandboxing, `events.jsonl` + `flock`, `herdr-sdd-doctor` & 24-harness integrations, `< 24 KB` `SKILL.md` split | **Completed (Archived)** ([README](../changes/archive/2026-12-20-slice-2-herdr-native-plugin-and-safety/README.md)) |
 | **Slice 3** | **P2** | OTel FinOps, Multi-Provider Resilience & VCS/SDD Expansion | Local zero-dep `127.0.0.1` OTLP/HTTP JSON collector (`$` cost, cache-hit, budget breaker), cross-provider `429` failover (`agy <-> claude <-> codex`), Jujutsu (`jj`) `VcsAdapter`, Spec Kit / Kiro / Beads interop + `git log` drift checks | Planned |
 | **Slice 4** | **P3** | MCP Platform, MCP Apps & Visual 2.0 | Thin local MCP server (MCP Tasks, Elicitation, MCP Apps for HUD & Architecture Guides), compile-time LikeC4/D2 + `ELK.js` SVG layout, `herdr --machine` remote workers, `agentskills.io` registry release | Planned |
 
@@ -46,21 +48,14 @@ verified_commit: "22a8e71"
   5. Packaging, Rules & CI: refine `rules/AGENTS.md` to exempt pure read-only research, Q&A, trivial single-file edits, and standalone `/egm:*`; add `agentskills.io` `license`/`compatibility`/`metadata` frontmatter + `tests/test_skill_frontmatter.py`; add shared 9-harness `<detect_dir>:<skills_dir>` table to `install.sh` (deferring `herdr integration status` audit to Slice 2 `doctor`); add `.github/workflows/ci.yml` (`ubuntu-latest` + `macos-latest` matrix).
 - **Acceptance Gate G1:** All 5 test suites + `--help` smoke tests + live `orch-guard.py probe-harness --all-installed` (0 false `cursor -m` matches) + `validate-context.mjs --repo . --mode active --strict` pass with 0 errors and 0 warnings.
 
-### Slice 2 (P1): Herdr Native Plugin, Socket Subscriptions & Safety 2.0
-- **Prerequisites:** Complete Stage 0 Spikes `T1` (Protocol 22 socket framing), `T2` (`herdr plugin link`), and `T3` (`PreToolUse` hook parity) from [open-questions.md](../discussion/open-questions.md).
+### Slice 2 (P1): Herdr Native Plugin, Socket Subscriptions & Safety 2.0 — Completed
+- **Archived Change Pack:** [2026-12-20-slice-2-herdr-native-plugin-and-safety](../changes/archive/2026-12-20-slice-2-herdr-native-plugin-and-safety/README.md) ([Completion Report](../changes/archive/2026-12-20-slice-2-herdr-native-plugin-and-safety/report.md))
 - **Key Deliverables:**
-  1. **Native Herdr Plugin (`herdr-plugin.toml`):** Declare `actions` (`sdd:dashboard`, `sdd:verify-branch`, `sdd:jump-blocked`, `sdd:doctor`), `panes` (`overlay`/`popup`/`split` HUD views), `events` hooks, `startup` sidebar sync, and `link_handlers` for `.orchestrator/report-*.md` and `context/changes/*`; verify `herdr plugin link .` + `herdr plugin list` with 0 warnings.
-  2. **Direct Protocol 22 Unix Socket Transport (`SocketHerdrClient`):** Implement persistent socket client behind `HerdrPort` subscribing to `PaneAgentStatusChangedEvent` and `PaneOutputMatchedEvent` (`429`, `REPORT .orchestrator/...`) with exponential reconnect and automatic fallback to `SubprocessHerdrClient`.
-  3. **Native `herdr worktree` & `agent.view.set` / `layout.apply`:** Adopt `herdr worktree create --branch --base --path --trust-repository` for write units and expose optional `agent.view.set` filtering for active SDD workers.
-  4. **Pre-Execution Safety 2.0:** Generate worktree-local `PreToolUse`/`PostToolUse` hook bundles enforcing `ownedPaths`, `immutablePaths`, secret-path denylist, and `git push` blocks in real time; enable native OS sandboxing (`Seatbelt`/`bubblewrap`/`workspace-write`) by default when supported.
-  5. **Concurrency-Safe Event Log:** Introduce `fcntl.flock`-guarded append-only `.orchestrator/events.jsonl` with deterministic atomic `state.json` materialization.
-  6. **24-Harness `herdr-sdd doctor` & Installer Upgrade:** Detect all installed Herdr-supported harnesses, upgrade outdated integrations (`v2 < v4`), and link skill directories across `claude`, `agy`, `codex`, `copilot`, `cursor`, `opencode`, `hermes`, `kiro`, and `pi`.
-  7. **Slice 1 Review Hardening Follow-Ups (5 Minor items from `u07`):**
-     - `interactive-architecture-guide/scripts/lib/parser.mjs` & `rules.mjs`: replace `\s+` with `(?=\s)` linear-time regex on `<script`/`<link` tags, reject raw `<!--` in `#guide-data`, enforce `entryDir` path containment in `loadMultiFileData`/`readLocalModuleSources`, and catch protocol-relative `//` URLs in `GDE-003`.
-     - `interactive-architecture-guide/templates/single-file-starter.html`: coerce SVG coordinates (`pt[0]`, `pt[1]`, `n.x`, `n.y`) via `Number(...)` before `innerHTML` interpolation.
-     - `herdr-orchestrate/scripts/branch_guard.py`: fail closed on missing `--plan`, unknown `--unit`, or `readonly` unit edits, and make `+++` diff parsing hunk-aware (`@@ ` header tracking).
-     - `herdr-hud/src/herdr_hud/watchdog.py`: replace per-line `+`/`-` heuristic in `_non_diff_lines` with hunk-scoped diff suppression.
-- **Acceptance Gate G2:** `herdr-hud run` and `herdr-hud watch` run 10 minutes via `SocketHerdrClient` with `< 5` `herdr` CLI subprocess forks; `herdr plugin link .` loads cleanly with 0 warnings; adversarial `PreToolUse` test blocks out-of-scope edit and `git push` with exit code 2 before filesystem/remote mutation.
+  1. **Native Herdr Plugin & 24-Harness Doctor (`herdr-plugin.toml`, `plugin/`):** Zero-Churn Option A manifest (5 actions, 2 panes, 2 link handlers, 0 warnings under `herdr plugin link .`), `herdr_sdd_plugin.py`, `doctor.py`, `harness_audit.py`, `toml_subset.py` (Python `3.10` fallback), and `herdr-sdd-doctor` auditing 24 harnesses, 18 integrations, 9 skill roots, and 4 safety tiers.
+  2. **Direct Protocol 22 Unix Socket Transport (`herdr-hud`):** `socket_client.py` (`SocketHerdrClient`, `st_uid` + 8 MiB cap, `AdaptiveHerdrClient` exponential backoff/fallback), `event_stream.py` (`HerdrEventStream`), `watchdog_filters.py` (3-state diff filter), `--transport` flag, and `sdd.py` `^G\d+-` gate pill strip.
+  3. **Pre-Execution Safety 2.0 & Event Log (`herdr-orchestrate`):** `event_log.py` (`fcntl.flock` `.state.lock` + 2-primitive lossless materializer), `pre_tool_guard.py` (`agy`/`claude`/`copilot` dialects) + `shell_guard.py` (closing subshell/`$()`/interpreter/wrapper bypasses), `safety_hooks.py` (0o700 policies + functional `bwrap`/`sandbox-exec` + `init-worktree`), and hardened `branch_guard.py` (`PLAN_NOT_FOUND`, `UNKNOWN_UNIT`, `DIRTY_WORKTREE`, `READONLY_UNIT_MODIFIED`, `SYMLINK_ESCAPE`, hunk-aware `+++`/`---`).
+  4. **Guide Hardening & Infra Parity:** `interactive-architecture-guide` linear `<script(?=[/\s>])` parser, raw `<!--` rejection, macOS-safe `isInsideDir`, `//` URL/root containment, SVG `num()`/`&#39;`/`getTotalLength()` guards, Node `>=20.0.0` `engines`; `skills/herdr-orchestrate/SKILL.md` split under `24 KB` + 3 `references/`; `install.sh` (`298` LOC, `$HOME`-relative map, `--no-plugin`, `herdr-sdd-doctor` symlink); 10-source `"1.0.0"` parity; CI `ruff --target-version py310` & `G2-loc`.
+- **Acceptance Gate G2 (Passed):** `175/175` automated tests, `ruff --target-version py310` & `shellcheck` 0 errors, `LOC_OK`, and all 5 live `G2` gates passed (`G2-socket` 60 socket calls / 0 CLI forks in 119ms, `G2-plugin` 0 warnings, `G2-hooks` 36/36 + 48 bypass vectors, `G2-doctor` 24 harnesses / 18 integrations / live `bwrap`, `G2-agy-skill` 0 size warnings).
 
 ### Slice 3 (P2): OTel FinOps, Multi-Provider Resilience & VCS/SDD Expansion
 - **Prerequisites:** Complete Stage 0 Spike `T4` (OTLP/HTTP JSON capture).
@@ -69,6 +64,11 @@ verified_commit: "22a8e71"
   2. **Cross-Provider `429` Quota Failover:** When a model/provider hits rate limit, `watchdog` + `model_router` consult `fallbackKinds[]` to reroute queued units to an alternate healthy harness/tier instead of blocking the entire marathon for 30 minutes.
   3. **Pluggable `VcsAdapter` (`git` + Jujutsu `jj`):** Abstract worktree creation, rebase/reparent, diff inspection, and rollback behind `VcsAdapter`, adding first-class `jj workspace` + `jj op log` rollback when `.jj/` or `"vcsMode": "jj"` is enabled.
   4. **Expanded `repo-context` Interop & Semantic Drift:** Add clean interop (`CTX-015`) for GitHub Spec Kit (`.specify/`), Kiro (`.kiro/specs/`), and Beads (`.beads/`); add `CTX-017` git-aware staleness warning when files in `code_refs` changed significantly after `verified_commit`.
+  5. **Slice 2 Review Follow-Ups (`u07` non-blocking items):**
+     - `m-01`: Broaden `EXTERNAL_URL_RE` in `skills/interactive-architecture-guide/scripts/lib/rules.mjs` to `/^(?:[a-z][a-z0-9+.-]*:|\/\/)/i` so `data:`/`file:`/`javascript:` URI schemes are also rejected.
+     - `m-02`: Replace `html.matchAll(SCRIPT_TAG_RE)` in `skills/interactive-architecture-guide/scripts/lib/parser.mjs` `extractScriptBlocks` with a sequential `SCRIPT_OPEN_RE`/`SCRIPT_CLOSE_RE` cursor loop to eliminate `O(K * N)` rescanning on repeated `<script>x` without `</script>`.
+     - `N-01`: Filter leading-`-` `paneId`/`tabId` in `plugin/herdr_sdd_plugin.py` `_find_blocked_in_state`.
+     - `N-02`: Bump internal Node skill `package.json` `"version"` fields (`0.1.0`/`0.2.0` -> `"1.0.0"`) for complete version unity.
 - **Acceptance Gate G3:** Live OTLP test records real token/cost counters into HUD and triggers `⚠ BUDGET` circuit breaker; `jj` integration test creates parallel workspaces, runs `verify-branch`, and executes `jj op restore` rollback cleanly; Spec Kit interop tests pass `validate-context.mjs --strict`.
 
 ### Slice 4 (P3): MCP Platform, MCP Apps & Visual 2.0

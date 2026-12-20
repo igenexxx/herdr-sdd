@@ -2,7 +2,7 @@
 id: changes/2026-12-20-slice-2-herdr-native-plugin-and-safety/spec
 title: "Slice 2 Delta Specification — Native Plugin, Socket Transport & Safety 2.0"
 kind: change
-status: active
+status: archived
 owns:
   - slice-2-spec
 touches_canonical:
@@ -30,7 +30,7 @@ code_refs:
   - tests/test_skill_frontmatter.py
   - .github/workflows/ci.yml
 updated_at: "2026-12-20"
-verified_commit: "104f143"
+verified_commit: "4592c4b"
 ---
 
 # Slice 2 Delta Specification

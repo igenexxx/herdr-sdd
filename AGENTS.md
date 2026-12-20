@@ -5,7 +5,7 @@
 ## 1. Status & Scope
 - **Status:** `active`
 - **Purpose:** Spec-Driven SDLC orchestration, Zero-LLM live Top HUD & Watchdog, repository context compiler, and code-verified interactive architecture guides for Herdr `0.9.5+`.
-- **Stack:** Zero-dependency Python `3.10+` (`herdr-hud`, `herdr-orchestrate`), zero-dependency Node.js `20+` ESM (`repo-context`, `interactive-architecture-guide`), POSIX Bash (`install.sh`), cross-harness plugin manifests (Claude Code, Antigravity, Codex, Open Skills CLI).
+- **Stack:** Zero-dependency Python `3.10+` (`herdr-hud`, `herdr-orchestrate`, `plugin/`), zero-dependency Node.js `20+` ESM (`repo-context`, `interactive-architecture-guide`), POSIX Bash (`install.sh`), native `herdr-plugin.toml` + cross-harness plugin manifests.
 - **Platform context:** None (standalone repository).
 
 ## 2. Where to Read Next
@@ -13,7 +13,7 @@
 2. **Architecture & Contracts:** [context/architecture/architecture.md](context/architecture/architecture.md), [context/architecture/data-contracts.md](context/architecture/data-contracts.md)
 3. **Production Guardrails:** [context/architecture/guardrails-and-nfr.md](context/architecture/guardrails-and-nfr.md)
 4. **Open Decisions & Spikes:** [context/discussion/open-questions.md](context/discussion/open-questions.md)
-5. **Roadmap & Archived Slice 1:** [context/plan/roadmap.md](context/plan/roadmap.md), [context/changes/archive/2026-12-20-slice-1-stabilization-and-ci/README.md](context/changes/archive/2026-12-20-slice-1-stabilization-and-ci/README.md)
+5. **Roadmap & Archived Slices:** [context/plan/roadmap.md](context/plan/roadmap.md), [Slice 1](context/changes/archive/2026-12-20-slice-1-stabilization-and-ci/README.md), [Slice 2](context/changes/archive/2026-12-20-slice-2-herdr-native-plugin-and-safety/README.md)
 
 ## 3. Active Engineering Skills / Playbooks
 - Load applicable skills: `repo-context`, `herdr-orchestrate`, `herdr-hud`, `interactive-architecture-guide`, `herdr`.
@@ -22,11 +22,13 @@
 ## 4. Verification Commands
 ```bash
 bash -n install.sh
+ruff check --isolated --target-version py310 plugin skills/herdr-hud/src skills/herdr-hud/tests skills/herdr-orchestrate/scripts skills/herdr-orchestrate/tests tests
 python3 -m unittest discover -s tests -v
 (cd skills/herdr-hud && PYTHONPATH=src python3 -m unittest discover -s tests -v)
 python3 -m unittest discover -s skills/herdr-orchestrate/tests -v
 node --test skills/repo-context/scripts/validate-context.test.mjs
 node --test skills/interactive-architecture-guide/scripts/validate-guide.test.mjs
+python3 plugin/doctor.py --json
 node skills/repo-context/scripts/validate-context.mjs --repo . --mode active --strict
 ```
 

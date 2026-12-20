@@ -12,21 +12,22 @@ owns:
 code_refs:
   - README.md
   - plugin.json
+  - herdr-plugin.toml
   - install.sh
   - rules/AGENTS.md
 updated_at: "2026-12-20"
-verified_commit: "22a8e71"
+verified_commit: "4592c4b"
 ---
 
 # Herdr SDD Stack — Context Index
 
 > Canonical map of `herdr-sdd`. Start here, then follow the reading route for your task.
 
-**Status:** `active` | **Last updated:** 2026-12-20 | **Verified commit:** `22a8e71`
+**Status:** `active` | **Last updated:** 2026-12-20 | **Verified commit:** `4592c4b`
 
 ## 1. What We Are Building (One Paragraph)
 
-**Herdr SDD Stack** (`herdr-sdd`) is a cross-platform (macOS, WSL, native Linux), zero-dependency Spec-Driven Development (SDD) and multi-agent harness engineering stack built on top of [Herdr `0.9.5+`](https://herdr.dev) (Protocol 22). It unifies four orthogonal capabilities—repository context compilation & DAG validation (`repo-context`), multi-tab worktree SDLC orchestration with anti-reward-hacking verification (`herdr-orchestrate`), a Zero-LLM 1 Hz live Top HUD + Native Sidebar + Marathon Watchdog (`herdr-hud`), and code-verified interactive SVG architecture walkthroughs (`interactive-architecture-guide`)—evolving into a native Herdr Plugin (`herdr-plugin.toml`), direct Unix-socket event runtime, PreToolUse/OS-sandbox safety harness, local OTel GenAI FinOps collector, and MCP Apps platform.
+**Herdr SDD Stack** (`herdr-sdd`) is a cross-platform (macOS, WSL, native Linux), zero-dependency Spec-Driven Development (SDD) and multi-agent harness engineering stack built on top of [Herdr `0.9.5+`](https://herdr.dev) (Protocol 22). It unifies four orthogonal capabilities—repository context compilation & DAG validation (`repo-context`), multi-tab worktree SDLC orchestration with Pre-Execution Safety 2.0 hooks, OS sandboxing, `flock` event logging, and anti-reward-hacking verification (`herdr-orchestrate`), a Zero-LLM 1 Hz live Top HUD + Native Sidebar + Marathon Watchdog over direct Protocol 22 Unix socket transport (`herdr-hud`), and code-verified interactive SVG architecture walkthroughs (`interactive-architecture-guide`)—packaged as a native Herdr Plugin (`herdr-plugin.toml`) with a 24-harness `herdr-sdd-doctor`, evolving next into a local OTel GenAI FinOps collector, Jujutsu VCS adapter, and MCP Apps platform.
 
 ## 2. Document Map
 
@@ -42,13 +43,14 @@ verified_commit: "22a8e71"
 | Discussion | [discussion/open-questions.md](discussion/open-questions.md) | Product defaults Q1..Q5 and Stage 0 technical spikes T1..T5 |
 | Plan | [plan/roadmap.md](plan/roadmap.md) | Four-slice strategic roadmap (Slices 1–4, December 2026 -> 2027) |
 | Archived Change | [changes/archive/2026-12-20-slice-1-stabilization-and-ci/README.md](changes/archive/2026-12-20-slice-1-stabilization-and-ci/README.md) | Completed Slice 1 (P0) stabilization, bugfixes, CI matrix, and dogfooding |
+| Archived Change | [changes/archive/2026-12-20-slice-2-herdr-native-plugin-and-safety/README.md](changes/archive/2026-12-20-slice-2-herdr-native-plugin-and-safety/README.md) | Completed Slice 2 (P1) native Herdr plugin, Protocol 22 socket transport, Safety 2.0 & doctor |
 
 ## 3. Reading Routes (Progressive Disclosure)
 
 1. **New to the repo:** `overview/vision` -> `architecture/stack-decision` -> `architecture/architecture` -> `plan/roadmap`
 2. **Before writing code:** `discussion/open-questions` -> `architecture/guardrails-and-nfr` -> `architecture/data-contracts` -> `architecture/conventions`
-3. **Completed Slice 1 (P0) record:** `changes/archive/2026-12-20-slice-1-stabilization-and-ci/README.md` -> `report.md`
-4. **Designing Herdr Plugin / Socket / Safety (Slice 2):** `architecture/architecture` -> `architecture/data-contracts` -> `discussion/open-questions` (`T1`–`T3`) -> `plan/roadmap`
+3. **Completed Slice 1 & 2 records:** `changes/archive/2026-12-20-slice-1-stabilization-and-ci/report.md` -> `changes/archive/2026-12-20-slice-2-herdr-native-plugin-and-safety/report.md`
+4. **Designing OTel FinOps & VCS/SDD Expansion (Slice 3):** `architecture/architecture` -> `architecture/data-contracts` -> `discussion/open-questions` (`T4`) -> `plan/roadmap`
 
 ## 4. Conflict Precedence
 
@@ -60,8 +62,8 @@ verified_commit: "22a8e71"
 
 | Fact | Value |
 |---|---|
-| Primary runtime / language | Python `3.10+` stdlib (`herdr-hud`, `herdr-orchestrate`), Node.js `20+` ESM (`repo-context`, `interactive-architecture-guide`), Bash (`install.sh`) |
+| Primary runtime / language | Python `3.10+` stdlib (`herdr-hud`, `herdr-orchestrate`, `plugin/`), Node.js `20+` ESM (`repo-context`, `interactive-architecture-guide`), Bash (`install.sh`) |
 | Target host runtime | Herdr `0.9.5+` (Unix socket Protocol 22, native plugin v1, 24 agent kinds, 18 integrations) |
 | Supported OS / shells | macOS, WSL2 (native Linux distros on ext4), native Linux |
 | Data residency / telemetry | 100% local-first; zero outbound telemetry; OTLP collector binds strictly to `127.0.0.1` |
-| Current test baseline | 116 automated tests passing (`test_install`, `test_skill_frontmatter`, `herdr-hud`, `orch-guard`, `validate-context`, `validate-guide`) |
+| Current test baseline | 175 automated tests passing (`test_install`, `test_skill_frontmatter`, `test_plugin_and_doctor`, `herdr-hud`, `orch-guard`, `validate-context`, `validate-guide`) |

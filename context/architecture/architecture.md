@@ -8,13 +8,25 @@ owns:
   - component-map
   - herdr-integration
 code_refs:
+  - herdr-plugin.toml
+  - plugin/herdr_sdd_plugin.py
+  - plugin/doctor.py
+  - plugin/harness_audit.py
+  - plugin/toml_subset.py
   - skills/herdr-hud/src/herdr_hud/lifecycle.py
   - skills/herdr-hud/src/herdr_hud/runner.py
   - skills/herdr-hud/src/herdr_hud/watchdog.py
+  - skills/herdr-hud/src/herdr_hud/watchdog_filters.py
   - skills/herdr-hud/src/herdr_hud/herdr_client.py
+  - skills/herdr-hud/src/herdr_hud/socket_client.py
+  - skills/herdr-hud/src/herdr_hud/event_stream.py
   - skills/herdr-hud/src/herdr_hud/sdd.py
   - skills/herdr-orchestrate/scripts/orch-guard.py
   - skills/herdr-orchestrate/scripts/branch_guard.py
+  - skills/herdr-orchestrate/scripts/event_log.py
+  - skills/herdr-orchestrate/scripts/pre_tool_guard.py
+  - skills/herdr-orchestrate/scripts/shell_guard.py
+  - skills/herdr-orchestrate/scripts/safety_hooks.py
   - skills/herdr-orchestrate/scripts/harness_probe.py
   - skills/herdr-orchestrate/scripts/model_router.py
   - skills/repo-context/scripts/validate-context.mjs
@@ -22,16 +34,23 @@ code_refs:
   - skills/interactive-architecture-guide/scripts/validate-guide.mjs
   - skills/interactive-architecture-guide/scripts/lib/path-extractor.mjs
 updated_at: "2026-12-20"
-verified_commit: "22a8e71"
+verified_commit: "4592c4b"
 ---
 
 # System Architecture & Component Topology
 
 [<- Context Index](../index.md)
 
-## 1. Current Verified Topology (v1.0.0 — Slice 1 Hardened)
+## 1. Current Verified Topology (v1.0.0 — Slice 2 Native Plugin, Socket & Safety 2.0)
 
 ```text
++-----------------------------------------------------------------------------+
+| Native Herdr Plugin (herdr-plugin.toml + plugin/, Python 3.10+)             |
+|   herdr_sdd_plugin.py (5 actions, 2 panes, 2 link_handlers)                 |
+|   doctor.py + harness_audit.py + toml_subset.py + herdr-sdd-doctor          |
++--------------------------------------+--------------------------------------+
+                                       | invokes HUD, orch-guard & diagnostics
+                                       v
 +-----------------------------------------------------------------------------+
 | Layer 1: Intent & Spec Compiler (skills/repo-context/, Node 20+ ESM)        |
 |   validate-context.mjs -> scanner + frontmatter + glob-overlap (NFA)        |
@@ -41,49 +60,49 @@ verified_commit: "22a8e71"
                                        v
 +-----------------------------------------------------------------------------+
 | Layer 2: SDLC Orchestrator (skills/herdr-orchestrate/, Python 3.10+)        |
-|   orch-guard.py + branch_guard.py -> hydrate | resolve-models | probe |     |
-|   verify-branch (anti-cheat) | handoff                                      |
-|   harness_probe.py (live CLI --help/models) + model_router.py (@tier:*)     |
+|   orch-guard.py + branch_guard.py + event_log.py (flock .state.lock)        |
+|   pre_tool_guard.py + shell_guard.py + safety_hooks.py (PreToolUse+sandbox) |
+|   harness_probe.py + model_router.py (@tier:*) + references/ (<24KB SKILL)  |
 |   Lead in $HERDR_PANE_ID (80% bottom) orchestrates worker tabs + worktrees  |
 +--------------------------------------+--------------------------------------+
-                                       | .orchestrator/state.json + herdr CLI
+                                       | .orchestrator/events.jsonl + state.json
                                        v
 +-----------------------------------------------------------------------------+
 | Layer 3: Live HUD & Watchdog (skills/herdr-hud/, Python 3.10+)              |
-|   cli.py -> lifecycle.py (start/update/status/stop) -> sidebar.py (tokens)  |
-|   runner.py (1 Hz alt-screen TUI) -> pulse.py (Row 1) + canvas.py (Layer 2) |
-|   sdd.py (model/tier badges) + herdr_insights.py + watchdog.py (fail-closed)|
+|   cli.py (--transport) -> socket_client.py (AF_UNIX NDJSON) + event_stream  |
+|   lifecycle.py -> sidebar.py | runner.py -> pulse.py + canvas.py + sdd.py   |
+|   watchdog.py + watchdog_filters.py (3-state diff filter, fail-closed wake) |
 +--------------------------------------+--------------------------------------+
                                        | post-delivery codebase verification
                                        v
 +-----------------------------------------------------------------------------+
 | Layer 4: Visual Walkthrough (skills/interactive-architecture-guide/, Node)  |
-|   validate-guide.mjs -> parser.mjs (#guide-data JSON) + path-extractor.mjs  |
-|   + rules.mjs (GDE-001..GDE-006, zero node:vm)                              |
+|   validate-guide.mjs -> parser.mjs (linear #guide-data, isInsideDir)        |
+|   + path-extractor.mjs + rules.mjs (GDE-001..GDE-006, zero node:vm)         |
 +-----------------------------------------------------------------------------+
 ```
 
-## 2. Herdr `0.9.5+` Protocol 22 Surface (Current vs Target)
+## 2. Herdr `0.9.5+` Protocol 22 Surface (Implemented vs Target)
 
-| Herdr Capability | Current Usage (`v1.0.0`) | Target Evolution (Slices 2–4) |
+| Herdr Capability | Implemented (`v1.0.0`, Slices 1–2) | Target Evolution (Slices 3–4) |
 |---|---|---|
-| **Socket API (`herdr.sock`, Protocol 22)** | Invoked indirectly via `SubprocessHerdrClient` spawning `herdr` CLI per call | Persistent Unix socket client behind `HerdrPort` using `EventsSubscribeParams` (`PaneAgentStatusChangedEvent`, `PaneOutputMatchedEvent`) with CLI fallback |
-| **Plugin System (`herdr plugin`)** | Not yet used (installed via `install.sh` or harness plugins only) | First-class `herdr-plugin.toml` declaring `actions`, `events`, `panes` (`overlay`/`popup`/`split`), `startup`, and `link_handlers` |
-| **Worktree Management (`herdr worktree`)** | Manual `git worktree add` + manual `trustedWorkspaces` settings injection | Native `herdr worktree create --branch --base --path --trust-repository` (plus optional `VcsAdapter` for Jujutsu `jj`) |
-| **Agent Integrations (`herdr integration`)** | `install.sh` links skills across 9 harnesses via shared `HARNESS_SKILL_MAP` and runs idempotent `herdr integration install <kind>` | Full 24-kind discovery, version-drift detection via `herdr integration status`, and `herdr-sdd doctor` |
-| **Layout & Agent View (`layout.apply`, `agent.view.set`)** | Imperative `pane split down` + `pane swap` | Declarative `layout.apply` / plugin `panes` + native `agent.view.set` filtering for active SDD units |
+| **Socket API (`herdr.sock`, Protocol 22)** | `SocketHerdrClient` (per-RPC `AF_UNIX` NDJSON, `st_uid` + 8 MiB cap) + `AdaptiveHerdrClient` backoff/fallback + `HerdrEventStream` (`events.subscribe`) behind `HerdrPort` | Per-pane OTLP telemetry correlation & event-driven cross-provider `429` failover |
+| **Plugin System (`herdr plugin`)** | Native `herdr-plugin.toml` (Zero-Churn Option A: 5 actions, 2 panes, 2 link handlers, 0 warnings) + `plugin/herdr_sdd_plugin.py` | MCP App inline HUD & architecture guide views (Slice 4) |
+| **Worktree Management (`herdr worktree`)** | `orch-guard.py init-worktree` invoking `herdr worktree create --branch --base --path --no-focus --trust-repository` (with `git worktree add` fallback) + `safety_hooks.py` | Pluggable `VcsAdapter` adding Jujutsu (`jj workspace` + `jj op log` rollback) in Slice 3 |
+| **Agent Integrations (`herdr integration`)** | `plugin/doctor.py` + `harness_audit.py` audit all 24 harnesses, 18 integrations, 9 skill roots, and 4 safety tiers; `install.sh` upgrades outdated integrations via `--fix-integrations` | Continuous drift reporting in Slice 3 FinOps/doctor dashboards |
+| **Layout & Agent View (`layout.apply`, `agent.view.set`)** | Declarative plugin `[[panes]]` (`popup`/`split`) + `herdr plugin pane open` / `herdr agent focus` + `pane split`/`swap` | Optional `agent.view.set` filtering for active SDD units |
 | **Remote Machines (`herdr --machine`)** | Local-only execution | Optional remote worker placement in Slice 4 for heavy Linux builds from macOS/laptop Lead |
 
-## 3. Target Event & Telemetry Flows (Slices 2–3)
+## 3. Runtime Event & Telemetry Flows
 
-1. **Event-Driven HUD & Watchdog:**
-   `herdr.sock` pushes `PaneAgentStatusChangedEvent` and `PaneOutputMatchedEvent` (`429`, `RESOURCE_EXHAUSTED`, `REPORT .orchestrator/...`) -> `SocketHerdrClient` wakes `HudRunner` / `MarathonWatchdog` immediately -> Watchdog checks both `agent_status` AND `bg_shells`/`subagent_count` before waking Lead, or triggers immediate cross-provider `--blocked-model` failover.
-2. **Pre-Execution Safety Enforcement:**
-   `orch-guard.py hydrate` materializes a worktree-local hook bundle (`PreToolUse` / `PostToolUse`) + OS sandbox config (`Seatbelt`/`bubblewrap` or `workspace-write`) -> blocks out-of-scope file mutations, `immutablePaths` edits, secret reads, and remote pushes at tool-invocation time -> `verify-branch` remains the second deterministic gate at Refinery.
-3. **Zero-Dep OTLP FinOps Loop:**
+1. **Event-Driven HUD & Watchdog (Implemented — Slice 2):**
+   `SocketHerdrClient` executes unary Protocol 22 RPCs over `herdr.sock` with zero CLI forks while `HerdrEventStream` subscribes to `events.subscribe` (`pane.updated`, `pane.agent_detected`, `pane.exited`, `tab.*`, `workspace.updated`) to wake `HudRunner` and `MarathonWatchdog` immediately; `watchdog_filters.py` applies a 3-state diff filter before quota matching, and `AdaptiveHerdrClient` falls back to `SubprocessHerdrClient` with exponential backoff (`1..30s`) on transport failure.
+2. **Pre-Execution Safety 2.0 Enforcement (Implemented — Slice 2):**
+   `orch-guard.py init-worktree` writes `0o700` unit policies outside the worktree, installs dialect-specific `PreToolUse` hooks (`agy`, `claude`, `copilot`) routed to `pre_tool_guard.py` + `shell_guard.py`, probes `bwrap`/`sandbox-exec` functionally, and records `worktree.init`; Refinery `branch_guard.py` enforces the second deterministic gate (`PLAN_NOT_FOUND`, `UNKNOWN_UNIT`, `DIRTY_WORKTREE`, `READONLY_UNIT_MODIFIED`, `SYMLINK_ESCAPE`).
+3. **Concurrency-Safe Orchestration State (Implemented — Slice 2):**
+   `event_log.py` guards `.orchestrator/events.jsonl` and atomic `state.json` materialization (`tempfile` + `os.replace`) with advisory `fcntl.flock` on `.orchestrator/.state.lock` across `hydrate`, `resolve-models`, `handoff`, `record-event`, and `rebuild-state`.
+4. **Zero-Dep OTLP FinOps Loop (Target — Slice 3):**
    `herdr-hud` binds an ephemeral `127.0.0.1` HTTP JSON receiver -> injects `OTEL_EXPORTER_OTLP_ENDPOINT` into worker panes -> aggregates per-unit input/output/cache tokens and estimated USD cost -> renders live FinOps badges in HUD and triggers budget circuit breakers when unit/slice caps are exceeded.
-4. **Concurrency-Safe Orchestration State:**
-   All writers (`orch-guard.py`, Lead, `watchdog`) append typed events to `.orchestrator/events.jsonl` under `fcntl.flock` and atomically materialize `.orchestrator/state.json` via `tempfile` + `os.replace`.
 
 ## 4. Component Boundaries & Dependency Direction
 

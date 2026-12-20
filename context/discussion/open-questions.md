@@ -11,7 +11,7 @@ code_refs:
   - skills/herdr-hud/src/herdr_hud/herdr_client.py
   - skills/herdr-orchestrate/scripts/orch-guard.py
 updated_at: "2026-12-20"
-verified_commit: "2988bf0"
+verified_commit: "4592c4b"
 ---
 
 # Open Questions & Stage 0 Technical Spikes

@@ -8,14 +8,17 @@ owns:
   - json-schemas
   - wire-formats
 code_refs:
+  - herdr-plugin.toml
   - skills/repo-context/schemas/change-plan.schema.json
   - skills/repo-context/schemas/frontmatter.schema.json
   - skills/repo-context/schemas/validator-config.schema.json
   - skills/herdr-orchestrate/config/model-routing.json
+  - skills/herdr-orchestrate/scripts/event_log.py
   - skills/herdr-hud/config/defaults.json
+  - skills/herdr-hud/src/herdr_hud/socket_client.py
   - skills/interactive-architecture-guide/config/validator-rules.json
 updated_at: "2026-12-20"
-verified_commit: "22a8e71"
+verified_commit: "4592c4b"
 ---
 
 # Data Contracts, Schemas & Wire Formats
@@ -32,9 +35,10 @@ Authoritative schema: [change-plan.schema.json](../../skills/repo-context/schema
 
 ## 2. `.orchestrator/` Runtime State Contracts (Git-Ignored)
 
-- **`.orchestrator/state.json`:** hydrated by `orch-guard.py hydrate`. Required keys: `leadShift`, `changeSlug`, `planPath`, `tier`, `baseBranch`, `defaultKind`, `immutablePaths`, `globalVerifyCmds`, `ownedTabs[]`, `ownedPanes[]`, `sessions[]`, `processes[]`, `units[]` (preserving `allowImmutableEdits`, `attempts`, `negativeConstraints`, routing flags, and pin booleans).
+- **`.orchestrator/state.json`:** hydrated by `orch-guard.py hydrate` and updated atomically via `event_log.py`. Required keys: `leadShift`, `changeSlug`, `planPath`, `tier`, `baseBranch`, `defaultKind`, `immutablePaths`, `globalVerifyCmds`, `ownedTabs[]`, `ownedPanes[]`, `sessions[]`, `processes[]`, `units[]` (preserving `allowImmutableEdits`, `attempts`, `negativeConstraints`, routing flags, and pin booleans), plus `lastEventSeq`.
 - **`.orchestrator/harness-capabilities.json` (Schema v2.0):** TTL-cached (`cacheTtlSeconds: 3600`) output of `harness_probe.py` keyed by Herdr `--kind`, storing `binary`, `usable`, `modelFlag`, `effortFlag`, `fallbackFlag`, `autoTierFlag`, `settingsFlag`, `supportedEfforts[]`, `autoApproveFlags[]`, `modelsSubcommand`, `discoveredModels[]`, `classifiedTiers{}`, `warnings[]`.
-- **`.orchestrator/events.jsonl` (Target — Slice 2):** append-only NDJSON event log synchronized via `fcntl.flock` (`ts`, `seq`, `actor`, `type`, `unitId`, `payload`). `state.json` becomes an atomically materialized view rebuilt deterministically from `events.jsonl`.
+- **`.orchestrator/events.jsonl` (Implemented — Slice 2):** append-only NDJSON event log (`ts`, `seq`, `actor`, `type`, `unitId`, `payload`) synchronized via advisory `fcntl.flock` on `.orchestrator/.state.lock` (`0o700` dir). `materialize_state()` uses a lossless 2-primitive reducer (`payload.snapshot` full replacement + `payload.statePatch`/`payload.unitPatch` deep merge) and tracks `lastEventSeq`; managed via `orch-guard.py record-event` and `rebuild-state`.
+- **`.orchestrator/policies/unit-policy-<unitId>.json` (`0o700` dir):** out-of-worktree `PreToolUse` policy consumed by `pre_tool_guard.py --policy <path> --dialect {agy,claude,copilot}`.
 
 ## 3. `herdr-hud` Session & Snapshot Contracts
 
@@ -42,16 +46,16 @@ Session artifacts live strictly outside the user repository under `${TMPDIR}/her
 - **`session.json`:** `workspace_id`, `tab_id`, `lead_pane_id`, `hud_pane_id`, `project_dir`, `mode` (`"top-hud"|"sidebar-only"`), `sdd_enabled`, `plan_path`, `started_at`, `worker_tabs[]`.
 - **`state.json`:** `goal`, `progress`, `phase`, `steps[]`, `workers{pane_id: {task, name?}}`, `watchdog{status, target?, reason?, resume_at?, stalled_unit?, pane_id?, updated_at}` (statuses include `watching`, `quota_cooldown` clamped to `[30, max_quota_cooldown_sec]` where `max_quota_cooldown_sec` defaults to `21600`, and non-wakeable `billing_blocked`), plus custom keys from `--state-json` and (Slice 3) `finops{total_usd, by_unit{}, cache_hit_ratio}`.
 - **`snapshot.json` (piped to `render.*` on `stdin` at 1 Hz):** `now`, `tick`, `elapsed_sec`, `lead_bg_shells`, `detection{bg_shells, subagent_count, subagents[], tokens_text, model_text}`, `tabs[]`, `ui{view, hide_done, scroll}`, `viewport{cols, canvas_rows, total_rows}`, `session`, `state`, `workers[]`, `herdr_snapshot`.
+- **Protocol 22 Unix Socket Transport (`herdr.sock`):** selected via `--transport {auto,socket,subprocess}` or `HERDR_HUD_TRANSPORT` (default `auto`). `SocketHerdrClient` sends newline-delimited JSON `{"id","method","params"}\n` over `AF_UNIX` `SOCK_STREAM` (verifying `st_uid == os.getuid()` and `8 MiB` frame cap); `HerdrEventStream` holds a persistent `events.subscribe` stream waking `HudRunner`/`MarathonWatchdog`; `AdaptiveHerdrClient` falls back to `SubprocessHerdrClient` with `1..30s` exponential backoff on `HerdrTransportError`.
 
-## 4. Native Herdr Plugin Manifest (`herdr-plugin.toml`, Target — Slice 2)
+## 4. Native Herdr Plugin Manifest (`herdr-plugin.toml`, Implemented — Slice 2)
 
-Conforms to Herdr `0.9.5+` Protocol 22 `InstalledPluginInfo` schema:
-- Metadata: `plugin_id = "herdr-sdd"`, `name`, `version`, `min_herdr_version = "0.9.5"`, `platforms = ["linux", "macos"]`.
-- `[[actions]]`: `action_id`, `title`, `command`, `contexts` (`global|workspace|tab|pane|selection`).
-- `[[events]]`: `on` (Herdr event name), `command` (invoked with `HERDR_BIN_PATH` and event context).
-- `[[panes]]`: `id`, `title`, `command`, `placement` (`overlay|popup|split|tab|zoomed`), optional `width`/`height`.
-- `[[startup]]`: background/sidebar init hook.
-- `[[link_handlers]]`: `id`, `title`, `pattern` (e.g. `.orchestrator/report-*.md`, `context/changes/*`), `action`.
+Verified Zero-Churn Option A manifest (0 warnings under Herdr `0.9.5+` `herdr plugin link .`; omits global `[[events]]`/`[[startup]]` to avoid cross-workspace subprocess forks):
+- **Metadata:** `id = "herdr-sdd"`, `name = "Herdr SDD Stack"`, `version = "1.0.0"`, `description`, `min_herdr_version = "0.9.5"`, `platforms = ["linux", "macos"]`.
+- **`[[actions]]`** (`id`, `title`, `description`, `contexts`, `command[]`): `sdd:dashboard`, `sdd:verify-branch`, `sdd:jump-blocked`, `sdd:doctor`, `sdd:open-artifact`.
+- **`[[panes]]`** (`id`, `title`, `description`, `placement`, optional `width`/`height`, `command[]`): `sdd-dashboard` (`popup`, `88%` x `78%`) and `sdd-doctor` (`split`).
+- **`[[link_handlers]]`** (`id`, `title`, `pattern`, `action`): `sdd-report` (`.orchestrator/report-*.md`) and `sdd-change-pack` (`context/changes/*`) -> `sdd:open-artifact`.
+- **Runtime Context & Exact Herdr `0.9.5` CLI Invocations:** Workspace CWD resolves from `HERDR_PLUGIN_CONTEXT_JSON` (`focused_pane_cwd` -> `workspace_cwd` -> `os.getcwd()`). Plugin actions invoke `herdr plugin pane open --plugin herdr-sdd --entrypoint <id> --focus --cwd <ws>` and `herdr agent focus <pane_id>`.
 
 ## 5. Local OTLP/HTTP JSON Contract (Target — Slice 3)
 
