@@ -24,6 +24,12 @@ def sanitize_label(raw: Any, *, max_len: int = 128) -> str:
     return _CTRL_RE.sub("", strip_ansi(raw)).strip()[:max_len]
 
 
+def format_machine_badge(machine: Any) -> str:
+    """Return a sanitized '@<machine>' badge (max 20 chars) or '' if blank/control-only."""
+    cleaned = sanitize_label(machine, max_len=20)
+    return f"@{cleaned}" if cleaned else ""
+
+
 def sanitize_unit_id(raw: Any, *, fallback: str = "unknown") -> str:
     """Sanitize a herdr.unit_id attribute to strict ^[A-Za-z0-9_-]{1,64}$."""
     cleaned = sanitize_label(raw, max_len=64)

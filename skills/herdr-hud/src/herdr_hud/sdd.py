@@ -12,6 +12,7 @@ from typing import Any
 from .ansi import style
 from .finops_view import (
     _render_watchdog_badge,
+    format_machine_badge,
     render_header_status_badges,
     resolve_finops_data,
 )
@@ -122,7 +123,7 @@ def _format_stale_age(age_sec: int) -> str:
 
 
 def _unit_is_live(unit: Mapping[str, Any], live_pane_ids: frozenset[str] | None, live_tab_ids: frozenset[str] | None) -> bool:
-    if live_pane_ids is None:
+    if live_pane_ids is None or format_machine_badge(unit.get("machine")):
         return True
     pane_id = str(unit.get("paneId") or unit.get("pane_id") or "").strip()
     if pane_id and pane_id in live_pane_ids:
@@ -250,12 +251,14 @@ def _format_unit_row(unit: Mapping[str, Any], diff_stat: str) -> str:
     tag = _short_model(str(unit.get("model") or "")) or str(unit.get("modelTier") or "").strip()[:18]
     badge = f"{role}·{tag}" if (role and tag) else (role or tag)
     role_part = f" [{badge}]" if badge else ""
+    machine_badge = format_machine_badge(unit.get("machine"))
+    machine_part = f" {style(machine_badge, fg='magenta')}" if machine_badge else ""
     gates = _render_gate_pills(unit)
     diff_part = f" {style(diff_stat, fg='yellow')}" if diff_stat else ""
     title = str(unit.get("title", ""))
     return (
         f" {style(icon, fg=fg, bold=(status in ('running', 'blocked', 'failed')))} "
-        f"{style(uid, fg='white', bold=True)}{style(role_part, fg='blue')} "
+        f"{style(uid, fg='white', bold=True)}{style(role_part, fg='blue')}{machine_part} "
         f"{gates}{diff_part}  {title}"
     )
 
@@ -321,7 +324,7 @@ def render_sdd_dashboard(
     for unit in ordered[: max(0, max_rows - 1)]:
         wt = str(unit.get("worktree", ""))
         diff_stat = ""
-        if str(unit.get("status", "pending")) in ("running", "review") and wt and diff_budget > 0:
+        if str(unit.get("status", "pending")) in ("running", "review") and wt and diff_budget > 0 and not format_machine_badge(unit.get("machine")):
             diff_stat = _short_worktree_diff(wt)
             diff_budget -= 1
         row_lines.append(_format_unit_row(unit, diff_stat))

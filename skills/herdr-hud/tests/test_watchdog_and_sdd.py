@@ -14,7 +14,7 @@ from unittest import mock
 
 from herdr_hud.ansi import strip_ansi
 from herdr_hud.config import HudConfigurationError, default_config_path, load_config
-from herdr_hud.finops_view import build_failover_prompt
+from herdr_hud.finops_view import build_failover_prompt, format_machine_badge
 from herdr_hud.herdr_client import HerdrCommandError, PaneRect
 from herdr_hud.sdd import (
     _format_unit_row,
@@ -1116,6 +1116,104 @@ class SddAndWatchdogTest(unittest.TestCase):
         long_prompt = build_failover_prompt("p" * 50, "\x00\x1b[31m\x1b[0m", "k" * 50)
         self.assertIn(f"Worker {'p' * 32} (?)", long_prompt)
         self.assertIn(f"--blocked-kind ? to failover to {'k' * 32}", long_prompt)
+
+    def test_format_machine_badge_sanitizes_ansi_control_chars_and_truncates(self) -> None:
+        cases = (
+            ("gpu-01", "@gpu-01"),
+            ("  eu.build_2  ", "@eu.build_2"),
+            ("\x1b[31mgpu-1\x1b[0m\r\n\x07", "@gpu-1"),
+            ("box\x1b]0;pwn\x07-2\x00\t", "@box-2"),
+            ("m" * 30, "@" + ("m" * 20)),
+            ("", ""),
+            ("   \t\r\n  ", ""),
+            ("\x1b[31m\x1b[0m\x00\x07", ""),
+            (None, ""),
+            (123, ""),
+        )
+        for raw, expected in cases:
+            with self.subTest(raw=raw):
+                got = format_machine_badge(raw)
+                self.assertEqual(got, expected)
+                self.assertNotIn("\x1b", got)
+                self.assertNotIn("\r", got)
+                self.assertNotIn("\n", got)
+
+    def test_sdd_dashboard_renders_machine_badge_and_skips_local_stale_for_remote_units(self) -> None:
+        row_remote = strip_ansi(_format_unit_row(
+            {
+                "id": "u03", "role": "dev-back", "modelTier": "paired", "status": "running",
+                "machine": "\x1b[31mgpu-01\x1b[0m\r\n", "stageStates": {"dev": "running"}, "title": "Remote task",
+            },
+            "",
+        ))
+        self.assertIn("@gpu-01", row_remote)
+        self.assertNotIn("\x1b", row_remote)
+        self.assertNotIn("\r", row_remote)
+
+        row_blank_machine = strip_ansi(_format_unit_row(
+            {"id": "u04", "role": "qa", "status": "pending", "machine": "\x1b[31m\x1b[0m\t", "title": "Local"},
+            "",
+        ))
+        self.assertNotIn("@", row_blank_machine)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            orch_dir = root / ".orchestrator"
+            orch_dir.mkdir()
+            state_file = orch_dir / "state.json"
+            state_file.write_text(
+                json.dumps({
+                    "changeSlug": "2026-12-20-remote",
+                    "units": [
+                        {
+                            "id": "u01", "status": "running", "paneId": "remote:p9",
+                            "machine": "gpu-01", "worktree": str(root),
+                            "stageStates": {"dev": "running"}, "title": "Remote live",
+                        },
+                        {
+                            "id": "u02", "status": "running", "paneId": "w9:dead",
+                            "stageStates": {"dev": "running"}, "title": "Local dead",
+                        },
+                        {
+                            "id": "u03", "status": "running", "paneId": "w9:dead2",
+                            "machine": "\x1b[31m\x1b[0m\t",
+                            "stageStates": {"dev": "running"}, "title": "Control-only machine",
+                        },
+                    ],
+                }),
+                encoding="utf-8",
+            )
+            now = 2_000_000_000.0
+            os.utime(state_file, (now - 10, now - 10))
+            with mock.patch("herdr_hud.sdd._short_worktree_diff", return_value="+99 -1") as mock_diff:
+                lines_fresh = render_sdd_dashboard(
+                    str(root), {}, cols=140, max_rows=6, now=now,
+                    live_pane_ids=frozenset({"w9:local-only"}), state_max_age_sec=21600,
+                )
+            # Remote unit skips local git diff invocation
+            mock_diff.assert_not_called()
+            rows_by_uid = {
+                strip_ansi(ln).split()[1]: strip_ansi(ln)
+                for ln in lines_fresh[1:]
+            }
+            # Remote running unit stays running with @gpu-01 badge (not falsely flipped to stale!)
+            self.assertIn("@gpu-01", rows_by_uid["u01"])
+            self.assertIn("DEV⠋", rows_by_uid["u01"])
+            self.assertNotIn("stale", rows_by_uid["u01"])
+            # Local dead unit and control-only machine unit still flip to stale
+            self.assertIn("DEV◌ stale", rows_by_uid["u02"])
+            self.assertIn("DEV◌ stale", rows_by_uid["u03"])
+            self.assertNotIn("@", rows_by_uid["u03"])
+
+            # Genuinely stale state.json (3 days old) still marks remote unit stale
+            os.utime(state_file, (now - 3 * 86400, now - 3 * 86400))
+            lines_old = render_sdd_dashboard(
+                str(root), {}, cols=140, max_rows=6, now=now,
+                live_pane_ids=frozenset({"w9:local-only"}), state_max_age_sec=21600,
+            )
+            self.assertIn("stale 3d", strip_ansi(lines_old[0]))
+            old_u01 = next(strip_ansi(ln) for ln in lines_old[1:] if "u01" in strip_ansi(ln))
+            self.assertIn("DEV◌ stale", old_u01)
 
 
 if __name__ == "__main__":

@@ -60,6 +60,8 @@ class OrchGuardTest(unittest.TestCase):
             ["rebuild-state", "--help"],
             ["init-worktree", "--help"],
             ["vcs-rollback", "--help"],
+            ["probe-machines", "--help"],
+            ["remote-plan", "--help"],
         ]
         for args in invocations:
             with self.subTest(args=args):

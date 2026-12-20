@@ -29,6 +29,7 @@ from model_router import (
     build_probe_report,
     load_routing_config,
 )
+from remote_machine import register_remote_subcommands, validate_unit_remote_fields
 from safety_hooks import init_worktree
 from vcs_adapter import VALID_VCS_MODES, VcsError, vcs_rollback
 
@@ -42,7 +43,7 @@ DONE_STATUSES = frozenset({"merged", "done"})
 _PLAN_UNIT_KEYS: tuple[str, ...] = (
     "id", "title", "role", "mode", "dependsOn", "ownedPaths", "readRoute", "verifyCmds",
     "requiredGates", "browserGate", "kind", "modelTier", "model", "effort",
-    "subagentPolicy", "allowImmutableEdits", "budgetUsd", "fallbackKinds",
+    "subagentPolicy", "allowImmutableEdits", "budgetUsd", "fallbackKinds", "machine", "remoteCwd",
 )
 _RESOLVE_OUTPUT_KEYS: tuple[str, ...] = (
     "id", "kind", "modelTier", "model", "effort", "fallbackModel",
@@ -61,6 +62,7 @@ def compute_ready_units(units: Sequence[Mapping[str, Any]]) -> list[str]:
 
 
 def _merge_plan_unit(pu: Mapping[str, Any], existing: Mapping[str, Any]) -> dict[str, Any]:
+    validate_unit_remote_fields(pu)
     pins = {f"{k}Pinned": True for k in ("kind", "modelTier", "model", "effort") if pu.get(k)}
     return {
         "status": "pending", "attempts": 0, "negativeConstraints": [],
@@ -319,9 +321,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         p = sub.add_parser(name, help=help_text)
         for opt, kw in opts:
             p.add_argument(opt, **kw)
+    register_remote_subcommands(sub)
     args = parser.parse_args(argv)
     try:
-        return _HANDLERS[args.command](args)
+        handler = getattr(args, "handler", None) or _HANDLERS[args.command]
+        return handler(args)
     except (ValueError, TypeError, OSError, json.JSONDecodeError, ModelRoutingConfigError, VcsError) as exc:
         print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False))
         return 2
