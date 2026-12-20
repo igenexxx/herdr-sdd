@@ -1,23 +1,39 @@
-# OpenSpec Interop Mode (`change_backend: openspec`)
+# External Change Backend Interop (`openspec` | `spec-kit` | `kiro` | `beads`)
 
-When a repository adopts **`@fission-ai/openspec`** (`openspec/specs/` + `openspec/changes/`) alongside `repo-context`, both tools complement each other **only if ownership is strictly partitioned** so there is never a dual change tracker.
+When a repository uses an external spec-driven or issue-driven tracker alongside `repo-context`, both tools coexist cleanly **only when ownership is partitioned** so there is never more than one active change tracker at a time (`CTX-015`).
 
-## 1. Ownership Boundary (Zero Overlap)
+## 1. Supported External Backends & Upstream Layouts
+
+| `change_backend` | Root Dir | Active Item Sources | Ignored / Inactive Entries |
+|---|---|---|---|
+| **`openspec`** | `openspec/` | `openspec/changes/*` | `archive`, dotfiles (`.keep`), `README.md` |
+| **`spec-kit`** | `.specify/` | `.specify/specs/*` and top-level `specs/*` (only when `.specify/` exists) | `archive`, dotfiles, `README.md` |
+| **`kiro`** | `.kiro/specs/` | `.kiro/specs/*` | `archive`, dotfiles, `README.md` (`.kiro/steering/` or `.kiro/settings/` alone do not trigger) |
+| **`beads`** | `.beads/` | Open/non-closed issues in `.beads/issues.jsonl` and active items in `.beads/issues/*` | `closed`/`done`/`completed`/`archived`/`tombstone`/`cancelled` JSONL rows, `archive`, dotfiles, `README.md` |
+
+## 2. Ownership Boundary (Zero Overlap)
 
 | Layer | Owner | Files |
 |---|---|---|
 | **Architectural & Operational SSOT** | `repo-context` | `AGENTS.md`, `context/index.md`, `context/overview/*`, `context/architecture/*` (stack decisions, data contracts, guardrails & NFR, conventions), `context/design/ui-spec.md`, `context/discussion/open-questions.md`, `context/plan/roadmap.md`, `.evidence/` |
-| **Product / Behavioral Specs & Feature Delivery** | `openspec` | `openspec/config.yaml`, `openspec/specs/`, `openspec/changes/`, `openspec/changes/archive/` |
+| **Feature Specs / Active Issues** | Declared external backend | `openspec/`, `.specify/` (+ `specs/`), `.kiro/specs/`, or `.beads/` |
 
-## 2. Enabling Interop in a Repository
+## 3. Enabling Interop in a Repository
 
-1. Declare `change_backend: openspec` in `context/index.md` frontmatter.
-2. Reference `openspec/` from root `AGENTS.md` (e.g., under `Where to Read Next` and `Verification Commands` alongside `openspec validate --strict`).
-3. Keep `context/changes/` free of active change packs (existing completed packs should be moved to `context/changes/archive/`).
-4. Run `node ~/.agents/skills/repo-context/scripts/validate-context.mjs --repo . --strict` to verify `CTX-015` passes cleanly.
+1. Declare `change_backend: <openspec|spec-kit|kiro|beads>` in `context/index.md` frontmatter.
+2. Reference the backend root directory (`openspec/`, `.specify/`, `.kiro/specs/`, or `.beads/`) in root `AGENTS.md`.
+3. Keep `context/changes/` free of active change packs (move completed packs to `context/changes/archive/`).
+4. Run `validate-context.mjs --repo . --mode active --strict` to confirm `CTX-015` passes with 0 errors and 0 warnings.
 
-## 3. Combined Delivery Workflow
+## 4. `CTX-015` Enforcement Rules
 
-1. **Feature cycle in OpenSpec:** Run `/openspec` (`explore` -> `propose` -> `apply` -> `verify` -> `archive`) to implement the feature and merge behavioral deltas into `openspec/specs/`.
-2. **Architectural sync in `repo-context` (only when impacted):** If the archived OpenSpec change modified system architecture, wire/DB contracts, security/FinOps guardrails, UI design specs, or `code_refs`, update the affected `context/architecture/*` or `context/design/*` docs and run `repo-context` `audit` (`validate-context.mjs --strict`).
-3. **Never track the same feature in both `context/changes/` and `openspec/changes/`:** `CTX-015` fails with an `error` whenever both directories contain active changes simultaneously.
+1. **Dual active trackers (`error`):** Fails if `context/changes/` and any external backend both have active items, or if two or more external backends have active items simultaneously.
+2. **Declared backend conflict (`error`):** Fails if an active pack exists in `context/changes/` while an external `change_backend` is declared.
+3. **Undeclared external directory (`warn`):** Warns when an external backend root dir exists without matching `change_backend` in `context/index.md`.
+4. **Missing declared directory (`warn`):** Warns when `change_backend` names an external backend whose root dir does not exist.
+5. **Missing `AGENTS.md` reference (`warn`):** Warns when root `AGENTS.md` omits reference to the declared external backend directory.
+
+## 5. Combined Delivery Workflow
+
+1. **Deliver in the declared backend:** Propose, implement, verify, and close/archive features in OpenSpec, Spec Kit, Kiro, or Beads.
+2. **Sync architecture in `repo-context` (only when impacted):** When a feature alters architecture, contracts, guardrails, UI specs, or `code_refs`, update affected `context/` docs (advancing `updated_at` and `verified_commit`) and run `validate-context.mjs --repo . --mode active --strict`.

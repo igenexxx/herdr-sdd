@@ -23,6 +23,25 @@
   "changesSubdir": "changes",
   "changesArchiveSubdir": "changes/archive",
   "openspecDir": "openspec",
+  "externalChangeBackends": {
+    "openspec": {
+      "rootDir": "openspec",
+      "activeDirs": ["openspec/changes"]
+    },
+    "spec-kit": {
+      "rootDir": ".specify",
+      "activeDirs": [".specify/specs", "specs"]
+    },
+    "kiro": {
+      "rootDir": ".kiro/specs",
+      "activeDirs": [".kiro/specs"]
+    },
+    "beads": {
+      "rootDir": ".beads",
+      "activeDirs": [".beads/issues"],
+      "activeJsonlFiles": [".beads/issues.jsonl"]
+    }
+  },
   "planFileName": "plan.json",
   "guardrailsDocRelPath": "architecture/guardrails-and-nfr.md",
   "openQuestionsDocRelPath": "discussion/open-questions.md",
@@ -31,7 +50,8 @@
   "validKinds": ["index", "canonical", "change", "prompt", "archived"],
   "validStatuses": ["draft", "active", "completed", "superseded", "archived"],
   "validDesignBackends": ["claude-design", "google-stitch", "none"],
-  "validChangeBackends": ["repo-context", "openspec"],
+  "validChangeBackends": ["repo-context", "openspec", "spec-kit", "kiro", "beads"],
+  "validVcsModes": ["auto", "git", "jj"],
   "validPlanTiers": ["S", "M", "L"],
   "validUnitModes": ["write", "readonly"],
   "validModelTiers": ["frontier", "paired", "balanced", "fast"],
@@ -70,6 +90,10 @@
     "maxTotalCanonicalMarkdownBytes": 256000,
     "maxNonMarkdownBytes": 51200,
     "maxSvgBytes": 102400
+  },
+  "drift": {
+    "minChangedCodeRefsForWarn": 1,
+    "maxDiffLinesBeforeWarn": 50
   },
   "requiredGuardrailPatterns": [
     {
@@ -113,6 +137,7 @@
     "CTX-013": "warn",
     "CTX-014": "warn",
     "CTX-015": "warn",
-    "CTX-016": "error"
+    "CTX-016": "error",
+    "CTX-017": "warn"
   }
 }

@@ -39,74 +39,111 @@ const ctx014 = {
   },
 };
 
+const formatBackendSummary = (backends) =>
+  backends.map((b) => `${b.name} (${b.rootDir}/)`).join(', ');
+
 const ctx015 = {
   id: 'CTX-015',
   canHandle: (ctx) => ctx.snapshot.hasContextDir,
   evaluate: (ctx) => {
-    const { changesSubdir, openspecDir } = ctx.config;
-    const { hasOpenspecDir, activeOpenspecChangeDirs, rootAgentsDoc } = ctx.snapshot;
+    const { changesSubdir, rootAgentsFile } = ctx.config;
+    const { externalBackends, rootAgentsDoc } = ctx.snapshot;
+    const allExternal = Object.values(externalBackends ?? {});
     const declaredBackend = ctx.indexDoc?.frontmatter?.change_backend ?? null;
+    const declaredExternal =
+      declaredBackend && declaredBackend !== 'repo-context'
+        ? (externalBackends?.[declaredBackend] ?? null)
+        : null;
     const indexDisplay = ctx.indexDoc?.displayPath ?? `context/${ctx.config.indexDocRelPath}`;
 
     const activeRepoChanges = ctx.snapshot.activeDocs.filter(
       (doc) => isChangeDoc(doc, changesSubdir, '/README.md') && doc.frontmatter?.status === 'active',
     );
     const hasActiveRepoChanges = activeRepoChanges.length > 0;
-    const hasActiveOpenspecChanges = activeOpenspecChangeDirs.length > 0;
+    const activeExternals = allExternal.filter((b) => b.activeItems.length > 0);
+    const presentExternals = allExternal.filter((b) => b.exists);
 
-    return [
-      ...(hasActiveRepoChanges && hasActiveOpenspecChanges
+    const dualTrackerIssues =
+      hasActiveRepoChanges && activeExternals.length > 0
         ? [
             makeIssue(
               ctx,
               'CTX-015',
               `context/${changesSubdir}/`,
-              `Dual active change trackers detected (context/${changesSubdir}/ and ${openspecDir}/changes/). Use a single change backend to preserve SSOT.`,
+              `Dual active change trackers detected (context/${changesSubdir}/ and ${formatBackendSummary(activeExternals)}). Use a single change backend to preserve SSOT.`,
               'error',
             ),
           ]
-        : []),
-      ...(declaredBackend === 'openspec' && hasActiveRepoChanges && !hasActiveOpenspecChanges
+        : [];
+
+    const multiExternalIssues =
+      !hasActiveRepoChanges && activeExternals.length >= 2
+        ? [
+            makeIssue(
+              ctx,
+              'CTX-015',
+              indexDisplay,
+              `Multiple concurrent active external change trackers detected (${formatBackendSummary(activeExternals)}). Use a single change backend to preserve SSOT.`,
+              'error',
+            ),
+          ]
+        : [];
+
+    const declaredConflictIssues =
+      declaredExternal && hasActiveRepoChanges && activeExternals.length === 0
         ? [
             makeIssue(
               ctx,
               'CTX-015',
               activeRepoChanges[0].displayPath,
-              `Active change pack found in context/${changesSubdir}/ while change_backend: openspec is declared. Track feature changes in ${openspecDir}/changes/.`,
+              `Active change pack found in context/${changesSubdir}/ while change_backend: ${declaredExternal.name} is declared. Track feature changes in ${declaredExternal.rootDir}/.`,
               'error',
             ),
           ]
-        : []),
-      ...(hasOpenspecDir && declaredBackend !== 'openspec'
+        : [];
+
+    const undeclaredDirIssues = presentExternals
+      .filter((b) => b.name !== declaredBackend)
+      .map((b) =>
+        makeIssue(
+          ctx,
+          'CTX-015',
+          indexDisplay,
+          `Detected ${b.rootDir}/ directory without "change_backend: ${b.name}" in ${indexDisplay}. Declare change_backend: ${b.name} or remove unused ${b.rootDir}/.`,
+        ),
+      );
+
+    const missingDeclaredDirIssues =
+      declaredExternal && !declaredExternal.exists
         ? [
             makeIssue(
               ctx,
               'CTX-015',
               indexDisplay,
-              `Detected ${openspecDir}/ directory without "change_backend: openspec" in ${indexDisplay}. Declare change_backend: openspec or remove unused ${openspecDir}/.`,
+              `Declared "change_backend: ${declaredExternal.name}" in ${indexDisplay}, but ${declaredExternal.rootDir}/ directory does not exist.`,
             ),
           ]
-        : []),
-      ...(declaredBackend === 'openspec' && !hasOpenspecDir
-        ? [
-            makeIssue(
-              ctx,
-              'CTX-015',
-              indexDisplay,
-              `Declared "change_backend: openspec" in ${indexDisplay}, but ${openspecDir}/ directory does not exist.`,
-            ),
-          ]
-        : []),
-      ...(declaredBackend === 'openspec' && rootAgentsDoc && !rootAgentsDoc.rawContent.includes(openspecDir)
+        : [];
+
+    const missingAgentsRefIssues =
+      declaredExternal && rootAgentsDoc && !rootAgentsDoc.rawContent.includes(declaredExternal.rootDir)
         ? [
             makeIssue(
               ctx,
               'CTX-015',
               rootAgentsDoc.displayPath,
-              `Root ${ctx.config.rootAgentsFile} should reference ${openspecDir}/ when change_backend: openspec is enabled.`,
+              `Root ${rootAgentsFile} should reference ${declaredExternal.rootDir}/ when change_backend: ${declaredExternal.name} is enabled.`,
             ),
           ]
-        : []),
+        : [];
+
+    return [
+      ...dualTrackerIssues,
+      ...multiExternalIssues,
+      ...declaredConflictIssues,
+      ...undeclaredDirIssues,
+      ...missingDeclaredDirIssues,
+      ...missingAgentsRefIssues,
     ];
   },
 };

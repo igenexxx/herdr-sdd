@@ -7,6 +7,7 @@ const UNIT_ID_RE = /^[a-z][a-z0-9_-]{0,31}$/;
 const BOOLEAN_ROOT_FIELDS = ['allowTestSkips', 'allowLintSuppressions', 'allowTestDeletions'];
 
 const isNonEmptyStr = (v) => typeof v === 'string' && v.trim().length > 0;
+const isPositiveNum = (v) => typeof v === 'number' && Number.isFinite(v) && v > 0;
 const isStrArray = (v) => Array.isArray(v) && v.every(isNonEmptyStr);
 const isNonEmptyStrArray = (v) => Array.isArray(v) && v.length > 0 && v.every(isNonEmptyStr);
 const isStringMap = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v) && Object.values(v).every(isNonEmptyStr);
@@ -43,6 +44,13 @@ const validateRootFields = (ctx, plan, expectedSlug) => [
   ...(!isNonEmptyStrArray(plan.immutablePaths) ? ['plan.json must declare non-empty "immutablePaths" string[]'] : []),
   ...(!Array.isArray(plan.units) || plan.units.length === 0 ? ['plan.json must declare non-empty "units" array'] : []),
   ...(plan.defaultKind !== undefined && !isNonEmptyStr(plan.defaultKind) ? ['plan.json "defaultKind" must be a non-empty string'] : []),
+  ...(plan.budgetUsd !== undefined && !isPositiveNum(plan.budgetUsd) ? ['plan.json "budgetUsd" must be a finite number > 0'] : []),
+  ...(plan.fallbackKinds !== undefined && !isNonEmptyStrArray(plan.fallbackKinds)
+    ? ['plan.json "fallbackKinds" must be a non-empty string[]']
+    : []),
+  ...(plan.vcsMode !== undefined && !ctx.config.validVcsModes.includes(plan.vcsMode)
+    ? [`Invalid plan vcsMode "${plan.vcsMode}" (expected ${ctx.config.validVcsModes.join('|')})`]
+    : []),
   ...BOOLEAN_ROOT_FIELDS.filter((key) => plan[key] !== undefined && typeof plan[key] !== 'boolean').map(
     (key) => `plan.json "${key}" must be a boolean`,
   ),
@@ -89,6 +97,12 @@ const validateSingleUnit = (ctx, unit, index) => {
       : []),
     ...(unit.allowImmutableEdits !== undefined && typeof unit.allowImmutableEdits !== 'boolean'
       ? [`${label} "allowImmutableEdits" must be a boolean`]
+      : []),
+    ...(unit.budgetUsd !== undefined && !isPositiveNum(unit.budgetUsd)
+      ? [`${label} "budgetUsd" must be a finite number > 0`]
+      : []),
+    ...(unit.fallbackKinds !== undefined && !isNonEmptyStrArray(unit.fallbackKinds)
+      ? [`${label} "fallbackKinds" must be a non-empty string[]`]
       : []),
   ];
 };

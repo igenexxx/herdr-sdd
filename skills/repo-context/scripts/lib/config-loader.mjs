@@ -3,6 +3,8 @@ import { ContextConfigError } from './errors.mjs';
 
 const isNonEmptyString = (val) => typeof val === 'string' && val.trim().length > 0;
 const isStringArray = (val) => Array.isArray(val) && val.length > 0 && val.every(isNonEmptyString);
+const isOptionalStringArray = (val) => val === undefined || (Array.isArray(val) && val.every(isNonEmptyString));
+const isPlainObject = (val) => Boolean(val) && typeof val === 'object' && !Array.isArray(val);
 const isPositiveInt = (val) => Number.isInteger(val) && val > 0;
 
 const STRING_FIELDS = [
@@ -26,6 +28,7 @@ const ARRAY_FIELDS = [
   'validStatuses',
   'validDesignBackends',
   'validChangeBackends',
+  'validVcsModes',
   'validPlanTiers',
   'validUnitModes',
   'validModelTiers',
@@ -45,18 +48,41 @@ const BUDGET_FIELDS = [
   'maxSvgBytes',
 ];
 
+const DRIFT_FIELDS = ['minChangedCodeRefsForWarn', 'maxDiffLinesBeforeWarn'];
+
+const validateExternalBackends = (backends) => {
+  if (!isPlainObject(backends) || Object.keys(backends).length === 0) {
+    return ['missing/invalid object "externalChangeBackends"'];
+  }
+  return Object.entries(backends).flatMap(([name, spec]) => {
+    if (!isNonEmptyString(name) || !isPlainObject(spec)) {
+      return [`invalid externalChangeBackends entry "${name}"`];
+    }
+    return [
+      ...(!isNonEmptyString(spec.rootDir) ? [`invalid string "externalChangeBackends.${name}.rootDir"`] : []),
+      ...(!isStringArray(spec.activeDirs) ? [`invalid string[] "externalChangeBackends.${name}.activeDirs"`] : []),
+      ...(!isOptionalStringArray(spec.activeJsonlFiles)
+        ? [`invalid string[] "externalChangeBackends.${name}.activeJsonlFiles"`]
+        : []),
+    ];
+  });
+};
+
 const collectValidationFailures = (cfg) => [
   ...STRING_FIELDS.filter((k) => !isNonEmptyString(cfg[k])).map((k) => `missing/invalid string "${k}"`),
   ...ARRAY_FIELDS.filter((k) => !isStringArray(cfg[k])).map((k) => `missing/invalid string[] "${k}"`),
-  ...(!cfg.budgets || typeof cfg.budgets !== 'object'
+  ...validateExternalBackends(cfg.externalChangeBackends),
+  ...(!isPlainObject(cfg.budgets)
     ? ['missing object "budgets"']
     : BUDGET_FIELDS.filter((k) => !isPositiveInt(cfg.budgets[k])).map((k) => `invalid integer "budgets.${k}"`)),
+  ...(!isPlainObject(cfg.drift)
+    ? ['missing object "drift"']
+    : DRIFT_FIELDS.filter((k) => !isPositiveInt(cfg.drift[k])).map((k) => `invalid integer "drift.${k}"`)),
   ...(!Array.isArray(cfg.requiredGuardrailPatterns) ||
   cfg.requiredGuardrailPatterns.some((item) => !item || !isNonEmptyString(item.slug) || !isNonEmptyString(item.pattern))
     ? ['invalid array "requiredGuardrailPatterns"']
     : []),
-  ...(!cfg.severities ||
-  typeof cfg.severities !== 'object' ||
+  ...(!isPlainObject(cfg.severities) ||
   Object.values(cfg.severities).some((v) => v !== 'error' && v !== 'warn')
     ? ['invalid map "severities"']
     : []),

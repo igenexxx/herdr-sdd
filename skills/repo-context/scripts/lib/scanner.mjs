@@ -4,6 +4,7 @@ import { parseMarkdownDocument } from './frontmatter.mjs';
 
 const EXCLUDED_WALK_DIRS = new Set(['.git', 'node_modules', 'dist', 'target', '.evidence', '.angular']);
 const EXCLUDED_BUDGET_STATUSES = new Set(['completed', 'superseded', 'archived']);
+const CLOSED_BEADS_STATUSES = new Set(['closed', 'done', 'completed', 'archived', 'tombstone', 'cancelled', 'canceled']);
 const REPO_MARKERS = ['.git', 'context', 'package.json', 'Cargo.toml'];
 
 const walkFiles = (dirPath) => {
@@ -38,23 +39,79 @@ const readDocRecord = (absPath, baseDir, displayPrefix) => {
 const isUnderSubdir = (relPath, subdir) =>
   relPath === subdir || relPath.startsWith(`${subdir}/`);
 
-const detectOpenspecState = (repoRoot, openspecDir) => {
-  const openspecRoot = path.join(repoRoot, openspecDir);
-  const hasOpenspecDir = fs.existsSync(openspecRoot) && fs.statSync(openspecRoot).isDirectory();
-  if (!hasOpenspecDir) {
-    return { hasOpenspecDir: false, activeOpenspecChangeDirs: [] };
-  }
-  const changesDir = path.join(openspecRoot, 'changes');
-  if (!fs.existsSync(changesDir) || !fs.statSync(changesDir).isDirectory()) {
-    return { hasOpenspecDir: true, activeOpenspecChangeDirs: [] };
-  }
-  const activeOpenspecChangeDirs = fs
-    .readdirSync(changesDir, { withFileTypes: true })
-    .filter((entry) => entry.isDirectory() && entry.name !== 'archive' && !entry.name.startsWith('.'))
-    .map((entry) => entry.name)
-    .sort();
-  return { hasOpenspecDir: true, activeOpenspecChangeDirs };
+const isIgnoredTrackerEntry = (name) => {
+  const lower = name.toLowerCase();
+  return name.startsWith('.') || lower === 'archive' || lower === 'readme.md';
 };
+
+const listActiveDirItems = (repoRoot, relDir) => {
+  const absDir = path.join(repoRoot, relDir);
+  if (!fs.existsSync(absDir) || !fs.statSync(absDir).isDirectory()) {
+    return [];
+  }
+  return fs
+    .readdirSync(absDir, { withFileTypes: true })
+    .filter((entry) => (entry.isDirectory() || entry.isFile()) && !isIgnoredTrackerEntry(entry.name))
+    .map((entry) => entry.name);
+};
+
+const parseJsonlLine = (line) => {
+  try {
+    return JSON.parse(line);
+  } catch {
+    return null;
+  }
+};
+
+const isOpenBeadsIssue = (item) => {
+  if (item.closed === true) {
+    return false;
+  }
+  const status = typeof item.status === 'string' ? item.status.trim().toLowerCase() : 'open';
+  return !CLOSED_BEADS_STATUSES.has(status);
+};
+
+const listActiveJsonlItems = (repoRoot, relFile) => {
+  const absFile = path.join(repoRoot, relFile);
+  if (!fs.existsSync(absFile) || !fs.statSync(absFile).isFile()) {
+    return [];
+  }
+  const latestByKey = new Map();
+  fs.readFileSync(absFile, 'utf8')
+    .replace(/^\uFEFF/, '')
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0)
+    .map((line, idx) => ({ item: parseJsonlLine(line), idx }))
+    .filter(({ item }) => item && typeof item === 'object' && !Array.isArray(item))
+    .forEach(({ item, idx }) => {
+      const key = typeof item.id === 'string' && item.id.trim().length > 0 ? item.id.trim() : `${relFile}:${idx + 1}`;
+      latestByKey.set(key, item);
+    });
+  return Array.from(latestByKey.entries())
+    .filter(([, item]) => isOpenBeadsIssue(item))
+    .map(([key]) => key);
+};
+
+const scanExternalBackend = (repoRoot, name, spec) => {
+  const rootAbs = path.join(repoRoot, spec.rootDir);
+  const exists = fs.existsSync(rootAbs) && fs.statSync(rootAbs).isDirectory();
+  if (!exists) {
+    return { name, rootDir: spec.rootDir, exists: false, activeItems: [] };
+  }
+  const dirItems = (spec.activeDirs ?? []).flatMap((relDir) => listActiveDirItems(repoRoot, relDir));
+  const jsonlItems = (spec.activeJsonlFiles ?? []).flatMap((relFile) => listActiveJsonlItems(repoRoot, relFile));
+  const activeItems = Array.from(new Set([...dirItems, ...jsonlItems])).sort();
+  return { name, rootDir: spec.rootDir, exists: true, activeItems };
+};
+
+const scanAllExternalBackends = (repoRoot, config) =>
+  Object.fromEntries(
+    Object.entries(config.externalChangeBackends).map(([name, spec]) => [
+      name,
+      scanExternalBackend(repoRoot, name, spec),
+    ]),
+  );
 
 const detectCodePresence = (repoRoot, codeDirNames) =>
   codeDirNames.some((dirName) => {
@@ -113,15 +170,22 @@ export const scanRepository = (repoRoot, config) => {
     .filter((doc) => !EXCLUDED_BUDGET_STATUSES.has(doc.frontmatter?.status))
     .reduce((sum, doc) => sum + doc.byteSize, 0);
 
-  const { hasOpenspecDir, activeOpenspecChangeDirs } = detectOpenspecState(resolvedRoot, config.openspecDir);
+  const externalBackends = scanAllExternalBackends(resolvedRoot, config);
+  const openspecState = externalBackends.openspec ?? {
+    name: 'openspec',
+    rootDir: config.openspecDir,
+    exists: false,
+    activeItems: [],
+  };
 
   return {
     repoRoot: resolvedRoot,
     repoName: path.basename(resolvedRoot),
     hasContextDir,
     hasCode: detectCodePresence(resolvedRoot, config.codeDirectoryNames),
-    hasOpenspecDir,
-    activeOpenspecChangeDirs,
+    hasOpenspecDir: openspecState.exists,
+    activeOpenspecChangeDirs: openspecState.activeItems,
+    externalBackends,
     extraContextDirs: listExtraContextDirs(resolvedRoot, config.extraContextDirPattern),
     rootAgentsDoc,
     allContextDocs,

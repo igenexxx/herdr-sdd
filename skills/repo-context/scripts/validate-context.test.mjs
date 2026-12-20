@@ -9,7 +9,7 @@ import { loadValidatorConfig } from './lib/config-loader.mjs';
 import { ContextConfigError } from './lib/errors.mjs';
 import { parseMarkdownDocument } from './lib/frontmatter.mjs';
 import { globsOverlap } from './lib/glob-overlap.mjs';
-import { validateRepo } from './validate-context.mjs';
+import { validateRepo, validateWorkspace } from './validate-context.mjs';
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const SKILL_ROOT = path.resolve(SCRIPT_DIR, '..');
@@ -784,6 +784,9 @@ test('CLI executes properly when invoked through a symlinked skill directory', (
 });
 
 test('skill scripts and SKILL.md respect architectural and size guardrails', () => {
+  const pkg = JSON.parse(fs.readFileSync(path.join(SKILL_ROOT, 'package.json'), 'utf8'));
+  assert.equal(pkg.version, '1.0.0');
+
   const skillLines = fs.readFileSync(path.join(SKILL_ROOT, 'SKILL.md'), 'utf8').split('\n').length;
   assert.ok(skillLines <= 220, `SKILL.md is ${skillLines} lines (limit 220)`);
 
@@ -798,5 +801,473 @@ test('skill scripts and SKILL.md respect architectural and size guardrails', () 
     assert.equal(/\bswitch\s*\(/.test(content), false, `Forbidden switch() in ${path.basename(filePath)}`);
     assert.equal(/\belse\s+if\b/.test(content), false, `Forbidden else if in ${path.basename(filePath)}`);
     assert.equal(/\blet\s+\w+\s*=\s*(?:false|true)\b/.test(content), false, `Forbidden mutable boolean flag in ${path.basename(filePath)}`);
+  });
+});
+
+test('Slice 3 config schema and loader enforce validVcsModes, externalChangeBackends, and drift', (t) => {
+  const baseCfg = JSON.parse(fs.readFileSync(path.join(SKILL_ROOT, 'config/validator-rules.json'), 'utf8'));
+  ['validVcsModes', 'externalChangeBackends', 'drift'].forEach((field) => {
+    const broken = { ...baseCfg };
+    delete broken[field];
+    withTempRepo(t, { [`missing-${field}.json`]: JSON.stringify(broken) }, (dir) => {
+      assert.throws(() => loadValidatorConfig(path.join(dir, `missing-${field}.json`)), ContextConfigError);
+    });
+  });
+
+  const badVariants = [
+    { ...baseCfg, externalChangeBackends: {} },
+    { ...baseCfg, externalChangeBackends: { kiro: { rootDir: '', activeDirs: ['.kiro/specs'] } } },
+    { ...baseCfg, externalChangeBackends: { kiro: { rootDir: '.kiro/specs', activeDirs: [] } } },
+    { ...baseCfg, externalChangeBackends: { beads: { rootDir: '.beads', activeDirs: ['.beads/issues'], activeJsonlFiles: [123] } } },
+    { ...baseCfg, drift: { minChangedCodeRefsForWarn: 0, maxDiffLinesBeforeWarn: 50 } },
+    { ...baseCfg, drift: { minChangedCodeRefsForWarn: 1, maxDiffLinesBeforeWarn: -5 } },
+    { ...baseCfg, drift: { minChangedCodeRefsForWarn: 1.5, maxDiffLinesBeforeWarn: 50 } },
+  ];
+  badVariants.forEach((cfg, idx) => {
+    withTempRepo(t, { [`bad-s3-${idx}.json`]: JSON.stringify(cfg) }, (dir) => {
+      assert.throws(() => loadValidatorConfig(path.join(dir, `bad-s3-${idx}.json`)), ContextConfigError);
+    });
+  });
+
+  const fmSchema = JSON.parse(fs.readFileSync(path.join(SKILL_ROOT, 'schemas/frontmatter.schema.json'), 'utf8'));
+  assert.deepEqual(fmSchema.properties.change_backend.enum, ['repo-context', 'openspec', 'spec-kit', 'kiro', 'beads']);
+
+  const planSchema = JSON.parse(fs.readFileSync(path.join(SKILL_ROOT, 'schemas/change-plan.schema.json'), 'utf8'));
+  assert.deepEqual(planSchema.properties.vcsMode.enum, ['auto', 'git', 'jj']);
+  assert.equal(planSchema.properties.budgetUsd.exclusiveMinimum, 0);
+  assert.equal(planSchema.properties.sandboxProfile, undefined);
+  assert.equal(planSchema.properties.units.items.properties.sandboxProfile, undefined);
+  assert.equal(planSchema.properties.units.items.properties.budgetUsd.exclusiveMinimum, 0);
+  assert.ok(planSchema.properties.units.items.properties.fallbackKinds);
+});
+
+test('CTX-016 validates Slice 3 plan.json budgetUsd, fallbackKinds, and vcsMode', async (t) => {
+  const makePack = (planObj) => {
+    const slug = '2026-12-20-slice3';
+    const files = makeCleanFiles('active');
+    files[`context/changes/${slug}/README.md`] = [
+      '---',
+      `id: changes/${slug}/README`,
+      'kind: change',
+      'status: active',
+      'touches_canonical: [architecture/guardrails-and-nfr]',
+      'updated_at: "2026-12-20"',
+      '---',
+      '# Slice 3',
+    ].join('\n');
+    files[`context/changes/${slug}/spec.md`] = [
+      '---',
+      `id: changes/${slug}/spec`,
+      'kind: change',
+      'status: active',
+      'updated_at: "2026-12-20"',
+      '---',
+      '### ADDED\n- FinOps & VCS.',
+    ].join('\n');
+    files[`context/changes/${slug}/plan.json`] = JSON.stringify(planObj, null, 2);
+    return files;
+  };
+
+  const basePlan = () => ({
+    schemaVersion: '1.0',
+    changeSlug: '2026-12-20-slice3',
+    tier: 'M',
+    baseBranch: 'main',
+    immutablePaths: ['context/changes/2026-12-20-slice3/spec.md'],
+    units: [
+      {
+        id: 'u01',
+        title: 'Core unit',
+        role: 'dev-back',
+        mode: 'write',
+        dependsOn: [],
+        ownedPaths: ['src/**'],
+        readRoute: ['context/index.md'],
+        verifyCmds: ['npm test'],
+      },
+    ],
+  });
+
+  await t.test('valid Slice 3 root and unit fields pass across auto/git/jj vcsMode', (subT) => {
+    ['auto', 'git', 'jj'].forEach((vcsMode) => {
+      const plan = basePlan();
+      plan.budgetUsd = 15.5;
+      plan.fallbackKinds = ['copilot', 'claude'];
+      plan.vcsMode = vcsMode;
+      plan.units[0].budgetUsd = 4.25;
+      plan.units[0].fallbackKinds = ['claude'];
+      withTempRepo(subT, makePack(plan), (dir) => {
+        const report = validateRepo(dir, { mode: 'active' });
+        assert.equal(report.errors, 0, JSON.stringify(report.issues));
+        assert.equal(report.warnings, 0, JSON.stringify(report.issues));
+      });
+    });
+  });
+
+  await t.test('invalid Slice 3 root and unit fields fail CTX-016', (subT) => {
+    const cases = [
+      { mutate: (p) => { p.budgetUsd = 0; }, match: '"budgetUsd" must be a finite number > 0' },
+      { mutate: (p) => { p.budgetUsd = -2.5; }, match: '"budgetUsd" must be a finite number > 0' },
+      { mutate: (p) => { p.budgetUsd = '5.0'; }, match: '"budgetUsd" must be a finite number > 0' },
+      { mutate: (p) => { p.fallbackKinds = []; }, match: '"fallbackKinds" must be a non-empty string[]' },
+      { mutate: (p) => { p.fallbackKinds = ['']; }, match: '"fallbackKinds" must be a non-empty string[]' },
+      { mutate: (p) => { p.fallbackKinds = 'claude'; }, match: '"fallbackKinds" must be a non-empty string[]' },
+      { mutate: (p) => { p.vcsMode = 'hg'; }, match: 'Invalid plan vcsMode' },
+      { mutate: (p) => { p.vcsMode = null; }, match: 'Invalid plan vcsMode' },
+      { mutate: (p) => { p.units[0].budgetUsd = 0; }, match: 'unit "u01" "budgetUsd" must be a finite number > 0' },
+      { mutate: (p) => { p.units[0].budgetUsd = -1; }, match: 'unit "u01" "budgetUsd" must be a finite number > 0' },
+      { mutate: (p) => { p.units[0].fallbackKinds = []; }, match: 'unit "u01" "fallbackKinds" must be a non-empty string[]' },
+      { mutate: (p) => { p.units[0].fallbackKinds = ['   ']; }, match: 'unit "u01" "fallbackKinds" must be a non-empty string[]' },
+    ];
+    cases.forEach(({ mutate, match }) => {
+      const plan = basePlan();
+      mutate(plan);
+      withTempRepo(subT, makePack(plan), (dir) => {
+        const report = validateRepo(dir, { mode: 'active' });
+        assert.ok(
+          report.issues.some((i) => i.ruleId === 'CTX-016' && i.message.includes(match)),
+          `Expected "${match}" in ${JSON.stringify(report.issues)}`,
+        );
+      });
+    });
+  });
+});
+
+test('CTX-015 enforces multi-backend SDD interop for Spec Kit, Kiro, and Beads', async (t) => {
+  const withBackend = (files, backend, agentsMention) => ({
+    ...files,
+    'context/index.md': files['context/index.md'].replace('status: active', `status: active\nchange_backend: ${backend}`),
+    ...(agentsMention ? { 'AGENTS.md': `# Demo\n\nSee [context/index.md](context/index.md) and \`${agentsMention}\`.\n` } : {}),
+  });
+
+  const activeRepoChange = [
+    '---',
+    'id: changes/2026-12-20-x/README',
+    'kind: change',
+    'status: active',
+    'touches_canonical: [architecture/guardrails-and-nfr]',
+    'updated_at: "2026-12-20"',
+    '---',
+    '# Active change',
+  ].join('\n');
+
+  await t.test('clean Spec Kit (.specify/ + specs/ and .specify/specs/), Kiro (.kiro/specs/), and Beads (.beads/issues.jsonl) pass cleanly', (subT) => {
+    const specKitFiles = withBackend(makeCleanFiles('active'), 'spec-kit', '.specify/');
+    specKitFiles['.specify/memory/constitution.md'] = '# Constitution\n';
+    specKitFiles['specs/001-auth/spec.md'] = '# Spec\n';
+    withTempRepo(subT, specKitFiles, (dir) => {
+      const report = validateRepo(dir, { mode: 'active' });
+      assert.equal(report.errors, 0, JSON.stringify(report.issues));
+      assert.equal(report.warnings, 0, JSON.stringify(report.issues));
+    });
+
+    const kiroFiles = withBackend(makeCleanFiles('active'), 'kiro', '.kiro/specs/');
+    kiroFiles['.kiro/specs/payments/requirements.md'] = '# Requirements\n';
+    withTempRepo(subT, kiroFiles, (dir) => {
+      const report = validateRepo(dir, { mode: 'active' });
+      assert.equal(report.errors, 0, JSON.stringify(report.issues));
+      assert.equal(report.warnings, 0, JSON.stringify(report.issues));
+    });
+
+    const beadsFiles = withBackend(makeCleanFiles('active'), 'beads', '.beads/');
+    beadsFiles['.beads/issues.jsonl'] = '{"id":"bd-1","title":"Add OTLP","status":"open"}\n';
+    withTempRepo(subT, beadsFiles, (dir) => {
+      const report = validateRepo(dir, { mode: 'active' });
+      assert.equal(report.errors, 0, JSON.stringify(report.issues));
+      assert.equal(report.warnings, 0, JSON.stringify(report.issues));
+    });
+  });
+
+  await t.test('top-level specs/ without .specify/ and .kiro/steering/ without .kiro/specs/ do not trigger false positives', (subT) => {
+    const files = makeCleanFiles('active');
+    files['specs/001-tests/unit.spec.ts'] = 'export const t = 1;\n';
+    files['.kiro/steering/rules.md'] = '# IDE Steering\n';
+    files['context/changes/2026-12-20-x/README.md'] = activeRepoChange;
+    withTempRepo(subT, files, (dir) => {
+      const report = validateRepo(dir, { mode: 'active' });
+      assert.equal(report.errors, 0, JSON.stringify(report.issues));
+      assert.equal(report.warnings, 0, JSON.stringify(report.issues));
+    });
+  });
+
+  await t.test('dual active trackers fail with CTX-015 error across Spec Kit, Kiro, Beads, and concurrent external backends', (subT) => {
+    const specKitDual = withBackend(makeCleanFiles('active'), 'spec-kit', '.specify/');
+    specKitDual['.specify/memory/constitution.md'] = '# Constitution\n';
+    specKitDual['specs/001-auth/spec.md'] = '# Spec\n';
+    specKitDual['context/changes/2026-12-20-x/README.md'] = activeRepoChange;
+    withTempRepo(subT, specKitDual, (dir) => {
+      const report = validateRepo(dir, { mode: 'active' });
+      assert.ok(report.issues.some((i) => i.ruleId === 'CTX-015' && i.severity === 'error' && i.message.includes('spec-kit')));
+    });
+
+    const beadsDualJsonl = withBackend(makeCleanFiles('active'), 'beads', '.beads/');
+    beadsDualJsonl['.beads/issues.jsonl'] = '{"id":"bd-7","status":"in_progress"}\n';
+    beadsDualJsonl['context/changes/2026-12-20-x/README.md'] = activeRepoChange;
+    withTempRepo(subT, beadsDualJsonl, (dir) => {
+      const report = validateRepo(dir, { mode: 'active' });
+      assert.ok(report.issues.some((i) => i.ruleId === 'CTX-015' && i.severity === 'error' && i.message.includes('beads')));
+    });
+
+    const beadsDualDir = withBackend(makeCleanFiles('active'), 'beads', '.beads/');
+    beadsDualDir['.beads/issues/bd-8.md'] = '# Open issue\n';
+    beadsDualDir['context/changes/2026-12-20-x/README.md'] = activeRepoChange;
+    withTempRepo(subT, beadsDualDir, (dir) => {
+      const report = validateRepo(dir, { mode: 'active' });
+      assert.ok(report.issues.some((i) => i.ruleId === 'CTX-015' && i.severity === 'error' && i.message.includes('beads')));
+    });
+
+    const multiExternal = withBackend(makeCleanFiles('active'), 'spec-kit', '.specify/');
+    multiExternal['.specify/specs/001-a/spec.md'] = '# Spec A\n';
+    multiExternal['.kiro/specs/auth/requirements.md'] = '# Kiro Auth\n';
+    withTempRepo(subT, multiExternal, (dir) => {
+      const report = validateRepo(dir, { mode: 'active' });
+      assert.ok(report.issues.some((i) => i.ruleId === 'CTX-015' && i.severity === 'error' && i.message.includes('Multiple concurrent')));
+      assert.ok(report.issues.some((i) => i.ruleId === 'CTX-015' && i.severity === 'warn' && i.message.includes('.kiro/specs/')));
+    });
+  });
+
+  await t.test('closed Beads JSONL issues, archive/, dotfiles, and README.md are ignored as inactive', (subT) => {
+    const files = makeCleanFiles('active');
+    files['context/changes/2026-12-20-x/README.md'] = activeRepoChange;
+    files['.beads/issues.jsonl'] = [
+      '\uFEFF{"id":"bd-1","status":"open"}',
+      '{"id":"bd-1","status":"closed"}',
+      '{"id":"bd-2","status":"DONE"}',
+      '{"id":"bd-3","status":"tombstone"}',
+      '{"id":"bd-4","closed":true}',
+      'not-valid-json-line',
+    ].join('\n');
+    files['.beads/issues/archive/bd-0.md'] = '# Archived\n';
+    files['.beads/issues/README.md'] = '# Issues\n';
+    files['.beads/issues/.gitkeep'] = '';
+    withTempRepo(subT, files, (dir) => {
+      const report = validateRepo(dir, { mode: 'active' });
+      assert.equal(report.errors, 0, JSON.stringify(report.issues));
+      assert.ok(report.issues.some((i) => i.ruleId === 'CTX-015' && i.severity === 'warn' && i.message.includes('.beads/')));
+    });
+  });
+
+  await t.test('declared external backend conflicts with active context/changes and warns on missing dir or AGENTS.md mention', (subT) => {
+    const conflict = withBackend(makeCleanFiles('active'), 'kiro', '.kiro/specs/');
+    conflict['.kiro/specs/README.md'] = '# Empty Kiro Specs\n';
+    conflict['context/changes/2026-12-20-x/README.md'] = activeRepoChange;
+    withTempRepo(subT, conflict, (dir) => {
+      const report = validateRepo(dir, { mode: 'active' });
+      assert.ok(report.issues.some((i) => i.ruleId === 'CTX-015' && i.severity === 'error' && i.message.includes('change_backend: kiro')));
+    });
+
+    const missing = withBackend(makeCleanFiles('active'), 'beads', null);
+    withTempRepo(subT, missing, (dir) => {
+      const warns = reportWarns(validateRepo(dir, { mode: 'active' }), 'CTX-015');
+      assert.equal(warns.length, 2, JSON.stringify(warns));
+    });
+  });
+});
+
+const reportWarns = (report, ruleId) => report.issues.filter((i) => i.ruleId === ruleId && i.severity === 'warn');
+
+const runGitCmd = (cwd, args) =>
+  execFileSync('git', ['-C', cwd, ...args], {
+    encoding: 'utf8',
+    env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0' },
+  }).trim();
+
+const initGitRepo = (dir, files) => {
+  writeFiles(dir, files);
+  runGitCmd(dir, ['init']);
+  runGitCmd(dir, ['add', '.']);
+  runGitCmd(dir, ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false', 'commit', '-m', 'init']);
+  return runGitCmd(dir, ['rev-parse', '--short=7', 'HEAD']);
+};
+
+const commitGitChanges = (dir, files, message = 'update') => {
+  writeFiles(dir, files);
+  runGitCmd(dir, ['add', '.']);
+  runGitCmd(dir, ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false', 'commit', '-m', message]);
+  return runGitCmd(dir, ['rev-parse', '--short=7', 'HEAD']);
+};
+
+test('CTX-017 detects git-aware semantic drift with active touches_canonical exemption, binary numstat, and --no-git-drift', async (t) => {
+  const makeTrackedFiles = (sha, codeRefs = '[src/index.ts]') => {
+    const files = makeCleanFiles('active');
+    files['context/architecture/guardrails-and-nfr.md'] = files['context/architecture/guardrails-and-nfr.md'].replace(
+      'code_refs: [src/index.ts]',
+      `code_refs: ${codeRefs}\nverified_commit: "${sha}"`,
+    );
+    return files;
+  };
+
+  await t.test('high churn emits CTX-017 warn, low churn stays clean, and --no-git-drift suppresses it', (subT) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'repo-ctx-git-'));
+    subT.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const sha1 = initGitRepo(dir, makeCleanFiles('active'));
+    commitGitChanges(dir, {
+      ...makeTrackedFiles(sha1),
+      'src/index.ts': Array.from({ length: 10 }, (_, i) => `export const v${i} = ${i};`).join('\n') + '\n',
+    }, 'low churn');
+
+    const lowReport = validateRepo(dir, { mode: 'active' });
+    assert.equal(lowReport.errors, 0, JSON.stringify(lowReport.issues));
+    assert.equal(lowReport.warnings, 0, JSON.stringify(lowReport.issues));
+
+    commitGitChanges(dir, {
+      'src/index.ts': Array.from({ length: 60 }, (_, i) => `export const line${i} = ${i};`).join('\n') + '\n',
+    }, 'high churn');
+
+    const highReport = validateRepo(dir, { mode: 'active' });
+    assert.equal(highReport.errors, 0, JSON.stringify(highReport.issues));
+    const driftWarns = reportWarns(highReport, 'CTX-017');
+    assert.equal(driftWarns.length, 1, JSON.stringify(highReport.issues));
+    assert.ok(driftWarns[0].message.includes('src/index.ts'));
+    assert.ok(driftWarns[0].message.includes(sha1));
+
+    const skippedReport = validateRepo(dir, { mode: 'active', noGitDrift: true });
+    assert.equal(skippedReport.errors, 0);
+    assert.equal(skippedReport.warnings, 0);
+
+    assert.throws(
+      () =>
+        execFileSync(process.execPath, [path.join(SCRIPT_DIR, 'validate-context.mjs'), '--repo', dir, '--mode', 'active', '--strict'], {
+          encoding: 'utf8',
+        }),
+      (err) => err.status === 1,
+    );
+    const cliOk = execFileSync(
+      process.execPath,
+      [path.join(SCRIPT_DIR, 'validate-context.mjs'), '--repo', dir, '--mode', 'active', '--strict', '--no-git-drift'],
+      { encoding: 'utf8' },
+    );
+    assert.ok(cliOk.includes('errors=0, warnings=0'));
+  });
+
+  await t.test('active change touches_canonical exempts canonical docs from CTX-017 across README.md and spec.md', (subT) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'repo-ctx-exempt-'));
+    subT.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const sha1 = initGitRepo(dir, makeCleanFiles('active'));
+    commitGitChanges(dir, {
+      ...makeTrackedFiles(sha1),
+      'src/index.ts': Array.from({ length: 65 }, (_, i) => `export const x${i} = ${i};`).join('\n') + '\n',
+      'context/changes/2026-12-20-active/README.md': [
+        '---',
+        'id: changes/2026-12-20-active/README',
+        'kind: change',
+        'status: active',
+        'touches_canonical: [discussion/open-questions]',
+        'updated_at: "2026-12-20"',
+        '---',
+        '# Active Change',
+      ].join('\n'),
+      'context/changes/2026-12-20-active/spec.md': [
+        '---',
+        'id: changes/2026-12-20-active/spec',
+        'kind: change',
+        'status: active',
+        'touches_canonical: [architecture/guardrails-and-nfr]',
+        'updated_at: "2026-12-20"',
+        '---',
+        '### ADDED\n- Guardrail update.',
+      ].join('\n'),
+    }, 'active change');
+
+    const exemptReport = validateRepo(dir, { mode: 'active' });
+    assert.equal(exemptReport.errors, 0, JSON.stringify(exemptReport.issues));
+    assert.equal(exemptReport.warnings, 0, JSON.stringify(exemptReport.issues));
+
+    commitGitChanges(dir, {
+      'context/changes/2026-12-20-active/spec.md': [
+        '---',
+        'id: changes/2026-12-20-active/spec',
+        'kind: change',
+        'status: draft',
+        'touches_canonical: [architecture/guardrails-and-nfr]',
+        'updated_at: "2026-12-20"',
+        '---',
+        '### ADDED\n- Draft spec does not exempt.',
+      ].join('\n'),
+    }, 'demote to draft');
+
+    const unexemptReport = validateRepo(dir, { mode: 'active' });
+    assert.equal(reportWarns(unexemptReport, 'CTX-017').length, 1, JSON.stringify(unexemptReport.issues));
+  });
+
+  await t.test('binary file diff counts changed file with 0 line churn and never produces NaN', (subT) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'repo-ctx-bin-'));
+    subT.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const sha1 = initGitRepo(dir, makeCleanFiles('active'));
+    fs.writeFileSync(path.join(dir, 'src/blob.bin'), Buffer.from([0x00, 0x01, 0x02, 0x03]));
+    commitGitChanges(dir, makeTrackedFiles(sha1, '[src/index.ts, src/blob.bin]'), 'add binary');
+    const sha2 = runGitCmd(dir, ['rev-parse', '--short=7', 'HEAD']);
+
+    fs.writeFileSync(path.join(dir, 'src/blob.bin'), Buffer.from([0x00, 0xff, 0xfe, 0x04, 0x05]));
+    commitGitChanges(dir, makeTrackedFiles(sha2, '[src/index.ts, src/blob.bin]'), 'modify binary only');
+    const binOnlyReport = validateRepo(dir, { mode: 'active' });
+    assert.equal(reportWarns(binOnlyReport, 'CTX-017').length, 0);
+
+    commitGitChanges(dir, {
+      'src/index.ts': Array.from({ length: 60 }, (_, i) => `export const b${i} = ${i};`).join('\n') + '\n',
+    }, 'modify text too');
+    const baseCfg = loadValidatorConfig(path.join(SKILL_ROOT, 'config/validator-rules.json'));
+    const twoFileCfg = { ...baseCfg, drift: { minChangedCodeRefsForWarn: 2, maxDiffLinesBeforeWarn: 50 } };
+    const bothReport = validateRepo(dir, { mode: 'active', config: twoFileCfg });
+    const warns = reportWarns(bothReport, 'CTX-017');
+    assert.equal(warns.length, 1, JSON.stringify(bothReport.issues));
+    assert.ok(warns[0].message.includes('2 code_refs file(s) changed'));
+  });
+
+  await t.test('missing verified_commit, non-git repo, leading-dash refs, and symlink escapes fail silently', (subT) => {
+    const nonGitFiles = makeTrackedFiles('abcdef1');
+    withTempRepo(subT, nonGitFiles, (dir) => {
+      const report = validateRepo(dir, { mode: 'active' });
+      assert.equal(report.errors, 0);
+      assert.equal(report.warnings, 0);
+    });
+
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'repo-ctx-safe-'));
+    const outsideDir = fs.mkdtempSync(path.join(os.tmpdir(), 'repo-ctx-out-'));
+    subT.after(() => {
+      fs.rmSync(dir, { recursive: true, force: true });
+      fs.rmSync(outsideDir, { recursive: true, force: true });
+    });
+    const outsideFile = path.join(outsideDir, 'secret.txt');
+    fs.writeFileSync(outsideFile, 'top-secret\n', 'utf8');
+
+    const sha1 = initGitRepo(dir, makeCleanFiles('active'));
+    fs.symlinkSync(outsideFile, path.join(dir, 'src/escape.txt'));
+    commitGitChanges(dir, {
+      ...makeTrackedFiles('deadbeef1234', '[src/index.ts]'),
+      'src/index.ts': Array.from({ length: 60 }, (_, i) => `export const m${i} = ${i};`).join('\n') + '\n',
+    }, 'missing sha');
+    assert.equal(reportWarns(validateRepo(dir, { mode: 'active' }), 'CTX-017').length, 0);
+
+    commitGitChanges(dir, makeTrackedFiles(sha1, '[--output=pwned, src/escape.txt]'), 'unsafe refs only');
+    const safeReport = validateRepo(dir, { mode: 'active' });
+    assert.equal(reportWarns(safeReport, 'CTX-017').length, 0);
+    assert.equal(fs.existsSync(path.join(dir, 'pwned')), false);
+  });
+
+  await t.test('validateWorkspace and CLI --workspace thread --no-git-drift cleanly', (subT) => {
+    const wsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'repo-ctx-ws-'));
+    subT.after(() => fs.rmSync(wsDir, { recursive: true, force: true }));
+    const repoDir = path.join(wsDir, 'app-one');
+    fs.mkdirSync(repoDir, { recursive: true });
+    const sha1 = initGitRepo(repoDir, makeCleanFiles('active'));
+    commitGitChanges(repoDir, {
+      ...makeTrackedFiles(sha1),
+      'src/index.ts': Array.from({ length: 60 }, (_, i) => `export const w${i} = ${i};`).join('\n') + '\n',
+    }, 'workspace drift');
+
+    const wsWithDrift = validateWorkspace(wsDir, { mode: 'active' });
+    assert.equal(wsWithDrift.repoCount, 1);
+    assert.equal(wsWithDrift.totalWarnings, 1);
+
+    const wsNoDrift = validateWorkspace(wsDir, { mode: 'active', noGitDrift: true });
+    assert.equal(wsNoDrift.totalWarnings, 0);
+
+    const cliWs = execFileSync(
+      process.execPath,
+      [path.join(SCRIPT_DIR, 'validate-context.mjs'), '--workspace', wsDir, '--mode', 'active', '--strict', '--no-git-drift'],
+      { encoding: 'utf8' },
+    );
+    assert.ok(cliWs.includes('errors=0, warnings=0'));
   });
 });

@@ -10,14 +10,15 @@ Rather than maintaining one-off prompt snapshots (`BUILD_PROMPT.md`) or stacking
 2. **Change Packs (`context/changes/<YYYY-MM-DD>-<slug>/`):** Active scoped feature/iteration deltas (`README.md`, `spec.md` with `ADDED`/`MODIFIED`/`REMOVED` sections, `gates.md` with atomic tasks + gates, and optional executable `plan.json` for `herdr-orchestrate` validated by `CTX-016`) that declare `touches_canonical`, pass read-only `verify`, fold back into canonical docs, and archive to `context/changes/archive/<YYYY-MM-DD>-<slug>/`.
 3. **Evidence (`.evidence/`):** Gitignored storage for binary screenshots, raw CI logs, and large dumps (`> 50 KB`), keeping `context/` lean and LLM-friendly.
 4. **Dual Design-First (`claude-design` | `google-stitch`):** Automatically selects Claude Design (`Artifact`) in Claude Code or Google Stitch (`stitch::*` MCP skills) in Google Antigravity via [design-backends.md](references/design-backends.md) and `context/design/ui-spec.md`.
-5. **OpenSpec Interop (`change_backend: openspec`):** Optional coexistence mode for repositories running `@fission-ai/openspec` (`openspec/specs/` + `openspec/changes/`), partitioning architectural SSOT (`context/`) from feature delivery (`openspec/`) via [openspec-interop.md](references/openspec-interop.md) and `CTX-015`.
+5. **Multi-Backend SDD Interop (`change_backend: openspec|spec-kit|kiro|beads`):** Coexistence mode for repositories running OpenSpec (`openspec/`), GitHub Spec Kit (`.specify/` + `.specify/specs/` or `specs/`), Kiro (`.kiro/specs/`), or Beads (`.beads/` + `.beads/issues.jsonl`), partitioning architectural SSOT (`context/`) from feature delivery via [openspec-interop.md](references/openspec-interop.md) and `CTX-015`.
+6. **Git-Aware Semantic Drift (`CTX-017`):** Flags active canonical docs whose `code_refs` accumulated significant git churn since `verified_commit`, while automatically exempting canonical docs declared in active change `touches_canonical` until fold (opt out with `--no-git-drift`).
 
 ## Repository Layout
 
 ```text
 repo-context/
 ├── SKILL.md                             # Skill router and lifecycle workflows
-├── package.json                         # Zero-dependency ESM package (Node >= 22)
+├── package.json                         # Zero-dependency ESM package (Node >= 20)
 ├── config/
 │   └── validator-rules.json             # Externalized budgets, regex patterns, severities
 ├── schemas/
@@ -26,7 +27,7 @@ repo-context/
 │   └── validator-config.schema.json     # JSON Schema (2020-12) for validator-rules.json
 ├── references/
 │   ├── design-backends.md               # Dual Design-First workflow (Claude Design / Google Stitch)
-│   ├── openspec-interop.md              # Optional coexistence with @fission-ai/openspec
+│   ├── openspec-interop.md              # Coexistence with OpenSpec, Spec Kit, Kiro, and Beads
 │   ├── taxonomy-and-precedence.md       # SSOT ownership and multi-repo precedence
 │   ├── guardrails-matrix.md             # 6 mandatory production/security pillars
 │   └── review-protocol.md               # Required egm plugin & optional codebase-memory / agent-memory
@@ -103,10 +104,11 @@ npm test
 - `--workspace <path>` — Discover and audit all repositories inside a workspace directory.
 - `--mode <init|active>` — `init` permits `status: draft` on `index.md` when code exists; `active` (default) enforces `CTX-006`.
 - `--config <path>` — Custom `validator-rules.json` path.
+- `--no-git-drift` — Skip `CTX-017` git-aware semantic drift checks (supported for both `--repo` and `--workspace`).
 - `--strict` — Exit with code `1` on warnings as well as errors.
 - `--json` — Emit machine-readable JSON output.
 
-## Validation Rules (`CTX-001`..`CTX-016`)
+## Validation Rules (`CTX-001`..`CTX-017`)
 
 | Rule | Default Severity | What It Enforces |
 |---|---|---|
@@ -124,5 +126,6 @@ npm test
 | `CTX-012` | `warn` | Checks for root `AGENTS.md` linking to `context/index.md` |
 | `CTX-013` | `warn` | Verifies `architecture/guardrails-and-nfr.md` covers all 6 mandatory security/residency/FinOps pillars |
 | `CTX-014` | `warn` | Verifies active change `spec.md` declares Delta Spec headings (`ADDED`/`MODIFIED`/`REMOVED`) and flags unarchived `completed` packs in `context/changes/` |
-| `CTX-015` | `warn` / `error` | Enforces clean OpenSpec interop (`change_backend: openspec`), blocking simultaneous active changes in `context/changes/` and `openspec/changes/` (`error`) |
-| `CTX-016` | `error` | Validates active change `plan.json` (`schemaVersion`, matching `changeSlug`, `tier`, `immutablePaths`, DAG acyclicity in `dependsOn`, disjoint `ownedPaths` across concurrent `write` units, and existing `readRoute` targets) |
+| `CTX-015` | `warn` / `error` | Enforces single-backend SDD interop across `openspec`, `spec-kit`, `kiro`, and `beads`, blocking dual active trackers (`error`) and flagging undeclared/missing backend dirs or `AGENTS.md` references (`warn`) |
+| `CTX-016` | `error` | Validates active change `plan.json` (`schemaVersion`, matching `changeSlug`, `tier`, `immutablePaths`, optional `budgetUsd`, `fallbackKinds`, `vcsMode`, DAG acyclicity in `dependsOn`, disjoint `ownedPaths` across concurrent `write` units, and existing `readRoute` targets) |
+| `CTX-017` | `warn` | Detects git-aware semantic drift on active canonical docs whose `code_refs` exceeded configured diff thresholds since `verified_commit` (exempts canonical IDs in active change `touches_canonical`; disable with `--no-git-drift`) |

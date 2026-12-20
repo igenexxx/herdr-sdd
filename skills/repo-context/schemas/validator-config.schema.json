@@ -11,6 +11,7 @@
     "changesSubdir",
     "changesArchiveSubdir",
     "openspecDir",
+    "externalChangeBackends",
     "planFileName",
     "guardrailsDocRelPath",
     "openQuestionsDocRelPath",
@@ -20,6 +21,7 @@
     "validStatuses",
     "validDesignBackends",
     "validChangeBackends",
+    "validVcsModes",
     "validPlanTiers",
     "validUnitModes",
     "validModelTiers",
@@ -32,6 +34,7 @@
     "forbiddenBinaryExtensions",
     "allowedDiagramExtensions",
     "budgets",
+    "drift",
     "requiredGuardrailPatterns",
     "severities"
   ],
@@ -46,6 +49,27 @@
     "changesSubdir": { "type": "string", "minLength": 1 },
     "changesArchiveSubdir": { "type": "string", "minLength": 1 },
     "openspecDir": { "type": "string", "minLength": 1 },
+    "externalChangeBackends": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["rootDir", "activeDirs"],
+        "properties": {
+          "rootDir": { "type": "string", "minLength": 1 },
+          "activeDirs": {
+            "type": "array",
+            "minItems": 1,
+            "items": { "type": "string", "minLength": 1 }
+          },
+          "activeJsonlFiles": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 }
+          }
+        }
+      }
+    },
     "planFileName": { "type": "string", "minLength": 1 },
     "guardrailsDocRelPath": { "type": "string", "minLength": 1 },
     "openQuestionsDocRelPath": { "type": "string", "minLength": 1 },
@@ -67,6 +91,11 @@
       "items": { "type": "string", "minLength": 1 }
     },
     "validChangeBackends": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "validVcsModes": {
       "type": "array",
       "minItems": 1,
       "items": { "type": "string", "minLength": 1 }
@@ -134,6 +163,15 @@
         "maxTotalCanonicalMarkdownBytes": { "type": "integer", "minimum": 1 },
         "maxNonMarkdownBytes": { "type": "integer", "minimum": 1 },
         "maxSvgBytes": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "drift": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["minChangedCodeRefsForWarn", "maxDiffLinesBeforeWarn"],
+      "properties": {
+        "minChangedCodeRefsForWarn": { "type": "integer", "minimum": 1 },
+        "maxDiffLinesBeforeWarn": { "type": "integer", "minimum": 1 }
       }
     },
     "requiredGuardrailPatterns": {

@@ -6,6 +6,7 @@ import { parseArgs } from 'node:util';
 import { loadValidatorConfig } from './lib/config-loader.mjs';
 import { CliUsageError, ContextConfigError } from './lib/errors.mjs';
 import { CHANGE_RULES } from './lib/rules-changes.mjs';
+import { DRIFT_RULES } from './lib/rules-drift.mjs';
 import { INTEGRITY_RULES } from './lib/rules-integrity.mjs';
 import { PLAN_RULES } from './lib/rules-plan.mjs';
 import { STRUCTURAL_RULES } from './lib/rules-structural.mjs';
@@ -13,7 +14,7 @@ import { discoverWorkspaceRepos, scanRepository } from './lib/scanner.mjs';
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_CONFIG_PATH = path.resolve(SCRIPT_DIR, '../config/validator-rules.json');
-const ALL_RULES = [...STRUCTURAL_RULES, ...INTEGRITY_RULES, ...CHANGE_RULES, ...PLAN_RULES];
+const ALL_RULES = [...STRUCTURAL_RULES, ...INTEGRITY_RULES, ...CHANGE_RULES, ...PLAN_RULES, ...DRIFT_RULES];
 const VALID_MODES = new Set(['init', 'active']);
 
 const CLI_OPTIONS = {
@@ -21,28 +22,31 @@ const CLI_OPTIONS = {
   workspace: { type: 'string' },
   mode: { type: 'string', default: 'active' },
   config: { type: 'string' },
+  'no-git-drift': { type: 'boolean', default: false },
   strict: { type: 'boolean', default: false },
   json: { type: 'boolean', default: false },
   help: { type: 'boolean', short: 'h', default: false },
 };
 
 const HELP_TEXT = [
-  'Usage: validate-context.mjs [--repo <path> | --workspace <path>] [--mode init|active] [--config <path>] [--strict] [--json]',
+  'Usage: validate-context.mjs [--repo <path> | --workspace <path>] [--mode init|active] [--config <path>] [--no-git-drift] [--strict] [--json]',
   '',
   'Options:',
   '  --repo <path>       Validate a single repository (defaults to cwd if --workspace is omitted)',
   '  --workspace <path>  Audit all repositories inside a parent directory',
   '  --mode <mode>       "init" (allows draft index with code) or "active" (default)',
   '  --config <path>     Path to validator-rules.json',
+  '  --no-git-drift      Skip CTX-017 git-aware semantic drift checks',
   '  --strict            Treat warnings as non-zero exit failures',
   '  --json              Emit machine-readable JSON report',
   '  -h, --help          Show this help text',
 ].join('\n');
 
-const buildContext = (snapshot, config, mode) => ({
+const buildContext = (snapshot, config, mode, noGitDrift) => ({
   snapshot,
   config,
   mode,
+  noGitDrift: Boolean(noGitDrift),
   indexDoc: snapshot.activeDocs.find((d) => d.relPath === config.indexDocRelPath) ?? null,
   guardrailsDoc: snapshot.activeDocs.find((d) => d.relPath === config.guardrailsDocRelPath) ?? null,
   openQuestionsDoc: snapshot.activeDocs.find((d) => d.relPath === config.openQuestionsDocRelPath) ?? null,
@@ -52,7 +56,7 @@ const buildContext = (snapshot, config, mode) => ({
 /**
  * Validates a single repository and returns structured summary + issues.
  * @param {string} repoRoot
- * @param {{ mode?: string, configPath?: string, config?: Record<string, any> }} [options]
+ * @param {{ mode?: string, configPath?: string, config?: Record<string, any>, noGitDrift?: boolean }} [options]
  */
 export const validateRepo = (repoRoot, options = {}) => {
   const mode = options.mode ?? 'active';
@@ -61,7 +65,7 @@ export const validateRepo = (repoRoot, options = {}) => {
   }
   const config = options.config ?? loadValidatorConfig(options.configPath ?? DEFAULT_CONFIG_PATH);
   const snapshot = scanRepository(repoRoot, config);
-  const ctx = buildContext(snapshot, config, mode);
+  const ctx = buildContext(snapshot, config, mode, options.noGitDrift);
   const issues = ALL_RULES.filter((rule) => rule.canHandle(ctx)).flatMap((rule) => rule.evaluate(ctx));
   const errors = issues.filter((i) => i.severity === 'error').length;
   const warnings = issues.filter((i) => i.severity === 'warn').length;
@@ -82,12 +86,14 @@ export const validateRepo = (repoRoot, options = {}) => {
 /**
  * Validates every discovered repository inside a workspace folder.
  * @param {string} workspaceRoot
- * @param {{ mode?: string, configPath?: string }} [options]
+ * @param {{ mode?: string, configPath?: string, noGitDrift?: boolean }} [options]
  */
 export const validateWorkspace = (workspaceRoot, options = {}) => {
   const config = loadValidatorConfig(options.configPath ?? DEFAULT_CONFIG_PATH);
   const repoPaths = discoverWorkspaceRepos(workspaceRoot);
-  const repos = repoPaths.map((repoPath) => validateRepo(repoPath, { ...options, config }));
+  const repos = repoPaths.map((repoPath) =>
+    validateRepo(repoPath, { ...options, config, noGitDrift: Boolean(options.noGitDrift) }),
+  );
   return {
     workspaceRoot: path.resolve(workspaceRoot),
     repoCount: repos.length,
@@ -134,7 +140,11 @@ const runCli = (argv) => {
   if (!fs.existsSync(target)) {
     throw new CliUsageError(`Target path does not exist: ${target}`);
   }
-  const options = { mode: values.mode, configPath: values.config ?? DEFAULT_CONFIG_PATH };
+  const options = {
+    mode: values.mode,
+    configPath: values.config ?? DEFAULT_CONFIG_PATH,
+    noGitDrift: values['no-git-drift'],
+  };
   const report = values.workspace ? validateWorkspace(target, options) : validateRepo(target, options);
   process.stdout.write(`${FORMATTERS[values.json ? 'json' : 'text'](report)}\n`);
   const errors = 'totalErrors' in report ? report.totalErrors : report.errors;
