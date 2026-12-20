@@ -10,13 +10,16 @@ code_refs:
   - README.md
   - install.sh
   - herdr-plugin.toml
+  - mcp_config.json
+  - mcp_server/herdr_sdd_mcp.py
   - plugin/doctor.py
   - skills/herdr-hud/src/herdr_hud/cli.py
   - skills/herdr-orchestrate/scripts/orch-guard.py
   - skills/repo-context/scripts/validate-context.mjs
   - skills/interactive-architecture-guide/scripts/validate-guide.mjs
+  - skills/interactive-architecture-guide/scripts/layout-guide.mjs
 updated_at: "2026-12-20"
-verified_commit: "dc560c1"
+verified_commit: "1ab5429"
 ---
 
 # Herdr SDD Stack — Four-Slice Strategic Roadmap
@@ -32,7 +35,7 @@ verified_commit: "dc560c1"
 | **Slice 1** | **P0** | Stabilization, Bugfixes, CI & Dogfooding | Fix live probe/watchdog/validator bugs, remove `node:vm`, sync HUD model badges, refine `rules/AGENTS.md`, add `agentskills.io` metadata, add GitHub Actions CI matrix, dogfood `repo-context` | **Completed (Archived)** ([README](../changes/archive/2026-12-20-slice-1-stabilization-and-ci/README.md)) |
 | **Slice 2** | **P1** | Herdr Native Plugin, Socket Subscriptions & Safety 2.0 | `herdr-plugin.toml` native plugin, direct `herdr.sock` Protocol 22 event client, `herdr worktree create --trust-repository`, `PreToolUse` hooks + `shell_guard` + OS sandboxing, `events.jsonl` + `flock`, `herdr-sdd-doctor` & 24-harness integrations, `< 24 KB` `SKILL.md` split | **Completed (Archived)** ([README](../changes/archive/2026-12-20-slice-2-herdr-native-plugin-and-safety/README.md)) |
 | **Slice 3** | **P2** | OTel FinOps, Multi-Provider Resilience & VCS/SDD Expansion | Local zero-dep `127.0.0.1` OTLP/HTTP JSON collector (`$` cost, cache-hit, budget breaker), cross-provider `429` failover (`agy <-> claude <-> codex`), Jujutsu (`jj`) `VcsAdapter`, Spec Kit / Kiro / Beads interop + `CTX-017` git drift | **Completed (Archived)** ([README](../changes/archive/2026-12-20-slice-3-otel-finops-failover-and-vcs-interop/README.md)) |
-| **Slice 4** | **P3** | MCP Platform, MCP Apps & Visual 2.0 | Thin local MCP server (MCP Tasks, Elicitation, MCP Apps for HUD & Architecture Guides), compile-time LikeC4/D2 + `ELK.js` SVG layout, `herdr --machine` remote workers, `agentskills.io` registry release | Planned |
+| **Slice 4** | **P3** | MCP Platform, MCP Apps & Visual 2.0 | Thin local MCP server (`mcp_server/` — Tasks, §7 Elicitation, offline MCP Apps), Visual 2.0 compile-time D2/LikeC4/JSON + `ELK.js` LCA layout, `herdr --machine` remote planner & HUD `@<machine>` badges, atomic `v2.0.0` release across 13 sources | **Completed (Archived)** ([README](../changes/archive/2026-12-20-slice-4-mcp-platform-apps-and-visual-2/README.md)) |
 
 ---
 
@@ -67,11 +70,11 @@ verified_commit: "dc560c1"
   5. **Slice 2 Follow-Ups, Doctor & 12-Source Parity:** Closed all 4 Slice 2 `u07` items (`m-01` `isExternalUri`, `m-02` `O(N)` cursor `extractScriptBlocks`, `N-01` `_safe_id`, `N-02` `"1.0.0"` Node `package.json` bump); added `doctor` optional `jj`/OTLP checks; enforced 12-source `"1.0.0"` parity, CI `G3-loc`, and `otlp`/`vcs-rollback` smoke checks.
 - **Acceptance Gate G3 (Passed):** `227/227` automated tests, `bash -n`/`shellcheck`/`ruff --target-version py310` 0 errors, `G3-loc` (`LOC_OK`), `doctor.py --json` (`ok: true`, `24` harnesses, `jj.ok=true`, `otlp.ok=true`), and all 4 live `G3` gates passed (`G3-otlp`, `G3-failover`, `G3-vcs-jj`, `G3-interop`).
 
-### Slice 4 (P3): MCP Platform, MCP Apps & Visual 2.0
-- **Prerequisites:** Complete Stage 0 Spike `T5` (compile-time `ELK.js` layout).
+### Slice 4 (P3): MCP Platform, MCP Apps & Visual 2.0 — Completed (`v2.0.0`)
+- **Archived Change Pack:** [2026-12-20-slice-4-mcp-platform-apps-and-visual-2](../changes/archive/2026-12-20-slice-4-mcp-platform-apps-and-visual-2/README.md) ([Completion Report](../changes/archive/2026-12-20-slice-4-mcp-platform-apps-and-visual-2/report.md))
 - **Key Deliverables:**
-  1. **Thin Local MCP Server (`herdr-sdd-mcp`):** Expose `orch-guard`, `validate-context`, `herdr-hud`, and `validate-guide` over stdio and loopback Streamable HTTP with **MCP Tasks** (durable unit/build handles), **MCP Elicitation** (structured §7 human approval prompts), and **MCP Apps (`io.modelcontextprotocol/ui`)** rendering live HUD & architecture guides inline inside compatible IDE/chat hosts.
-  2. **Compile-Time Architecture Layout (`ELK.js` / LikeC4 / D2):** Optional build-time generator converting typed C4/D2 models into collision-free orthogonal SVG coordinates while preserving zero-server single-file `guide/index.html` output.
-  3. **Remote Workers (`herdr --machine`) & `agentskills.io` Registry Release:** Support offloading heavy build/test units to saved SSH Herdr machines and publish validated `v2.0.0` packages across Herdr Plugin Marketplace, Claude/Codex/Antigravity plugins, and `npx skills`.
-  4. **Slice 3 Review Follow-Up (`u07` non-blocking Nit):** `N-03`: record an invalid local script error in `skills/interactive-architecture-guide/scripts/lib/parser.mjs` (`readLocalModuleSources`) for `<script src="?query">` / `<script src="#hash">` instead of silently skipping when `cleanSrc` is empty.
-- **Acceptance Gate G4:** MCP compliance suite passes tool/Task/Elicitation/MCP App rendering checks; generated ELK-laid-out single-file guide passes `validate-guide.mjs --strict` offline on `file://`; remote `--machine` dry-run/integration test passes.
+  1. **Thin Local MCP Server (`mcp_server/` — `herdr-sdd-mcp`):** Zero-dep Python `3.10+` stdio (`2 MiB` bounded framing) + loopback `127.0.0.1` Streamable HTTP server (`Host`/`Origin` `403`, `Content-Type` `415`, `Mcp-Session-Id` `MAX_SESSIONS=64`, `TaskManager` `MAX_TASKS=256`, §7 `sdd_request_approval` Elicitation, 7 thin SDD tool wrappers with `git worktree list --porcelain` containment, and 2 offline CSP-hardened MCP Apps `ui://herdr-sdd/hud-dashboard` & `ui://herdr-sdd/architecture-guide`).
+  2. **Visual 2.0 Compile-Time Architecture Layout (`interactive-architecture-guide`):** D2/LikeC4/JSON parsers (`model-parsers.mjs`), zero-dep collision-free layered orthogonal engine (`layout-engine.mjs` with `ROOT_CONTAINER_ID = '$root'`), optional compile-time `ELK.js` adapter (`elk-adapter.mjs` with recursive container & true LCA edge translation), offline single-file compiler (`layout-guide.mjs` passing `validate-guide.mjs --strict`), and Slice 3 Nit `N-03` fix (`parser.mjs`).
+  3. **Remote Workers (`herdr --machine`) & Doctor Diagnostics:** `remote_machine.py` (strict 6-subcommand allowlist, fail-closed label/`remoteCwd`, `probe-machines`, `remote-plan --dry-run`), `herdr-hud` sanitized `@<machine>` badges & non-stale remote handling, `repo-context` `unit.machine` & `unit.remoteCwd` (`CTX-016`), and `plugin/doctor.py` optional `prereqs.mcp` & `machines` checks.
+  4. **Atomic `v2.0.0` Release & Cross-Harness Parity:** All 13 version sources at `"2.0.0"`, `mcp_config.json` (`${PLUGIN_ROOT}`) + inline `mcpServers` in `.claude-plugin/plugin.json` (`${CLAUDE_PLUGIN_ROOT}`), `install.sh` (`herdr-sdd-mcp`), CI `G4-loc` + `mcp_server` ruff/smokes, and synced `SKILL.md`/`references/`/`README.md`/`docs/herdr-sdd-guide.md`.
+- **Acceptance Gate G4 (Passed — Strategic Roadmap Complete):** `271/271` automated tests, `bash -n`/`shellcheck`/`ruff --target-version py310` 0 errors, `G4-loc` (`LOC_OK`), `doctor.py --json` (`ok: true`, `prereqs.mcp.available=True`), `agy plugin validate . --json` (`mcpServers: 1`, `skills: 4`, 0 MCP warnings), all 4 live `G4` gates passed (`G4-mcp`, `G4-visual`, `G4-remote`, `G4-release`), and `0` deferred defects.

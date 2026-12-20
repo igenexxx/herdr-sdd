@@ -2,7 +2,7 @@
 id: changes/2026-12-20-slice-4-mcp-platform-apps-and-visual-2/readme
 title: "Slice 4: MCP Platform, MCP Apps & Visual 2.0"
 kind: change
-status: active
+status: archived
 owns:
   - slice-4-mcp-platform-apps-visual-2
 touches_canonical:
@@ -32,12 +32,12 @@ code_refs:
   - .github/workflows/ci.yml
   - tests/test_skill_frontmatter.py
 updated_at: "2026-12-20"
-verified_commit: "e602d44"
+verified_commit: "1ab5429"
 ---
 
 # Slice 4 (P3): MCP Platform, MCP Apps & Visual 2.0
 
-[<- Roadmap](../../plan/roadmap.md) | [Delta Spec](spec.md) | [Acceptance Gates](gates.md) | [Executable Plan](plan.json)
+[<- Roadmap](../../../plan/roadmap.md) | [Delta Spec](spec.md) | [Acceptance Gates](gates.md) | [Executable Plan](plan.json) | [Completion Report](report.md)
 
 ## 1. Objective
 

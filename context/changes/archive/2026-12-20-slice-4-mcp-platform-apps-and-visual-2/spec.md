@@ -2,7 +2,7 @@
 id: changes/2026-12-20-slice-4-mcp-platform-apps-and-visual-2/spec
 title: "Slice 4 Delta Specification: MCP Platform, MCP Apps & Visual 2.0"
 kind: change
-status: active
+status: archived
 owns:
   - slice-4-spec
 touches_canonical:
@@ -31,7 +31,7 @@ code_refs:
   - .github/workflows/ci.yml
   - tests/test_skill_frontmatter.py
 updated_at: "2026-12-20"
-verified_commit: "e602d44"
+verified_commit: "1ab5429"
 ---
 
 # Slice 4 Delta Specification

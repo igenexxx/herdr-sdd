@@ -11,8 +11,9 @@ code_refs:
   - README.md
   - docs/herdr-sdd-guide.md
   - plugin.json
+  - mcp_config.json
 updated_at: "2026-12-20"
-verified_commit: "dc560c1"
+verified_commit: "1ab5429"
 ---
 
 # Product Vision & Scope
@@ -32,9 +33,9 @@ Running autonomous AI coding agents for 30 minutes to 48 hours routinely breaks 
 
 `herdr-sdd` treats **Agent = Model + Harness** by separating concerns across four composable layers:
 1. **Intent & Spec Compiler (`repo-context`):** Living SSOT (`AGENTS.md` + `context/`), Delta Spec change packs, executable `plan.json` DAGs, multi-backend interop (`CTX-015`), git-aware semantic drift (`CTX-017`), and deterministic validation (`CTX-001`..`CTX-017`).
-2. **Delivery & Verification Orchestrator (`herdr-orchestrate` + `orch-guard.py`):** Right-sized delivery tiers (`S`/`M`/`L`), real Herdr tabs/worktrees, live harness capability probing, pre-execution safety hooks + OS sandboxes, serialized Refinery rebase & anti-cheat verification, and episodic Lead shift rotation.
-3. **Zero-LLM Observability & Survival (`herdr-hud` + Native Herdr Plugin):** Direct Herdr Protocol 22 socket subscriptions, 1 Hz top generative canvas + native sidebar tokens, local OTLP GenAI FinOps telemetry, and Zero-LLM watchdog (`429` reroute/cooldown, stall/thrash circuit breaker).
-4. **Code-Verified Visual Documentation (`interactive-architecture-guide`):** Portable zero-server animated SVG guides (plus MCP Apps embedding) verified deterministically against actual repository file paths (`GDE-001`..`GDE-006`).
+2. **Delivery & Verification Orchestrator (`herdr-orchestrate` + `orch-guard.py`):** Right-sized delivery tiers (`S`/`M`/`L`), real Herdr tabs/worktrees (plus allowlisted `herdr --machine` remote planning), live harness capability probing, pre-execution safety hooks + OS sandboxes, serialized Refinery rebase & anti-cheat verification, and episodic Lead shift rotation.
+3. **Zero-LLM Observability, Survival & Local MCP Platform (`herdr-hud` + Native Herdr Plugin + `herdr-sdd-mcp`):** Direct Herdr Protocol 22 socket subscriptions, 1 Hz top generative canvas + native sidebar tokens, local OTLP GenAI FinOps telemetry, Zero-LLM watchdog (`429` reroute/cooldown, stall/thrash circuit breaker), and a thin local MCP server (durable Tasks, §7 Elicitation, offline MCP Apps).
+4. **Code-Verified Visual Documentation (`interactive-architecture-guide`):** Visual 2.0 compile-time D2/LikeC4/JSON + optional `ELK.js` orthogonal layout producing portable zero-server animated SVG guides (plus inline MCP Apps embedding) verified deterministically against actual repository file paths (`GDE-001`..`GDE-006`).
 
 ## 3. Core Principles
 

@@ -9,12 +9,15 @@ owns:
 code_refs:
   - install.sh
   - plugin.json
+  - mcp_config.json
+  - mcp_server/herdr_sdd_mcp.py
   - skills/herdr-hud/src/herdr_hud/cli.py
   - skills/herdr-orchestrate/scripts/orch-guard.py
   - skills/repo-context/scripts/validate-context.mjs
   - skills/interactive-architecture-guide/scripts/validate-guide.mjs
+  - skills/interactive-architecture-guide/scripts/layout-guide.mjs
 updated_at: "2026-12-20"
-verified_commit: "dc560c1"
+verified_commit: "1ab5429"
 ---
 
 # Stack Decision Record
@@ -23,7 +26,7 @@ verified_commit: "dc560c1"
 
 ## 1. Summary in Five Lines
 
-1. **Core Runtimes:** Zero-dependency Python `3.10+` stdlib (`herdr-hud`, `herdr-orchestrate`) and zero-dependency Node.js `20+` ESM (`repo-context`, `interactive-architecture-guide`).
+1. **Core Runtimes:** Zero-dependency Python `3.10+` stdlib (`herdr-hud`, `herdr-orchestrate`, `plugin/`, `mcp_server/`) and zero-dependency Node.js `20+` ESM (`repo-context`, `interactive-architecture-guide`).
 2. **Herdr Integration:** Native Herdr Plugin (`herdr-plugin.toml`) over Protocol 22 Unix socket (`herdr.sock`) with event subscriptions (works across TUI, SSH, WSL, Linux, macOS, and inside desktop clients); rich graphical UI is delivered via standard MCP Apps rather than client-specific mods.
 3. **Safety & Isolation:** Defense-in-depth combining worktree-scoped `PreToolUse` hooks, OS-level sandboxing (`Seatbelt`/`bubblewrap`/`workspace-write`), and post-hoc `orch-guard.py verify-branch`.
 4. **Telemetry & State:** Append-only `events.jsonl` + `fcntl.flock` materialized `state.json`, plus local-only zero-dep OTLP/HTTP JSON collector for real GenAI token/cost tracking.
@@ -80,11 +83,11 @@ verified_commit: "dc560c1"
 | **`<script type="application/json" id="guide-data">` data island + static JSON parser** | **Chosen** | Eliminates `node:vm` code execution risks during validation and lets MCP Apps / external tools parse guides without evaluating JS. |
 | Keep `vm.runInNewContext()` | Rejected | Node.js explicitly documents `node:vm` as non-sandboxed; fragile against arbitrary script layouts. |
 
-### D8. Thin Local MCP Server (Tasks, Elicitation, MCP Apps) in Slice 4
+### D8. Thin Local MCP Server (Tasks, Elicitation, MCP Apps) — Shipped (`v2.0.0`)
 
 | Option | Verdict | Rationale |
 |---|---|---|
-| **Thin stdio/Streamable-HTTP MCP facade wrapping existing CLI modules** | **Chosen** | Reuses `orch-guard`, `validate-context`, and `herdr-hud` with zero duplicated logic while unlocking IDE-native MCP Apps rendering and structured §7 Elicitation prompts. |
+| **Thin stdio/loopback Streamable-HTTP MCP facade (`mcp_server/`) wrapping existing CLI modules** | **Chosen** | Reuses `orch-guard`, `validate-context`, `validate-guide`, `doctor`, and `herdr-hud` with zero duplicated logic while unlocking IDE-native offline MCP Apps (`ui://`), durable `TaskManager` handles, and structured §7 Elicitation prompts. |
 | Rewrite core tools exclusively as MCP servers | Rejected | Breaks pure shell/CI/cron usage and Herdr plugin execution. |
 
 ## 3. Reversal Triggers

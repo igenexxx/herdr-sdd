@@ -9,6 +9,14 @@ owns:
   - wire-formats
 code_refs:
   - herdr-plugin.toml
+  - mcp_config.json
+  - .claude-plugin/plugin.json
+  - mcp_server/protocol.py
+  - mcp_server/http_transport.py
+  - mcp_server/tasks.py
+  - mcp_server/tool_schemas.py
+  - mcp_server/elicitation.py
+  - mcp_server/ui_apps.py
   - skills/repo-context/schemas/change-plan.schema.json
   - skills/repo-context/schemas/frontmatter.schema.json
   - skills/repo-context/schemas/validator-config.schema.json
@@ -16,14 +24,16 @@ code_refs:
   - skills/herdr-orchestrate/config/model-routing.json
   - skills/herdr-orchestrate/scripts/event_log.py
   - skills/herdr-orchestrate/scripts/failover_router.py
+  - skills/herdr-orchestrate/scripts/remote_machine.py
   - skills/herdr-orchestrate/scripts/vcs_adapter.py
   - skills/herdr-hud/config/defaults.json
   - skills/herdr-hud/src/herdr_hud/socket_client.py
   - skills/herdr-hud/src/herdr_hud/otlp_collector.py
   - skills/herdr-hud/src/herdr_hud/finops_view.py
   - skills/interactive-architecture-guide/config/validator-rules.json
+  - skills/interactive-architecture-guide/scripts/lib/model-parsers.mjs
 updated_at: "2026-12-20"
-verified_commit: "dc560c1"
+verified_commit: "1ab5429"
 ---
 
 # Data Contracts, Schemas & Wire Formats
@@ -35,7 +45,7 @@ verified_commit: "dc560c1"
 Authoritative schema: [change-plan.schema.json](../../skills/repo-context/schemas/change-plan.schema.json) (validated by `CTX-016`).
 
 - **Root keys:** `schemaVersion` (`"1.0"`), `changeSlug` (must equal folder name), `tier` (`"S"|"M"|"L"`), `baseBranch`, `immutablePaths[]`, optional `globalVerifyCmds[]`, `allowTestSkips` (bool), `allowLintSuppressions` (bool), `allowTestDeletions` (bool), `defaultKind`, optional `budgetUsd` (`> 0`), optional `fallbackKinds[]`, optional `vcsMode` (`"auto"|"git"|"jj"`), `units[]`.
-- **Unit keys:** `id` (`^[a-z][a-z0-9_-]{0,31}$`), `title`, `role`, `mode` (`"write"|"readonly"`), `dependsOn[]`, `readRoute[]` (all paths must exist), `ownedPaths[]` (required & mutually disjoint for concurrent `write` units), `verifyCmds[]` (required for `write`), optional `requiredGates[]`, `browserGate`, `kind`, `modelTier`, `model`, `effort`, `subagentPolicy`, `allowImmutableEdits`, `budgetUsd` (`> 0`), `fallbackKinds[]`.
+- **Unit keys:** `id` (`^[a-z][a-z0-9_-]{0,31}$`), `title`, `role`, `mode` (`"write"|"readonly"`), `dependsOn[]`, `readRoute[]` (all paths must exist), `ownedPaths[]` (required & mutually disjoint for concurrent `write` units), `verifyCmds[]` (required for `write`), optional `requiredGates[]`, `browserGate`, `kind`, `modelTier`, `model`, `effort`, `subagentPolicy`, `allowImmutableEdits`, `budgetUsd` (`> 0`), `fallbackKinds[]`, optional `machine` (`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`, no `..`), and optional `remoteCwd` (`^(?:~/|[A-Za-z0-9_])[A-Za-z0-9_./-]{0,255}$`, `maxLength: 257`, no `..` segments or dotdir/local-home prefixes).
 
 ## 2. `.orchestrator/` Runtime State Contracts (Git-Ignored)
 
@@ -57,7 +67,7 @@ Session artifacts live strictly outside the user repository under `${TMPDIR}/her
 ## 4. Native Herdr Plugin Manifest (`herdr-plugin.toml`, Implemented — Slice 2)
 
 Verified Zero-Churn Option A manifest (0 warnings under Herdr `0.9.5+` `herdr plugin link .`; omits global `[[events]]`/`[[startup]]` to avoid cross-workspace subprocess forks):
-- **Metadata:** `id = "herdr-sdd"`, `name = "Herdr SDD Stack"`, `version = "1.0.0"`, `description`, `min_herdr_version = "0.9.5"`, `platforms = ["linux", "macos"]`.
+- **Metadata:** `id = "herdr-sdd"`, `name = "Herdr SDD Stack"`, `version = "2.0.0"`, `description`, `min_herdr_version = "0.9.5"`, `platforms = ["linux", "macos"]`.
 - **`[[actions]]`** (`id`, `title`, `description`, `contexts`, `command[]`): `sdd:dashboard`, `sdd:verify-branch`, `sdd:jump-blocked`, `sdd:doctor`, `sdd:open-artifact`.
 - **`[[panes]]`** (`id`, `title`, `description`, `placement`, optional `width`/`height`, `command[]`): `sdd-dashboard` (`popup`, `88%` x `78%`) and `sdd-doctor` (`split`).
 - **`[[link_handlers]]`** (`id`, `title`, `pattern`, `action`): `sdd-report` (`.orchestrator/report-*.md`) and `sdd-change-pack` (`context/changes/*`) -> `sdd:open-artifact`.
@@ -73,8 +83,15 @@ Verified Zero-Churn Option A manifest (0 warnings under Herdr `0.9.5+` `herdr pl
 - **Single-file mode (`guide/index.html`):** embeds JSON graph payload inside `<script type="application/json" id="guide-data">{"nodes":[],"edges":[],"scenarios":[]}</script>` parsed strictly via `JSON.parse()` (rejecting raw `</script` sequences, raw `<!--`, and unclosed `<script>` tags; failing closed under `GDE-005`; zero `node:vm` execution).
 - **Multi-file mode:** `guide/data/manifest.json` + `guide/data/scenarios/<id>.json` with `window.location.protocol === 'file:'` guard banner.
 - **Step schema:** `stage`, `title`, `metric`, `nodes[]`, `edges[]`, `what`, `why`, `runtimeCode`, `iacOrConfigCode` (canonical; legacy `cdkCode` fallback alias accepted in `GDE-005`, `GDE-006`, and starter template), `gotcha`, `payload`.
+- **Visual 2.0 Layout Model Input (Implemented — Slice 4):** `layout-guide.mjs` parses `.d2` (D2 subset with nested containers & dotted paths), `.c4`/`.likec4` (LikeC4 subset), and `.json` (<= 512 KB, <= 200 nodes, IDs `^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$`, rejecting empty `scenarios[].steps: []`) into `{ title, lang, groups[], nodes[], edges[], scenarios[] }`, emitting offline single-file HTML (`< 220 KB`) with `\u003c`-escaped `#guide-data` passing `validate-guide.mjs --strict`.
 
 ## 7. `repo-context` External Interop & Semantic Drift Contract (Implemented — Slice 3)
 
 - **`change_backend` (`context/index.md`):** `"repo-context" | "openspec" | "spec-kit" | "kiro" | "beads"`. `validator-rules.json` defines `externalChangeBackends` (`openspec/changes`, `.specify` + `specs`, `.kiro/specs`, `.beads` + `.beads/issues.jsonl`) while retaining `openspecDir` for compatibility; `CTX-015` enforces single-backend SSOT across all 4 external trackers.
 - **`CTX-017` Git-Aware Drift (`validator-rules.json` `drift`):** `minChangedCodeRefsForWarn: 1`, `maxDiffLinesBeforeWarn: 50`, severity `"warn"`. Exempts canonical docs listed in active change `touches_canonical`; disable explicitly via `--no-git-drift`.
+
+## 8. Thin Local MCP Server & Cross-Harness Manifests (Implemented — Slice 4)
+
+- **Transports & Headers (`mcp_server/herdr_sdd_mcp.py`, `http_transport.py`):** stdio (newline-delimited JSON-RPC 2.0, `<= 2 MiB` frame cap) and loopback `127.0.0.1` Streamable HTTP (`/mcp`) enforcing `Content-Type: application/json` (`415`), `Host`/`Origin` loopback (`403`), `Mcp-Session-Id` (`MAX_SESSIONS = 64`, `400`/`404`, `DELETE /mcp` termination), and `MCP-Protocol-Version`.
+- **Capabilities & Extensions (`protocol.py`, `tasks.py`, `elicitation.py`, `ui_apps.py`):** negotiates `"2025-11-25" | "2025-06-18" | "2026-07-28"`; advertises `tools`, `resources`, `tasks` (`MAX_TASKS = 256`, `pollInterval: 250` ms, `tasks/{get,result,list,cancel,update}`), and `extensions: { "io.modelcontextprotocol/ui": { "mimeTypes": ["text/html;profile=mcp-app"] }, "io.modelcontextprotocol/tasks": {} }`. Exposes 7 thin SDD tools (`sdd_validate_context`, `sdd_validate_guide`, `sdd_doctor`, `sdd_verify_branch`, `sdd_hud_dashboard`, `sdd_architecture_guide`, `sdd_request_approval` §7 Elicitation) and 2 offline MCP Apps (`ui://herdr-sdd/hud-dashboard`, `ui://herdr-sdd/architecture-guide`) speaking `ui/initialize` -> `ui/notifications/initialized`.
+- **Cross-Harness Registration:** root `mcp_config.json` (`${PLUGIN_ROOT}/mcp_server/herdr_sdd_mcp.py`) for Antigravity and inline `mcpServers` in `.claude-plugin/plugin.json` (`${CLAUDE_PLUGIN_ROOT}/mcp_server/herdr_sdd_mcp.py`) for Claude Code.

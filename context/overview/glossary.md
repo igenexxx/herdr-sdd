@@ -7,11 +7,14 @@ owns:
   - domain-glossary
 code_refs:
   - README.md
+  - mcp_server/herdr_sdd_mcp.py
+  - skills/herdr-orchestrate/scripts/remote_machine.py
+  - skills/interactive-architecture-guide/scripts/layout-guide.mjs
   - skills/herdr-orchestrate/SKILL.md
   - skills/repo-context/SKILL.md
   - skills/herdr-hud/SKILL.md
 updated_at: "2026-12-20"
-verified_commit: "dc560c1"
+verified_commit: "1ab5429"
 ---
 
 # Ubiquitous Glossary
@@ -39,4 +42,7 @@ verified_commit: "dc560c1"
 | **Quota Failover Router** | Cross-provider `429` rerouting (`failover_router.py` + `fallbackKinds[]` + cumulative `blockedKinds[]`) that switches queued units to an alternate healthy harness without stalling the entire marathon. |
 | **Semantic Drift (`CTX-017`)** | Git-aware `validate-context.mjs` check warning when `code_refs` files churn significantly after `verified_commit`, while exempting active change `touches_canonical` docs until fold. |
 | **EGM (`elephant-goldfish-model`)** | Open-source fresh-context spec review plugin pairing long-context authoring ("Elephant") with zero-memory stateless reviewers ("Goldfish"). |
-| **MCP Apps (`io.modelcontextprotocol/ui`)** | MCP extension allowing a local MCP server to render interactive HTML/SVG UI views (such as HUD or architecture guides) directly inside compatible IDE/chat clients. |
+| **MCP Apps (`io.modelcontextprotocol/ui`)** | MCP extension implemented by `herdr-sdd-mcp` serving offline CSP-hardened `text/html;profile=mcp-app` views (`ui://herdr-sdd/hud-dashboard`, `ui://herdr-sdd/architecture-guide`) inside compatible IDE/chat clients. |
+| **MCP Tasks (`io.modelcontextprotocol/tasks`)** | Durable asynchronous tool-execution handles (`tasks/get`, `tasks/result`, `tasks/list`, `tasks/cancel`, `tasks/update`) managed by `mcp_server/tasks.py` (`MAX_TASKS = 256`), including `input_required` §7 Elicitation prompts (`sdd_request_approval`). |
+| **ELK.js LCA Layout (Visual 2.0)** | Compile-time D2/LikeC4/JSON -> orthogonal SVG pipeline (`layout-guide.mjs`) with zero-dep `builtin` engine and optional `ELK.js` adapter translating edge coordinates via recursive container & true Lowest Common Ancestor (LCA) offsets. |
+| **Remote Worker Planner (`herdr --machine`)** | Allowlisted remote placement planner (`remote_machine.py`, `probe-machines`, `remote-plan --dry-run`) targeting saved SSH Herdr machines with `unit.machine`/`unit.remoteCwd` schema validation and HUD `@<machine>` badges. |
