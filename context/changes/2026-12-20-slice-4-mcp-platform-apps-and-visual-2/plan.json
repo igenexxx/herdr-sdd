@@ -1,0 +1,293 @@
+{
+  "schemaVersion": "1.0",
+  "changeSlug": "2026-12-20-slice-4-mcp-platform-apps-and-visual-2",
+  "tier": "L",
+  "baseBranch": "main",
+  "defaultKind": "agy",
+  "vcsMode": "auto",
+  "allowTestSkips": false,
+  "allowLintSuppressions": false,
+  "allowTestDeletions": false,
+  "immutablePaths": [
+    "context/architecture/guardrails-and-nfr.md",
+    "context/changes/2026-12-20-slice-4-mcp-platform-apps-and-visual-2/README.md",
+    "context/changes/2026-12-20-slice-4-mcp-platform-apps-and-visual-2/spec.md",
+    "context/changes/2026-12-20-slice-4-mcp-platform-apps-and-visual-2/gates.md",
+    "context/changes/2026-12-20-slice-4-mcp-platform-apps-and-visual-2/plan.json"
+  ],
+  "globalVerifyCmds": [
+    "bash -n install.sh",
+    "python3 -m unittest discover -s tests -v",
+    "(cd skills/herdr-hud && PYTHONPATH=src python3 -m unittest discover -s tests -v)",
+    "python3 -m unittest discover -s skills/herdr-orchestrate/tests -v",
+    "node --test skills/repo-context/scripts/validate-context.test.mjs",
+    "node --test skills/interactive-architecture-guide/scripts/validate-guide.test.mjs skills/interactive-architecture-guide/scripts/layout-guide.test.mjs",
+    "node skills/repo-context/scripts/validate-context.mjs --repo . --mode active --strict",
+    "python3 plugin/doctor.py --json >/dev/null",
+    "python3 -c 'import pathlib,sys; bad=[f\"{len(p.read_text().splitlines())}:{p.as_posix()}\" for p in sorted(pathlib.Path(\".\").rglob(\"*\")) if p.is_file() and not any(x.startswith(\".\") or x in (\"node_modules\",\"__pycache__\",\"archive\") for x in p.parts) and \"test\" not in p.name and (p.suffix in (\".py\",\".mjs\",\".sh\",\".html\") or p.as_posix() in (\"plugin/herdr-sdd-doctor\",\"skills/herdr-hud/bin/herdr-hud\",\"mcp_server/herdr-sdd-mcp\")) and len(p.read_text().splitlines())>(249 if \"skills/repo-context/scripts/\" in p.as_posix() else 350)]; print(\"\\n\".join(bad) or \"LOC_OK\"); sys.exit(1 if bad else 0)'"
+  ],
+  "units": [
+    {
+      "id": "u01",
+      "title": "Thin local MCP server (stdio + loopback HTTP, Tasks, Elicitation, MCP Apps)",
+      "role": "dev-back",
+      "mode": "write",
+      "modelTier": "paired",
+      "dependsOn": [],
+      "ownedPaths": [
+        "mcp_server/**",
+        "tests/test_mcp_server.py"
+      ],
+      "readRoute": [
+        "context/changes/2026-12-20-slice-4-mcp-platform-apps-and-visual-2/spec.md",
+        "context/architecture/data-contracts.md",
+        "context/architecture/guardrails-and-nfr.md",
+        "skills/herdr-hud/src/herdr_hud/otlp_collector.py",
+        "plugin/herdr_sdd_plugin.py",
+        "plugin/doctor.py",
+        "plugin/herdr-sdd-doctor"
+      ],
+      "verifyCmds": [
+        "python3 -m unittest tests/test_mcp_server.py -v",
+        "(command -v ruff >/dev/null 2>&1 && ruff check --isolated --target-version py310 mcp_server mcp_server/herdr-sdd-mcp tests/test_mcp_server.py) || uvx ruff check --isolated --target-version py310 mcp_server mcp_server/herdr-sdd-mcp tests/test_mcp_server.py"
+      ]
+    },
+    {
+      "id": "u02",
+      "title": "Visual 2.0 compile-time D2/LikeC4/ELK layout generator & Slice 3 Nit N-03",
+      "role": "dev-front",
+      "mode": "write",
+      "modelTier": "paired",
+      "dependsOn": [],
+      "ownedPaths": [
+        "skills/interactive-architecture-guide/scripts/**",
+        "skills/interactive-architecture-guide/templates/**"
+      ],
+      "readRoute": [
+        "context/changes/2026-12-20-slice-4-mcp-platform-apps-and-visual-2/spec.md",
+        "context/architecture/guardrails-and-nfr.md",
+        "skills/interactive-architecture-guide/scripts/validate-guide.mjs",
+        "skills/interactive-architecture-guide/scripts/lib/parser.mjs",
+        "skills/interactive-architecture-guide/scripts/lib/rules.mjs",
+        "skills/interactive-architecture-guide/scripts/validate-guide.test.mjs",
+        "skills/interactive-architecture-guide/templates/single-file-starter.html",
+        "skills/interactive-architecture-guide/templates/svg-aws-icons-defs.svg"
+      ],
+      "verifyCmds": [
+        "node --test skills/interactive-architecture-guide/scripts/validate-guide.test.mjs skills/interactive-architecture-guide/scripts/layout-guide.test.mjs",
+        "node skills/interactive-architecture-guide/scripts/layout-guide.mjs --help >/dev/null"
+      ]
+    },
+    {
+      "id": "u03",
+      "title": "Remote workers (herdr --machine) planner in herdr-orchestrate & HUD badges",
+      "role": "dev-back",
+      "mode": "write",
+      "modelTier": "paired",
+      "dependsOn": [],
+      "ownedPaths": [
+        "skills/herdr-orchestrate/scripts/**",
+        "skills/herdr-orchestrate/config/**",
+        "skills/herdr-orchestrate/tests/**",
+        "skills/herdr-hud/src/**",
+        "skills/herdr-hud/config/**",
+        "skills/herdr-hud/tests/**"
+      ],
+      "readRoute": [
+        "context/changes/2026-12-20-slice-4-mcp-platform-apps-and-visual-2/spec.md",
+        "context/architecture/data-contracts.md",
+        "context/architecture/guardrails-and-nfr.md",
+        "skills/herdr-orchestrate/scripts/orch-guard.py",
+        "skills/herdr-orchestrate/scripts/vcs_adapter.py",
+        "skills/herdr-orchestrate/tests/test_orch_guard.py",
+        "skills/herdr-hud/src/herdr_hud/sdd.py",
+        "skills/herdr-hud/src/herdr_hud/finops_view.py",
+        "skills/herdr-hud/tests/test_watchdog_and_sdd.py"
+      ],
+      "verifyCmds": [
+        "python3 -m unittest discover -s skills/herdr-orchestrate/tests -v",
+        "(cd skills/herdr-hud && PYTHONPATH=src python3 -m unittest discover -s tests -v)",
+        "(command -v ruff >/dev/null 2>&1 && ruff check --isolated --target-version py310 skills/herdr-orchestrate/scripts skills/herdr-orchestrate/tests skills/herdr-hud/src skills/herdr-hud/tests) || uvx ruff check --isolated --target-version py310 skills/herdr-orchestrate/scripts skills/herdr-orchestrate/tests skills/herdr-hud/src skills/herdr-hud/tests"
+      ]
+    },
+    {
+      "id": "u04",
+      "title": "repo-context remote plan schema & plugin/doctor MCP + machines diagnostics",
+      "role": "dev-infra",
+      "mode": "write",
+      "modelTier": "balanced",
+      "dependsOn": [],
+      "ownedPaths": [
+        "skills/repo-context/schemas/**",
+        "skills/repo-context/scripts/**",
+        "plugin/**",
+        "tests/test_plugin_and_doctor.py"
+      ],
+      "readRoute": [
+        "context/changes/2026-12-20-slice-4-mcp-platform-apps-and-visual-2/spec.md",
+        "skills/repo-context/schemas/change-plan.schema.json",
+        "skills/repo-context/scripts/lib/rules-plan.mjs",
+        "skills/repo-context/scripts/validate-context.test.mjs",
+        "plugin/doctor.py",
+        "plugin/harness_audit.py",
+        "tests/test_plugin_and_doctor.py"
+      ],
+      "verifyCmds": [
+        "node --test skills/repo-context/scripts/validate-context.test.mjs",
+        "python3 -m unittest tests/test_plugin_and_doctor.py -v",
+        "(command -v ruff >/dev/null 2>&1 && ruff check --isolated --target-version py310 plugin tests/test_plugin_and_doctor.py) || uvx ruff check --isolated --target-version py310 plugin tests/test_plugin_and_doctor.py"
+      ]
+    },
+    {
+      "id": "u05",
+      "title": "Atomic v2.0.0 release parity (13 sources), MCP manifests, install.sh, CI & docs sync",
+      "role": "dev-infra",
+      "mode": "write",
+      "modelTier": "paired",
+      "dependsOn": [
+        "u01",
+        "u02",
+        "u03",
+        "u04"
+      ],
+      "ownedPaths": [
+        "plugin.json",
+        ".claude-plugin/**",
+        ".codex-plugin/**",
+        "herdr-plugin.toml",
+        "mcp_config.json",
+        "mcp_server/__init__.py",
+        "skills/herdr-hud/src/herdr_hud/__init__.py",
+        "skills/herdr-hud/tests/test_cli_help.py",
+        "skills/herdr-hud/SKILL.md",
+        "skills/herdr-hud/README.md",
+        "skills/herdr-orchestrate/SKILL.md",
+        "skills/herdr-orchestrate/README.md",
+        "skills/herdr-orchestrate/references/**",
+        "skills/repo-context/package.json",
+        "skills/repo-context/SKILL.md",
+        "skills/repo-context/README.md",
+        "skills/repo-context/scripts/validate-context.test.mjs",
+        "skills/interactive-architecture-guide/package.json",
+        "skills/interactive-architecture-guide/SKILL.md",
+        "skills/interactive-architecture-guide/README.md",
+        "skills/interactive-architecture-guide/scripts/validate-guide.test.mjs",
+        "install.sh",
+        "tests/test_install.py",
+        "tests/test_mcp_server.py",
+        "tests/test_plugin_and_doctor.py",
+        "tests/test_skill_frontmatter.py",
+        ".github/workflows/ci.yml",
+        "README.md",
+        "docs/herdr-sdd-guide.md"
+      ],
+      "readRoute": [
+        "context/changes/2026-12-20-slice-4-mcp-platform-apps-and-visual-2/spec.md",
+        "context/changes/2026-12-20-slice-4-mcp-platform-apps-and-visual-2/gates.md",
+        "plugin.json",
+        ".claude-plugin/plugin.json",
+        ".claude-plugin/marketplace.json",
+        ".codex-plugin/plugin.json",
+        "herdr-plugin.toml",
+        "install.sh",
+        "tests/test_install.py",
+        "tests/test_skill_frontmatter.py",
+        "tests/test_plugin_and_doctor.py",
+        ".github/workflows/ci.yml",
+        "README.md",
+        "docs/herdr-sdd-guide.md"
+      ],
+      "verifyCmds": [
+        "bash -n install.sh",
+        "python3 -m unittest discover -s tests -v",
+        "(cd skills/herdr-hud && PYTHONPATH=src python3 -m unittest discover -s tests -v)",
+        "node --test skills/repo-context/scripts/validate-context.test.mjs",
+        "node --test skills/interactive-architecture-guide/scripts/validate-guide.test.mjs skills/interactive-architecture-guide/scripts/layout-guide.test.mjs",
+        "(command -v ruff >/dev/null 2>&1 && ruff check --isolated --target-version py310 mcp_server mcp_server/herdr-sdd-mcp plugin plugin/herdr-sdd-doctor skills/herdr-hud/src skills/herdr-hud/tests skills/herdr-orchestrate/scripts skills/herdr-orchestrate/tests tests) || uvx ruff check --isolated --target-version py310 mcp_server mcp_server/herdr-sdd-mcp plugin plugin/herdr-sdd-doctor skills/herdr-hud/src skills/herdr-hud/tests skills/herdr-orchestrate/scripts skills/herdr-orchestrate/tests tests"
+      ]
+    },
+    {
+      "id": "u06",
+      "title": "QA full matrix & live Gate G4 (mcp, visual, remote, release)",
+      "role": "qa",
+      "mode": "readonly",
+      "modelTier": "balanced",
+      "dependsOn": [
+        "u05"
+      ],
+      "readRoute": [
+        "context/changes/2026-12-20-slice-4-mcp-platform-apps-and-visual-2/spec.md",
+        "context/changes/2026-12-20-slice-4-mcp-platform-apps-and-visual-2/gates.md",
+        "context/changes/2026-12-20-slice-4-mcp-platform-apps-and-visual-2/plan.json"
+      ],
+      "verifyCmds": [
+        "bash -n install.sh",
+        "(command -v shellcheck >/dev/null 2>&1 && shellcheck install.sh) || uvx --from shellcheck-py shellcheck install.sh",
+        "(command -v ruff >/dev/null 2>&1 && ruff check --isolated --target-version py310 mcp_server mcp_server/herdr-sdd-mcp plugin plugin/herdr-sdd-doctor skills/herdr-hud/src skills/herdr-hud/tests skills/herdr-orchestrate/scripts skills/herdr-orchestrate/tests tests) || uvx ruff check --isolated --target-version py310 mcp_server mcp_server/herdr-sdd-mcp plugin plugin/herdr-sdd-doctor skills/herdr-hud/src skills/herdr-hud/tests skills/herdr-orchestrate/scripts skills/herdr-orchestrate/tests tests",
+        "python3 -m unittest discover -s tests -v",
+        "(cd skills/herdr-hud && PYTHONPATH=src python3 -m unittest discover -s tests -v)",
+        "python3 -m unittest discover -s skills/herdr-orchestrate/tests -v",
+        "node --test skills/repo-context/scripts/validate-context.test.mjs",
+        "node --test skills/interactive-architecture-guide/scripts/validate-guide.test.mjs skills/interactive-architecture-guide/scripts/layout-guide.test.mjs",
+        "node skills/repo-context/scripts/validate-context.mjs --repo . --mode active --strict"
+      ],
+      "requiredGates": [
+        "mcp",
+        "visual",
+        "remote",
+        "release"
+      ]
+    },
+    {
+      "id": "u07",
+      "title": "Adversarial MCP SSRF/XSS, D2/ELK parser, remote injection, py310 & LOC review",
+      "role": "rev",
+      "mode": "readonly",
+      "modelTier": "frontier",
+      "dependsOn": [
+        "u05"
+      ],
+      "readRoute": [
+        "context/changes/2026-12-20-slice-4-mcp-platform-apps-and-visual-2/spec.md",
+        "context/changes/2026-12-20-slice-4-mcp-platform-apps-and-visual-2/gates.md",
+        "context/architecture/guardrails-and-nfr.md",
+        "context/architecture/conventions.md"
+      ]
+    },
+    {
+      "id": "u08",
+      "title": "Verify & fold Slice 4 into canonical context and archive change pack",
+      "role": "docs",
+      "mode": "write",
+      "modelTier": "balanced",
+      "allowImmutableEdits": true,
+      "dependsOn": [
+        "u06",
+        "u07"
+      ],
+      "ownedPaths": [
+        "AGENTS.md",
+        "context/**"
+      ],
+      "readRoute": [
+        "AGENTS.md",
+        "context/index.md",
+        "context/overview/vision.md",
+        "context/overview/glossary.md",
+        "context/plan/roadmap.md",
+        "context/architecture/stack-decision.md",
+        "context/architecture/architecture.md",
+        "context/architecture/data-contracts.md",
+        "context/architecture/guardrails-and-nfr.md",
+        "context/architecture/conventions.md",
+        "context/discussion/open-questions.md",
+        "context/changes/2026-12-20-slice-4-mcp-platform-apps-and-visual-2/README.md",
+        "context/changes/2026-12-20-slice-4-mcp-platform-apps-and-visual-2/spec.md",
+        "context/changes/2026-12-20-slice-4-mcp-platform-apps-and-visual-2/gates.md"
+      ],
+      "verifyCmds": [
+        "node skills/repo-context/scripts/validate-context.mjs --repo . --mode active --strict"
+      ]
+    }
+  ]
+}
