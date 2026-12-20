@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Deterministic SDLC marathon guard for herdr-orchestrate (hydrate, verify-branch, handoff)."""
+"""Deterministic SDLC marathon guard for herdr-orchestrate (hydrate, verify-branch, handoff, safety)."""
 
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ from branch_guard import (
     matches_any_glob,
     verify_branch,
 )
-from harness_probe import _write_json_atomic
+from event_log import locked_state_update, rebuild_state, record_event
 from model_router import (
     ModelRoutingConfigError,
     ProbeFn,
@@ -25,11 +25,12 @@ from model_router import (
     build_probe_report,
     load_routing_config,
 )
+from safety_hooks import init_worktree
 
 __all__ = [
     "DEFAULT_IMMUTABLE_GLOBS", "DONE_STATUSES", "SKIP_TOKENS",
-    "compute_ready_units", "hydrate_state", "main", "matches_any_glob",
-    "resolve_models_in_state", "verify_branch", "write_handoff",
+    "compute_ready_units", "hydrate_state", "init_worktree", "main", "matches_any_glob",
+    "rebuild_state", "record_event", "resolve_models_in_state", "verify_branch", "write_handoff",
 ]
 
 DONE_STATUSES = frozenset({"merged", "done"})
@@ -72,37 +73,39 @@ def hydrate_state(
     plan = _read_json(plan_path)
     if not plan or not isinstance(plan.get("units"), list):
         raise ValueError(f"Invalid plan.json at {plan_path}")
-    state = _read_json(state_path)
-    existing_by_id = {
-        str(u["id"]): dict(u) for u in (state.get("units") or []) if isinstance(u, Mapping) and u.get("id")
-    }
-    hydrated = [
-        _merge_plan_unit(pu, existing_by_id.get(str(pu["id"]), {}))
-        for pu in plan["units"]
-        if isinstance(pu, Mapping) and pu.get("id")
-    ]
-    kind = default_kind or state.get("defaultKind") or plan.get("defaultKind")
-    if resolve_models:
-        cfg = load_routing_config(config_path)
-        kind = kind or cfg["defaultKind"]
-        hydrated = apply_routing_to_units(
-            hydrated, cfg=cfg, default_kind=kind, blocked_models=blocked_models,
-            probe_fn=probe_fn, cache_path=state_path.parent / "harness-capabilities.json",
-            refresh_harnesses=refresh_harnesses,
-        )
-    next_state = {
-        "leadShift": int(state.get("leadShift", 1)), "ownedTabs": list(state.get("ownedTabs", [])),
-        "ownedPanes": list(state.get("ownedPanes", [])), "sessions": list(state.get("sessions", [])),
-        "processes": list(state.get("processes", [])), **state,
-        **({"defaultKind": kind} if kind else {}), "changeSlug": plan.get("changeSlug", ""),
-        "planPath": str(plan_path), "tier": plan.get("tier", "M"), "baseBranch": plan.get("baseBranch", "main"),
-        "immutablePaths": list(plan.get("immutablePaths", [])),
-        "globalVerifyCmds": list(plan.get("globalVerifyCmds", [])), "units": hydrated,
-    }
-    _write_json_atomic(state_path, next_state)
+    cfg = load_routing_config(config_path) if resolve_models else None
+
+    def _update(state: dict[str, Any]) -> dict[str, Any]:
+        existing_by_id = {
+            str(u["id"]): dict(u) for u in (state.get("units") or []) if isinstance(u, Mapping) and u.get("id")
+        }
+        hydrated = [
+            _merge_plan_unit(pu, existing_by_id.get(str(pu["id"]), {}))
+            for pu in plan["units"]
+            if isinstance(pu, Mapping) and pu.get("id")
+        ]
+        kind = default_kind or state.get("defaultKind") or plan.get("defaultKind")
+        if resolve_models and cfg is not None:
+            kind = kind or cfg["defaultKind"]
+            hydrated = apply_routing_to_units(
+                hydrated, cfg=cfg, default_kind=kind, blocked_models=blocked_models,
+                probe_fn=probe_fn, cache_path=state_path.parent / "harness-capabilities.json",
+                refresh_harnesses=refresh_harnesses,
+            )
+        return {
+            "leadShift": int(state.get("leadShift", 1)), "ownedTabs": list(state.get("ownedTabs", [])),
+            "ownedPanes": list(state.get("ownedPanes", [])), "sessions": list(state.get("sessions", [])),
+            "processes": list(state.get("processes", [])), **state,
+            **({"defaultKind": kind} if kind else {}), "changeSlug": plan.get("changeSlug", ""),
+            "planPath": str(plan_path), "tier": plan.get("tier", "M"), "baseBranch": plan.get("baseBranch", "main"),
+            "immutablePaths": list(plan.get("immutablePaths", [])),
+            "globalVerifyCmds": list(plan.get("globalVerifyCmds", [])), "units": hydrated,
+        }
+
+    next_state, _ = locked_state_update(state_path, _update, event_type="state.hydrate", actor="lead")
     return {
         "ok": True, "changeSlug": next_state["changeSlug"], "statePath": str(state_path),
-        "totalUnits": len(hydrated), "readyUnits": compute_ready_units(hydrated),
+        "totalUnits": len(next_state["units"]), "readyUnits": compute_ready_units(next_state["units"]),
     }
 
 
@@ -111,19 +114,22 @@ def resolve_models_in_state(
     escalate: bool = False, blocked_models: frozenset[str] = frozenset(),
     config_path: Path | None = None, probe_fn: ProbeFn | None = None, refresh_harnesses: bool = False,
 ) -> dict[str, Any]:
-    state = _read_json(state_path)
-    if not state or not isinstance(state.get("units"), list):
-        raise ValueError(f"Missing or invalid state.json at {state_path}")
     cfg = load_routing_config(config_path)
-    kind = default_kind or state.get("defaultKind") or cfg["defaultKind"]
-    updated = apply_routing_to_units(
-        state["units"], cfg=cfg, default_kind=kind, blocked_models=blocked_models,
-        target_unit_id=unit_id, force_escalate=escalate, probe_fn=probe_fn,
-        cache_path=state_path.parent / "harness-capabilities.json", refresh_harnesses=refresh_harnesses,
-    )
-    _write_json_atomic(state_path, {**state, "defaultKind": kind, "units": updated})
+
+    def _update(state: dict[str, Any]) -> dict[str, Any]:
+        if not state or not isinstance(state.get("units"), list):
+            raise ValueError(f"Missing or invalid state.json at {state_path}")
+        kind = default_kind or state.get("defaultKind") or cfg["defaultKind"]
+        updated = apply_routing_to_units(
+            state["units"], cfg=cfg, default_kind=kind, blocked_models=blocked_models,
+            target_unit_id=unit_id, force_escalate=escalate, probe_fn=probe_fn,
+            cache_path=state_path.parent / "harness-capabilities.json", refresh_harnesses=refresh_harnesses,
+        )
+        return {**state, "defaultKind": kind, "units": updated}
+
+    next_state, _ = locked_state_update(state_path, _update, event_type="models.resolve", actor="lead", unit_id=unit_id)
     keys = ("id", "kind", "modelTier", "model", "effort", "fallbackModel", "launchFlags", "autoApproveFlags")
-    return {"ok": True, "defaultKind": kind, "units": [{k: u.get(k) for k in keys} for u in updated]}
+    return {"ok": True, "defaultKind": next_state["defaultKind"], "units": [{k: u.get(k) for k in keys} for u in next_state["units"]]}
 
 
 def _units_by_status(units: Sequence[Mapping[str, Any]], wanted: AbstractSet[str]) -> list[str]:
@@ -131,13 +137,13 @@ def _units_by_status(units: Sequence[Mapping[str, Any]], wanted: AbstractSet[str
 
 
 def write_handoff(state_path: Path, out_path: Path, decisions_path: Path | None = None, note: str = "") -> dict[str, Any]:
-    state = _read_json(state_path)
-    if not state:
-        raise ValueError(f"Missing or empty state.json at {state_path}")
-    next_shift = int(state.get("leadShift", 1)) + 1
-    state["leadShift"] = next_shift
-    _write_json_atomic(state_path, state)
+    def _update(state: dict[str, Any]) -> dict[str, Any]:
+        if not state:
+            raise ValueError(f"Missing or empty state.json at {state_path}")
+        return {**state, "leadShift": int(state.get("leadShift", 1)) + 1}
 
+    state, _ = locked_state_update(state_path, _update, event_type="lead.handoff", actor="lead")
+    next_shift = int(state["leadShift"])
     units = [u for u in (state.get("units") or []) if isinstance(u, Mapping)]
     ready = compute_ready_units(units)
     dec_tail = (
@@ -158,6 +164,15 @@ def write_handoff(state_path: Path, out_path: Path, decisions_path: Path | None 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text("\n".join(md_lines[:60]) + "\n", encoding="utf-8")
     return {"ok": True, "leadShift": next_shift, "handoffPath": str(out_path), "readyUnits": ready}
+
+
+def _parse_json_obj(raw: str | None, flag: str) -> dict[str, Any] | None:
+    if raw is None:
+        return None
+    parsed = json.loads(raw)
+    if not isinstance(parsed, dict):
+        raise TypeError(f"{flag} must be a JSON object")
+    return parsed
 
 
 def _cmd_hydrate(args: argparse.Namespace) -> int:
@@ -207,35 +222,86 @@ def _cmd_handoff(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_record_event(args: argparse.Namespace) -> int:
+    res = record_event(
+        Path(args.state), event_type=args.type, actor=args.actor, unit_id=args.unit,
+        state_patch=_parse_json_obj(args.state_patch, "--state-patch"),
+        unit_patch=_parse_json_obj(args.unit_patch, "--unit-patch"),
+        payload=_parse_json_obj(args.payload, "--payload"),
+        events_path=Path(args.events) if args.events else None,
+    )
+    print(json.dumps(res, ensure_ascii=False, indent=2))
+    return 0
+
+
+def _cmd_rebuild_state(args: argparse.Namespace) -> int:
+    res = rebuild_state(Path(args.state), Path(args.events) if args.events else None)
+    print(json.dumps(res, ensure_ascii=False, indent=2))
+    return 0
+
+
+def _cmd_init_worktree(args: argparse.Namespace) -> int:
+    res = init_worktree(
+        plan_path=Path(args.plan), unit_id=args.unit, worktree=Path(args.worktree), branch=args.branch,
+        base=args.base, kind=args.kind, use_herdr_worktree=bool(args.use_herdr_worktree),
+        no_sandbox=bool(args.no_sandbox),
+        decisions_path=Path(args.decisions) if args.decisions else None,
+        state_path=Path(args.state) if args.state else None,
+    )
+    print(json.dumps(res, ensure_ascii=False, indent=2))
+    return 0
+
+
 _HANDLERS: Mapping[str, Callable[[argparse.Namespace], int]] = {
     "hydrate": _cmd_hydrate, "resolve-models": _cmd_resolve_models,
-    "probe-harness": _cmd_probe_harness, "verify-branch": _cmd_verify_branch, "handoff": _cmd_handoff,
+    "probe-harness": _cmd_probe_harness, "verify-branch": _cmd_verify_branch,
+    "handoff": _cmd_handoff, "record-event": _cmd_record_event,
+    "rebuild-state": _cmd_rebuild_state, "init-worktree": _cmd_init_worktree,
 }
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="orch-guard", description="Deterministic SDLC marathon guard.")
     sub = parser.add_subparsers(dest="command", required=True)
-
-    p_hyd = sub.add_parser("hydrate", help="Compile plan.json into .orchestrator/state.json.")
-    for opt, kw in (("--plan", {"required": True}), ("--state", {"default": ".orchestrator/state.json"}), ("--kind", {}), ("--blocked-model", {"action": "append", "default": []}), ("--model-config", {}), ("--refresh-harnesses", {"action": "store_true"})):
-        p_hyd.add_argument(opt, **kw)
-
-    p_rm = sub.add_parser("resolve-models", help="Resolve or escalate model routing flags in state.json.")
-    for opt, kw in (("--state", {"default": ".orchestrator/state.json"}), ("--kind", {}), ("--unit", {}), ("--escalate", {"action": "store_true"}), ("--blocked-model", {"action": "append", "default": []}), ("--model-config", {}), ("--refresh-harnesses", {"action": "store_true"})):
-        p_rm.add_argument(opt, **kw)
-
-    p_pr = sub.add_parser("probe-harness", help="Probe live harness CLI --help flags and available models.")
-    for opt, kw in (("--kind", {}), ("--all-installed", {"action": "store_true"}), ("--worktree", {}), ("--cache", {}), ("--refresh", {"action": "store_true"}), ("--model-config", {})):
-        p_pr.add_argument(opt, **kw)
-
-    p_ver = sub.add_parser("verify-branch", help="Verify rebase freshness, immutable paths, scope, and test integrity.")
-    for opt, kw in (("--base", {"required": True}), ("--worktree", {"required": True}), ("--plan", {}), ("--unit", {}), ("--allow-immutable", {"action": "store_true"})):
-        p_ver.add_argument(opt, **kw)
-
-    p_ho = sub.add_parser("handoff", help="Increment leadShift and generate compact handoff.md.")
-    for opt, kw in (("--state", {"default": ".orchestrator/state.json"}), ("--out", {"default": ".orchestrator/handoff.md"}), ("--decisions", {"default": ".orchestrator/decisions.md"}), ("--note", {"default": ""})):
-        p_ho.add_argument(opt, **kw)
+    specs: tuple[tuple[str, str, tuple[tuple[str, dict[str, Any]], ...]], ...] = (
+        ("hydrate", "Compile plan.json into .orchestrator/state.json.", (
+            ("--plan", {"required": True}), ("--state", {"default": ".orchestrator/state.json"}), ("--kind", {}),
+            ("--blocked-model", {"action": "append", "default": []}), ("--model-config", {}), ("--refresh-harnesses", {"action": "store_true"}),
+        )),
+        ("resolve-models", "Resolve or escalate model routing flags in state.json.", (
+            ("--state", {"default": ".orchestrator/state.json"}), ("--kind", {}), ("--unit", {}), ("--escalate", {"action": "store_true"}),
+            ("--blocked-model", {"action": "append", "default": []}), ("--model-config", {}), ("--refresh-harnesses", {"action": "store_true"}),
+        )),
+        ("probe-harness", "Probe live harness CLI --help flags and available models.", (
+            ("--kind", {}), ("--all-installed", {"action": "store_true"}), ("--worktree", {}),
+            ("--cache", {}), ("--refresh", {"action": "store_true"}), ("--model-config", {}),
+        )),
+        ("verify-branch", "Verify rebase freshness, immutable paths, scope, and test integrity.", (
+            ("--base", {"required": True}), ("--worktree", {"required": True}), ("--plan", {}),
+            ("--unit", {}), ("--allow-immutable", {"action": "store_true"}),
+        )),
+        ("handoff", "Increment leadShift and generate compact handoff.md.", (
+            ("--state", {"default": ".orchestrator/state.json"}), ("--out", {"default": ".orchestrator/handoff.md"}),
+            ("--decisions", {"default": ".orchestrator/decisions.md"}), ("--note", {"default": ""}),
+        )),
+        ("record-event", "Append an event to events.jsonl and materialize patches into state.json.", (
+            ("--state", {"default": ".orchestrator/state.json"}), ("--events", {}), ("--type", {"required": True}),
+            ("--actor", {"default": "lead"}), ("--unit", {}), ("--state-patch", {}), ("--unit-patch", {}), ("--payload", {}),
+        )),
+        ("rebuild-state", "Replay events.jsonl atomically into state.json.", (
+            ("--state", {"default": ".orchestrator/state.json"}), ("--events", {}),
+        )),
+        ("init-worktree", "Create isolated worktree, install Safety 2.0 hooks/sandbox, and record audit events.", (
+            ("--plan", {"required": True}), ("--unit", {"required": True}), ("--worktree", {"required": True}),
+            ("--branch", {"required": True}), ("--base", {}), ("--kind", {}),
+            ("--use-herdr-worktree", {"action": "store_true"}), ("--no-sandbox", {"action": "store_true"}),
+            ("--decisions", {}), ("--state", {}),
+        )),
+    )
+    for name, help_text, opts in specs:
+        p = sub.add_parser(name, help=help_text)
+        for opt, kw in opts:
+            p.add_argument(opt, **kw)
 
     args = parser.parse_args(argv)
     try:

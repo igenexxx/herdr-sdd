@@ -56,6 +56,9 @@ class OrchGuardTest(unittest.TestCase):
             ["probe-harness", "--help"],
             ["verify-branch", "--help"],
             ["handoff", "--help"],
+            ["record-event", "--help"],
+            ["rebuild-state", "--help"],
+            ["init-worktree", "--help"],
         ]
         for args in invocations:
             with self.subTest(args=args):
@@ -737,6 +740,164 @@ class OrchGuardTest(unittest.TestCase):
             self.assertEqual(calls[0], 1)
             harness_probe.load_or_probe_capabilities(["demo"], cfg=cfg, cache_path=cache, refresh=True, runner_fn=counting_runner, now=200.0)
             self.assertEqual(calls[0], 2)
+
+    def test_hydrate_resolve_models_and_handoff_write_event_log_snapshots(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            plan_path = root / "plan.json"
+            state_path = root / ".orchestrator" / "state.json"
+            out_path = root / ".orchestrator" / "handoff.md"
+            plan_path.write_text(
+                json.dumps({
+                    "schemaVersion": "1.0",
+                    "changeSlug": "2026-12-20-s2",
+                    "tier": "M",
+                    "baseBranch": "main",
+                    "units": [{"id": "u01", "title": "Core", "role": "dev-back", "mode": "write", "dependsOn": [], "ownedPaths": ["src/**"], "readRoute": [], "verifyCmds": ["true"]}],
+                }),
+                encoding="utf-8",
+            )
+            orch_guard.hydrate_state(plan_path, state_path, probe_fn=lambda _: ("gemini-pro-orchestrator",))
+            orch_guard.resolve_models_in_state(state_path, unit_id="u01", escalate=True, probe_fn=lambda _: ("gemini-4-carbon-high",))
+            orch_guard.write_handoff(state_path, out_path, note="Shift complete")
+
+            events_path = state_path.parent / "events.jsonl"
+            lines = [json.loads(ln) for ln in events_path.read_text(encoding="utf-8").splitlines() if ln.strip()]
+            self.assertEqual([e["type"] for e in lines], ["state.hydrate", "models.resolve", "lead.handoff"])
+            self.assertEqual([e["seq"] for e in lines], [1, 2, 3])
+            st = json.loads(state_path.read_text(encoding="utf-8"))
+            self.assertEqual(st["lastEventSeq"], 3)
+            self.assertEqual(st["leadShift"], 2)
+
+            state_path.unlink()
+            reb = orch_guard.rebuild_state(state_path, events_path)
+            self.assertEqual(reb["replayed"], 3)
+            self.assertEqual(reb["lastEventSeq"], 3)
+            self.assertEqual(json.loads(state_path.read_text(encoding="utf-8")), st)
+
+    def test_branch_guard_hardened_violations_plan_unit_dirty_readonly_symlink(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            repo = root / "repo"
+            outside = root / "outside.txt"
+            outside.write_text("secret\n", encoding="utf-8")
+            _init_git_repo(repo)
+            (repo / "src" / "owned").mkdir(parents=True)
+            (repo / "src" / "owned" / "a.py").write_text("x = 1\n", encoding="utf-8")
+            (repo / "src" / "other").mkdir(parents=True)
+            (repo / "src" / "other" / "b.py").write_text("y = 1\n", encoding="utf-8")
+            (repo / "context" / "architecture").mkdir(parents=True)
+            (repo / "context" / "architecture" / "guardrails-and-nfr.md").write_text("# guardrails\n", encoding="utf-8")
+            plan_path = repo / "plan.json"
+            plan_path.write_text(
+                json.dumps({
+                    "schemaVersion": "1.0",
+                    "immutablePaths": ["context/architecture/guardrails-and-nfr.md"],
+                    "units": [
+                        {"id": "u01", "role": "dev-back", "mode": "write", "ownedPaths": ["src/owned/**"]},
+                        {"id": "u06", "role": "qa", "mode": "readonly", "ownedPaths": []},
+                    ],
+                }),
+                encoding="utf-8",
+            )
+            _git(repo, "add", ".")
+            _git(repo, "commit", "-m", "init")
+
+            # 1) PLAN_NOT_FOUND skips DEFAULT_IMMUTABLE_GLOBS fallback
+            _git(repo, "checkout", "-b", "branch-missing-plan")
+            (repo / "context" / "architecture" / "guardrails-and-nfr.md").write_text("edited\n", encoding="utf-8")
+            _git(repo, "commit", "-am", "edit default immutable")
+            res_missing = branch_guard.verify_branch(base="main", worktree=repo, plan_path=root / "missing-plan.json", unit_id="u01")
+            self.assertFalse(res_missing["ok"])
+            codes_missing = {v["code"] for v in res_missing["violations"]}
+            self.assertIn("PLAN_NOT_FOUND", codes_missing)
+            self.assertNotIn("IMMUTABLE_MODIFIED", codes_missing)
+            self.assertNotIn("UNKNOWN_UNIT", codes_missing)
+
+            # 2) UNKNOWN_UNIT
+            _git(repo, "checkout", "main")
+            _git(repo, "checkout", "-b", "branch-unknown-unit")
+            res_unknown = branch_guard.verify_branch(base="main", worktree=repo, plan_path=plan_path, unit_id="u999")
+            self.assertEqual({v["code"] for v in res_unknown["violations"]}, {"UNKNOWN_UNIT"})
+
+            # 3) DIRTY_WORKTREE ignores .orchestrator/ & .evidence/, flags tracked/untracked real files
+            (repo / ".orchestrator").mkdir(exist_ok=True)
+            (repo / ".orchestrator" / "brief-u01.md").write_text("brief\n", encoding="utf-8")
+            (repo / ".evidence").mkdir(exist_ok=True)
+            (repo / ".evidence" / "g2.json").write_text("{}\n", encoding="utf-8")
+            res_ignored_only = branch_guard.verify_branch(base="main", worktree=repo, plan_path=plan_path, unit_id="u01")
+            self.assertTrue(res_ignored_only["ok"], res_ignored_only)
+
+            (repo / "src" / "owned" / "untracked.py").write_text("z = 1\n", encoding="utf-8")
+            res_dirty = branch_guard.verify_branch(base="main", worktree=repo, plan_path=plan_path, unit_id="u01")
+            self.assertIn("DIRTY_WORKTREE", {v["code"] for v in res_dirty["violations"]})
+            (repo / "src" / "owned" / "untracked.py").unlink()
+
+            # 4) READONLY_UNIT_MODIFIED on both dirty and committed changes
+            (repo / "src" / "owned" / "a.py").write_text("x = 2\n", encoding="utf-8")
+            res_ro_dirty = branch_guard.verify_branch(base="main", worktree=repo, plan_path=plan_path, unit_id="u06")
+            self.assertEqual({v["code"] for v in res_ro_dirty["violations"]}, {"DIRTY_WORKTREE", "READONLY_UNIT_MODIFIED"})
+            _git(repo, "commit", "-am", "ro commit")
+            res_ro_commit = branch_guard.verify_branch(base="main", worktree=repo, plan_path=plan_path, unit_id="u06")
+            self.assertEqual({v["code"] for v in res_ro_commit["violations"]}, {"READONLY_UNIT_MODIFIED"})
+
+            # 5) SYMLINK_ESCAPE: outside worktree, immutable target, out-of-scope target vs valid internal owned symlink
+            _git(repo, "checkout", "main")
+            _git(repo, "checkout", "-b", "branch-symlinks")
+            (repo / "src" / "owned" / "ok_link.py").symlink_to(repo / "src" / "owned" / "a.py")
+            _git(repo, "add", "src/owned/ok_link.py")
+            _git(repo, "commit", "-m", "valid internal symlink")
+            ok_sym = branch_guard.verify_branch(base="main", worktree=repo, plan_path=plan_path, unit_id="u01")
+            self.assertTrue(ok_sym["ok"], ok_sym)
+
+            for link_name, target in (
+                ("esc_out.py", outside),
+                ("esc_immut.md", repo / "context" / "architecture" / "guardrails-and-nfr.md"),
+                ("esc_other.py", repo / "src" / "other" / "b.py"),
+            ):
+                with self.subTest(symlink=link_name):
+                    link_path = repo / "src" / "owned" / link_name
+                    link_path.symlink_to(target)
+                    _git(repo, "add", str(link_path.relative_to(repo)))
+                    _git(repo, "commit", "-m", f"add {link_name}")
+                    res_sym = branch_guard.verify_branch(base="main", worktree=repo, plan_path=plan_path, unit_id="u01")
+                    self.assertIn("SYMLINK_ESCAPE", {v["code"] for v in res_sym["violations"]}, res_sym)
+                    _git(repo, "reset", "--hard", "HEAD~1")
+
+    def test_branch_guard_hunk_aware_plus_plus_lines_and_duplicate_slash_normalization(self) -> None:
+        # Duplicate slashes collapsed in _normalize_rel_path & matches_any_glob
+        self.assertTrue(branch_guard.matches_any_glob("src//auth///core.ts", ["src/auth/**"]))
+        self.assertTrue(branch_guard.matches_any_glob(".///context//changes//s2//spec.md", ["context/changes/*/spec.md"]))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "repo"
+            _init_git_repo(repo)
+            (repo / "README.md").write_text("init\n", encoding="utf-8")
+            _git(repo, "add", ".")
+            _git(repo, "commit", "-m", "init")
+            _git(repo, "checkout", "-b", "feat-hunk")
+
+            # File 1: added line starts with '++' (unified diff line starts with '+++') AND header-spoofing line '++ b/fake.md'
+            (repo / "tests").mkdir()
+            (repo / "tests" / "sneaky.test.ts").write_text(
+                "++ b/fake.md\n++it.skip('hidden behind pluses', () => {});\n",
+                encoding="utf-8",
+            )
+            # File 2: verifies diff --git resets in_hunk=False across files and catches ++ lint-suppression inside hunk
+            (repo / "src").mkdir()
+            (repo / "src" / "sneaky.py").write_text(
+                "x = 1\n++# noqa: F401\n",
+                encoding="utf-8",
+            )
+            _git(repo, "add", ".")
+            _git(repo, "commit", "-m", "add sneaky plus lines")
+
+            res = branch_guard.verify_branch(base="main", worktree=repo)
+            by_code = {v["code"]: v["file"] for v in res["violations"]}
+            self.assertIn("TEST_SKIP_INJECTED", by_code, res)
+            self.assertEqual(by_code["TEST_SKIP_INJECTED"], "tests/sneaky.test.ts")
+            self.assertIn("LINT_SUPPRESSION_INJECTED", by_code, res)
+            self.assertEqual(by_code["LINT_SUPPRESSION_INJECTED"], "src/sneaky.py")
 
 
 if __name__ == "__main__":
