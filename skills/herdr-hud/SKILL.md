@@ -29,10 +29,10 @@ herdr-hud start --goal "<short task title>" --sdd --plan context/changes/<slug>/
 ```
 
 What `herdr-hud start` returns (JSON) and does automatically:
-- **Tall pane (`height >= 28`, default):** splits a `20%` horizontal strip at the **top** (`split down + swap`) while keeping your chat pane focused below at 100% width, and starts the flicker-free 1 Hz `hud-runner`.
+- **Tall pane (`height >= 28`, default):** splits a `20%` horizontal strip at the **top** (`split down + swap`) while keeping your chat pane focused below at 100% width, starts the flicker-free 1 Hz `hud-runner`, and auto-starts an embedded loopback-only `127.0.0.1` OTLP collector (`<session_dir>/otlp.json`, returned as `otlp_endpoint`; pass `--no-otlp` to disable).
 - **Short pane (`height < 28` or `--sidebar-only`):** skips splitting and runs in native Herdr sidebar mode (`$goal`, `$progress`, `$task`).
 - **Idempotent:** reuses an existing live HUD pane in the current workspace/pane if already running.
-- Read `session_dir`, `mode`, `canvas_rows`, and `renderer_path` from the JSON response. Never write HUD files inside the user's git repository; always write inside `session_dir`.
+- Read `session_dir`, `mode`, `canvas_rows`, `otlp_endpoint`, and `renderer_path` from the JSON response. Never write HUD files inside the user's git repository; always write inside `session_dir`.
 - **Pre-work rule:** whenever `mode == "top-hud"`, proceed immediately to **§3** and write a task-tailored `<session_dir>/render.py` **before** starting main edits or spawning background workers (unless an exception in §3 applies).
 
 ## 3. Build a Task-Specific Generative Canvas (Layer 2 — Default Before Work)
@@ -57,14 +57,15 @@ Layer 1 (Row 1) is owned by `herdr-hud` itself: it always renders the live Pulse
 - **MCP App mirror (`herdr-sdd-mcp`):** MCP hosts supporting `io.modelcontextprotocol/ui` can also render the live dashboard inside chat via tool `sdd_hud_dashboard` and resource `ui://herdr-sdd/hud-dashboard` (`text/html;profile=mcp-app`, offline CSP).
 - For multi-hour / overnight orchestrations, launch `herdr-hud watch --session-dir "$SESSION_DIR"` in a labelled utility pane (`cmd:watchdog`) for Zero-LLM FinOps budget circuit breaking, worker `429` `quota_failover` busy-Lead retry, quota cooldown auto-resume, stall detection, and safe idle-Lead wakeups.
 - `HUD_SNAPSHOT_PATH` (also piped on `stdin`) contains JSON:
-  - `elapsed_sec`, `tick`, `viewport` (`cols`, `canvas_rows`)
-  - `state` (your `state.json`: `goal`, `progress`, `phase`, `steps`, `workers`, custom keys)
+  - `elapsed_sec` (freezes automatically when `state.ended_at` or `status: "completed"|"done"` is set), `tick`, `viewport` (`cols`, `canvas_rows`), `otlp_endpoint`
+  - `usage_summary` (aggregated OTLP FinOps totals: `total_tokens`, `total_usd`, `cache_hit_ratio`, `by_unit`, `by_slice`, `active_slice`, `otlp_active`, `has_data`) and raw `finops` (collector-owned `<session_dir>/finops.json`)
+  - `state` (your `state.json`: `goal`, `progress`, `phase`, `steps`, `workers`, `ended_at`, custom keys)
   - `tabs` (workspace & linked-worktree tabs: `tab_id`, `number`, `label`, `pane_count`, `agent_status`, `focused`)
-  - `workers` (live list: `pane_id`, `tab_id`, `label`, `agent_kind`, `status`, `elapsed_sec`, `task`, `is_lead`)
-  - `detection` (live Herdr pane-detection summary: `subagent_count`, `subagents` `[{type, task, elapsed, tokens, owner?}]`, `tokens_text`, `model_text`, `bg_shells`)
+  - `workers` (live list: `pane_id`, `tab_id`, `label`, `agent_kind`, `status`, `elapsed_sec` — tracks active execution time and freezes once `done`/`idle`, `task`, `is_lead`)
+  - `detection` (live Herdr pane-detection summary: `subagent_count`, `subagents` `[{type, task, elapsed, tokens, owner?}]`, `model_text`, `bg_shells`)
   - `ui` (live keyboard state when user focuses the HUD pane: `view` `1..4` via `1-4`/`Tab`/`←`/`→`, `hide_done` `bool` via `h`, `scroll` `int` via `j`/`k`/`↑`/`↓`)
   - `herdr_snapshot` (full raw `herdr api snapshot`)
-- Make the widget **lively and informative to watch**: combine task-specific metrics with the live Herdr session signals above — progress bars (`format_progress_bar` / `auto_progress_bar`), active tabs & workers with statuses/spinners, running subagents (`detection.subagents`), elapsed time, and `detection.tokens_text` / `model_text` when reported by the harness.
+- Make the widget **lively and informative to watch**: combine task-specific metrics with the live Herdr session signals above — progress bars (`format_progress_bar` / `auto_progress_bar`), active tabs & workers with frozen-on-done durations (`worker["elapsed_sec"]` / SDD `unit["durationSec"]`), running subagents (`detection.subagents`), elapsed time, and aggregated OTLP `usage_summary` (`format_pulse_usage_label` from `herdr_hud.telemetry`) instead of screen-scraped token fragments.
 - Keep execution fast (`< 200 ms`, hard timeout `1.5 s`). Print plain text or ANSI SGR colors; `hud-runner` automatically clips every line to `HUD_COLS` and fits output to `HUD_ROWS` with zero scroll/flicker.
 - Design the canvas around **what actually measures progress for THIS task**:
   - *Refactor / migration:* count remaining pattern matches (`rg -c` / `git diff --shortstat`), render a live progress bar + file/module status grid (`■■■▣□□ 24/35`).
@@ -84,20 +85,22 @@ Compact starter pattern (adapt freely into Kanban, DAG, heatmap, or `full_render
 import json, os, sys
 from herdr_hud.ansi import columns, format_progress_bar, kv_row, render_view_tabs, style
 from herdr_hud.pulse import SPINNER_FRAMES, format_duration
+from herdr_hud.telemetry import format_pulse_usage_label
 
 d = json.load(sys.stdin)
 cols, rows = int(os.environ["HUD_COLS"]), int(os.environ["HUD_ROWS"])
 ui, det, tick = d.get("ui", {}), d.get("detection", {}), d.get("tick", 0)
 view, hide_done, spin = ui.get("view", 1), ui.get("hide_done", False), SPINNER_FRAMES[tick % 10]
+usage_lbl = format_pulse_usage_label(d.get("usage_summary", {})) or "—"
 w1, w2 = cols // 3, cols // 3
 w3 = max(16, cols - w1 - w2 - 6)
 if view == 1:
     left = [style(f" {spin} ACTIVE  u03 auth-refresh", fg="cyan", bold=True), " " + format_progress_bar(2, 4, width=w1 - 10) + " 2/4", *[style(f" ↳ {s['task'][:w1-5]}", fg="blue") for s in det.get("subagents", [])[:2]]]
     mid = [style("PIPELINE", fg="gray", bold=True), *([] if hide_done else [style("✓ u01..u02 (2 done)", fg="gray", dim=True)]), style("▸ u03  auth-refresh", fg="yellow", bold=True), style("○ u04  e2e-suite", fg="gray")]
-    right = [style("LIVE", fg="gray", bold=True), kv_row("Elapsed", format_duration(d.get("elapsed_sec", 0)), width=w3), kv_row("Checks", style("24/24 ✓", fg="green"), width=w3), kv_row("Tokens", det.get("tokens_text") or "—", width=w3)]
+    right = [style("LIVE", fg="gray", bold=True), kv_row("Elapsed", format_duration(d.get("elapsed_sec", 0)), width=w3), kv_row("Checks", style("24/24 ✓", fg="green"), width=w3), kv_row("OTLP", usage_lbl, width=w3)]
     body = columns([left, mid, right], [w1, w2, w3])[: max(1, rows - 1)]
 elif view == 2:
-    body = [f" {w['label']}  {w['status']}  {format_duration(w['elapsed_sec'])}" for w in d.get("workers", [])[: rows - 1]]
+    body = [f" {w['label']}  {w['status']}  {format_duration(w['elapsed_sec']) if w['elapsed_sec'] else '—'}" for w in d.get("workers", [])[: rows - 1]]
 else:
     body = [style(" Checks & diff view (live probes from disk/git)", fg="gray")]
 print("\n".join([*body, *[""] * max(0, rows - 1 - len(body)), render_view_tabs(("Overview", "Agents", "Checks"), view, hide_done=hide_done)]))
@@ -105,16 +108,20 @@ print("\n".join([*body, *[""] * max(0, rows - 1 - len(body)), render_view_tabs((
 
 ## 4. Local OTLP FinOps Collector, Budget Breaker & Watchdog Failover
 
-Track real token/USD spend and enforce FinOps budgets locally at `$0` LLM tokens with zero external dependencies:
+Track real token/USD spend across units, slices, and the full session locally at `$0` LLM tokens with zero external dependencies (OTLP-only — never scrapes harness transcripts):
 
 ```bash
-# Run loopback-only 127.0.0.1 OTLP/HTTP JSON collector (e.g. in utility pane cmd:otlp)
+# Embedded collector auto-starts inside `herdr-hud start` (disable with `--no-otlp`).
+# Export unified OTLP env (Claude Code, Gemini CLI, Codex / standard OTEL) into any worker pane:
+herdr-hud otlp-env --unit u01 [--slice <slug>] [--session-dir <dir>] [--endpoint <url>] --format shell|json
+
+# Or run a standalone loopback-only 127.0.0.1 OTLP/HTTP JSON collector:
 herdr-hud otlp [--port 0] [--session-dir <dir>] [--plan <path>] [--budget-usd <float>] [--trace-file <path>] [--no-traces]
 ```
 
-- **Loopback-only & edge-hardened (`otlp_collector.py`):** binds strictly to `127.0.0.1` (`port=0` default ephemeral port; prints single-line startup JSON with `endpoint`, `finops_file`, `trace_file` to stdout; skips `HERDR_ENV=1` when `--session-dir` is explicit). Accepts only `POST /v1/metrics` and `POST /v1/traces` (returning `200 {"partialSuccess":{}}`), rejecting non-`POST` (`405`), unknown paths (`404`), any `Transfer-Encoding` (`400`), missing/duplicate/non-loopback `Host` or `Origin` (`403`), missing/invalid `Content-Length` (`411`), payloads `> max_payload_bytes` (`2 MiB`, `413`), and `NaN`/`Infinity`/excessive nesting depth/non-object JSON (`400`).
-- **Single-writer persistence & PII redaction (`otlp_accumulator.py`):** writes spend summaries atomically to `<session_dir>/finops.json` (lock-free read by `sdd.py` and `watchdog.py`, never racing with `state.json`) with metrics-over-traces double-count prevention. Appends allowlisted metadata (`ts`, `endpoint`, `unit_id`, `model`, token counts, `cost_usd`, `span_name`, `duration_ms`, `status_code`) to `0o600` `<session_dir>/otel-traces.jsonl` (auto-rotated at `10 MiB` to `.1`), redacting all prompt/completion bodies (`gen_ai.prompt`, `gen_ai.completion`, `gen_ai.input.messages`, `gen_ai.output.messages`, `event.body`).
-- **Config & worker env propagation:** tune `finops` defaults (`bind_host`, `max_payload_bytes`, `finops_filename`, `trace_filename`, `max_trace_bytes`, `pricing_per_mtok`) in `config/defaults.json`. Pass `herdr_hud.finops_view.build_otlp_env(endpoint, unit_id)` to spawned workers (`CLAUDE_CODE_ENABLE_TELEMETRY=1`, `OTEL_METRICS_EXPORTER=otlp`, `OTEL_TRACES_EXPORTER=otlp`, `OTEL_LOGS_EXPORTER=none`, `OTEL_METRIC_EXPORT_INTERVAL=5000`, `OTEL_EXPORTER_OTLP_PROTOCOL=http/json`, `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_RESOURCE_ATTRIBUTES=herdr.unit_id=<unit_id>`).
+- **Loopback-only & edge-hardened (`otlp_collector.py`):** binds strictly to `127.0.0.1` (`port=0` default ephemeral port; writes `<session_dir>/otlp.json` for discovery; prints single-line startup JSON with `endpoint`, `finops_file`, `trace_file` to stdout; skips `HERDR_ENV=1` when `--session-dir` is explicit). Accepts only `POST /v1/metrics` and `POST /v1/traces` (returning `200 {"partialSuccess":{}}`), rejecting non-`POST` (`405`), unknown paths (`404`), any `Transfer-Encoding` (`400`), missing/duplicate/non-loopback `Host` or `Origin` (`403`), missing/invalid `Content-Length` (`411`), payloads `> max_payload_bytes` (`2 MiB`, `413`), and `NaN`/`Infinity`/excessive nesting depth/non-object JSON (`400`).
+- **Single-writer persistence, multi-harness ingestion & PII redaction (`otlp_accumulator.py`):** ingests Claude Code (`claude_code.token.usage`, `claude_code.cost.usage`), standard GenAI (`gen_ai.client.token.usage`), Gemini CLI (`gemini_cli.token.usage`), and Codex (`codex.turn.token_usage`, `codex.turn.v2.token_usage`), writing `total_tokens`, `by_unit`, and `by_slice` rollups atomically to `<session_dir>/finops.json` with metrics-over-traces double-count prevention. Appends allowlisted 12-key metadata (`ts`, `endpoint`, `unit_id`, `model`, token counts, `cost_usd`, `span_name`, `duration_ms`, `status_code`) to `0o600` `<session_dir>/otel-traces.jsonl` (auto-rotated at `10 MiB` to `.1`), redacting all prompt/completion bodies.
+- **Config & worker env propagation:** tune `finops` defaults (`bind_host`, `max_payload_bytes`, `finops_filename`, `trace_filename`, `max_trace_bytes`, `pricing_per_mtok`) in `config/defaults.json`. Use `herdr-hud otlp-env --unit <uid> --slice <slug> --format shell` (or `herdr_hud.finops_view.build_otlp_env(endpoint, unit_id, slice_slug=...)`) to export unified OTLP vars (`CLAUDE_CODE_ENABLE_TELEMETRY`, `GEMINI_TELEMETRY_*`, `OTEL_EXPORTER_OTLP_*`, `OTEL_RESOURCE_ATTRIBUTES=herdr.unit_id=<uid>[,herdr.slice=<slug>]`) into spawned workers.
 - **HUD badges & budget override (`finops_view.py`):** SDD headers render `$X.XX/$Y.YY` with cache-hit ratio (`💰 $X.XX/$Y.YY · N% cache`), `⚠ BUDGET` (`⚠ BUDGET $X.XX/$Y.YY` or unit breach `⚠ BUDGET <uid> $X.XX/$Y.YY`), and `↻ FAILOVER <from>→<to>`. When `budgetUsd` is breached, `herdr-hud watch` evaluates the budget before active cooldowns, sends a one-shot alert to idle Lead, and pauses (`watchdog.status = "budget_exceeded"`) until the human raises the cap at runtime without editing immutable `plan.json`:
   ```bash
   herdr-hud update --state-json '{"budget_override_usd": 25.0}'

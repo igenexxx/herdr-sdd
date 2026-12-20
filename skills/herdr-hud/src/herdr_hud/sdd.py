@@ -18,6 +18,7 @@ from .finops_view import (
 )
 from .pulse import format_duration
 from .state import read_json_file
+from .telemetry import compute_unit_duration_sec, format_unit_finops_badge
 
 __all__ = ["_render_watchdog_badge", "discover_active_plan", "render_sdd_dashboard"]
 
@@ -243,7 +244,13 @@ def _short_model(raw: str) -> str:
     return _MODEL_VENDOR_RE.sub("", name)[:18]
 
 
-def _format_unit_row(unit: Mapping[str, Any], diff_stat: str) -> str:
+def _format_unit_row(
+    unit: Mapping[str, Any],
+    diff_stat: str,
+    *,
+    now: float | None = None,
+    finops: Mapping[str, Any] | None = None,
+) -> str:
     status = str(unit.get("status", "pending"))
     icon, fg = _UNIT_STATUS_STYLE.get(status, ("○", "gray"))
     uid = str(unit.get("id", "?"))
@@ -255,11 +262,15 @@ def _format_unit_row(unit: Mapping[str, Any], diff_stat: str) -> str:
     machine_part = f" {style(machine_badge, fg='magenta')}" if machine_badge else ""
     gates = _render_gate_pills(unit)
     diff_part = f" {style(diff_stat, fg='yellow')}" if diff_stat else ""
+    dur, is_frozen = compute_unit_duration_sec(unit, time.time() if now is None else now)
+    dur_part = f" {style(format_duration(dur), fg='gray', dim=is_frozen)}" if dur is not None else ""
+    fin_badge = format_unit_finops_badge(finops, uid)
+    fin_part = f" {style(fin_badge, fg='magenta')}" if fin_badge else ""
     title = str(unit.get("title", ""))
     return (
         f" {style(icon, fg=fg, bold=(status in ('running', 'blocked', 'failed')))} "
         f"{style(uid, fg='white', bold=True)}{style(role_part, fg='blue')}{machine_part} "
-        f"{gates}{diff_part}  {title}"
+        f"{gates}{diff_part}{dur_part}{fin_part}  {title}"
     )
 
 
@@ -283,7 +294,7 @@ def _build_header_line(
             _render_progress_blocks(units),
             style(f"Shift #{shift}", fg="gray") if shift else "",
             stale_badge,
-            *render_header_status_badges(finops, plan, hud_state, ts),
+            *render_header_status_badges(finops, plan, hud_state, ts, active_slice=slug),
         )
         if p
     ]
@@ -327,5 +338,5 @@ def render_sdd_dashboard(
         if str(unit.get("status", "pending")) in ("running", "review") and wt and diff_budget > 0 and not format_machine_badge(unit.get("machine")):
             diff_stat = _short_worktree_diff(wt)
             diff_budget -= 1
-        row_lines.append(_format_unit_row(unit, diff_stat))
+        row_lines.append(_format_unit_row(unit, diff_stat, now=ts, finops=finops_data))
     return [header, *row_lines]

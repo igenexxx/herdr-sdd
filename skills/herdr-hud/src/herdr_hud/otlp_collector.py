@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import threading
 import time
@@ -15,8 +16,9 @@ from .config import FinOpsConfig, load_config
 from .finops_view import parse_pos_float
 from .otlp_accumulator import FinOpsAccumulator
 from .state import read_json_file
+from .telemetry import clear_otlp_metadata, read_otlp_endpoint, write_otlp_metadata
 
-__all__ = ["FinOpsAccumulator", "OtlpCollectorServer"]
+__all__ = ["FinOpsAccumulator", "OtlpCollectorServer", "start_embedded_otlp"]
 
 _MAX_CONCURRENT_REQUESTS = 16
 _HANDLER_TIMEOUT_SEC = 5.0
@@ -161,6 +163,8 @@ class OtlpCollectorServer:
             if budget_usd is not None
             else (parse_pos_float(read_json_file(plan_path).get("budgetUsd")) if plan_path else None)
         )
+        self._session_dir = session_dir
+        self._clock = clock
         self._accumulator = FinOpsAccumulator(
             session_dir=session_dir,
             cfg=finops_cfg,
@@ -200,6 +204,7 @@ class OtlpCollectorServer:
         return self._accumulator.trace_path
 
     def start(self) -> None:
+        write_otlp_metadata(self._session_dir, self.endpoint, pid=os.getpid(), started_at=self._clock())
         if self._thread is None:
             self._thread = threading.Thread(
                 target=self.serve_forever,
@@ -218,6 +223,7 @@ class OtlpCollectorServer:
         if self._closed:
             return
         self._closed = True
+        clear_otlp_metadata(self._session_dir, endpoint=self.endpoint, pid=os.getpid())
         if self._thread is not None or self._serving:
             self._httpd.shutdown()
             if self._thread is not None:
@@ -230,3 +236,28 @@ class OtlpCollectorServer:
 
     def __exit__(self, _exc_type: object, _exc: object, _tb: object) -> None:
         self.close()
+
+
+def start_embedded_otlp(
+    session_dir: Path,
+    cfg: FinOpsConfig,
+    session: Mapping[str, Any],
+    *,
+    enable_otlp: bool | None = None,
+    clock: Callable[[], float] = time.time,
+) -> OtlpCollectorServer | None:
+    """Start an embedded loopback OTLP collector for a HUD runner unless disabled or already live."""
+    want_otlp = enable_otlp if enable_otlp is not None else bool(session.get("otlp_enabled", True))
+    if not want_otlp or read_otlp_endpoint(session_dir):
+        return None
+    raw_plan = str(session.get("plan_path", "")).strip()
+    resolved_plan: Path | None = None
+    if raw_plan:
+        cand = Path(raw_plan).expanduser()
+        resolved_plan = cand if cand.is_absolute() else (Path(str(session.get("project_dir") or os.getcwd())) / cand)
+    try:
+        srv = OtlpCollectorServer(session_dir=session_dir, cfg=cfg, port=0, plan_path=resolved_plan, clock=clock)
+        srv.start()
+        return srv
+    except OSError:
+        return None

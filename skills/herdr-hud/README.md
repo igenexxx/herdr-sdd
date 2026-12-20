@@ -10,7 +10,7 @@ Adaptive **Top Horizontal Generative HUD** (Variant A) + **Native Herdr Sidebar 
   - **Layer 2 / Full-Pane Generative Canvas:** by default, the coding agent writes a tiny task-specific `render.py` (keeping Row 1 Pulse Bar) or `full_render.py` (taking over 100% of the top pane `HUD_TOTAL_ROWS × HUD_COLS` — also `.mjs`/`.js`/`.sh`/`board.*`) into the session temp directory (`$TMPDIR/herdr-hud/...`, keeping git repos clean) **before** starting main edits or spawning workers, with full freedom over layout and widgets (multi-column Bento panels, Kanban lanes, DAGs, sparklines, heatmaps, tables). `HUD_PROJECT_DIR` points at the repo root and `HUD_SRC_DIR` is prepended to `PYTHONPATH` (optional helpers: `pad_ansi`, `columns`, `sparkline`, `format_progress_bar`, `style`, `render_sdd_dashboard`). Runs at `1 Hz` locally for **$0 LLM tokens**, with strict ANSI/Unicode viewport clipping, built-in fallback (used only for trivial tasks or when custom telemetry adds nothing, plus opt-in `--sdd`), and zero flicker (alternate screen + DEC synchronized output).
 - **Interactive keyboard controls (when the top HUD pane is focused):** `1`–`4` / `Tab` / `←` `→` switch views, `h` toggles completed (`done`) items, `j` / `k` (or `↑` `↓`) scroll lists, `r` refreshes immediately, and `q` closes the HUD pane.
 - **Native Herdr Sidebar fallback & mirror:** automatically pushes `$goal`, `$progress`, and per-worker `$task` + `working` state labels via `herdr workspace report-metadata` and `herdr pane report-metadata`. On short screens (`< 28` rows), skips splitting and runs purely in the native sidebar.
-- **Local OTLP/HTTP JSON FinOps collector & Budget Breaker (`herdr-hud otlp`):** zero-dependency `127.0.0.1`-only HTTP collector (`/v1/metrics` and `/v1/traces`) with strict `Host`/`Origin`/size/depth/`NaN` guards, single-writer `<session_dir>/finops.json`, PII-redacted `0o600` rotating `<session_dir>/otel-traces.jsonl`, `build_otlp_env(endpoint, unit_id)` worker env helper, SDD header badges (`$X.XX/$Y.YY`, `⚠ BUDGET`, `↻ FAILOVER <from>→<to>`), runtime `budget_override_usd` unpause, and watchdog budget breaker + worker `429` `quota_failover` busy-Lead retry.
+- **Unified embedded OTLP FinOps collector & Budget Breaker (`herdr-hud start` / `otlp-env` / `otlp`):** `herdr-hud start` automatically launches an embedded `127.0.0.1`-only OTLP/HTTP JSON collector (`<session_dir>/otlp.json`, disable with `--no-otlp`) so Layer 1 Pulse Bar and SDD dashboards display aggregated unit, slice (`by_slice`), and session tokens/USD (`Σ <tok> · $<usd>`) instead of screen-scraped fragments. Export unified harness env vars (Claude Code, Gemini CLI, Codex/OTEL) via `herdr-hud otlp-env --unit <uid> [--slice <slug>] --format shell|json`. Completed worker badges, SDD unit durations (`durationSec`), and completed sessions (`ended_at`) freeze automatically on completion.
 - **Remote machine unit badges & MCP App mirror:** SDD unit rows render sanitized `@<machine>` badges (`format_machine_badge`, `<= 20` chars) for `herdr --machine` workers and skip local-pane `stale` flips and local `git diff` probes when `unit.machine` is set. Hosts supporting MCP Apps can also view the live SDD dashboard via `herdr-sdd-mcp` (`sdd_hud_dashboard` -> `ui://herdr-sdd/hud-dashboard`).
 
 ## Quick Start
@@ -29,7 +29,9 @@ herdr-hud update \
   --phase "Updating tests" \
   --worker "w9:p2=fix jwt tests"
 
-# 4. Optional: start the local 127.0.0.1 OTLP FinOps collector & raise budget at runtime if breached
+# 4. Export unified OTLP env into any worker pane (embedded collector auto-starts with `herdr-hud start`):
+herdr-hud otlp-env --unit u01 --slice 2026-12-20-demo --format shell
+# Or run a standalone collector & raise budget at runtime if breached:
 herdr-hud otlp --port 0 --session-dir "$SESSION_DIR" --plan context/changes/<slug>/plan.json
 # To unpause after ⚠ BUDGET without editing immutable plan.json:
 herdr-hud update --state-json '{"budget_override_usd": 25.0}'
@@ -52,8 +54,9 @@ herdr-hud stop
 | [src/herdr_hud/event_stream.py](src/herdr_hud/event_stream.py) | Non-blocking Protocol 22 `events.subscribe` stream for zero-poll wakeups |
 | [src/herdr_hud/pulse.py](src/herdr_hud/pulse.py) | Layer 1 live Pulse Bar & per-pane state duration tracker |
 | [src/herdr_hud/canvas.py](src/herdr_hud/canvas.py) | Layer 2 renderer strategy registry (`.py`, `.mjs`, `.js`, `.sh`, `board.ansi`, `board.txt`, fallback) |
-| [src/herdr_hud/otlp_collector.py](src/herdr_hud/otlp_collector.py) | Hardened `127.0.0.1`-only stdlib OTLP/HTTP JSON server (`/v1/metrics`, `/v1/traces`) with `Host`/`Origin`/size/depth/`NaN` guards |
-| [src/herdr_hud/otlp_accumulator.py](src/herdr_hud/otlp_accumulator.py) | Thread-safe single-writer `finops.json` aggregator, metrics-over-traces dedup, and `0o600` PII-redacted rotating `otel-traces.jsonl` |
+| [src/herdr_hud/otlp_collector.py](src/herdr_hud/otlp_collector.py) | Hardened `127.0.0.1`-only stdlib OTLP/HTTP JSON server (`/v1/metrics`, `/v1/traces`) with `Host`/`Origin`/size/depth/`NaN` guards and `otlp.json` lifecycle |
+| [src/herdr_hud/otlp_accumulator.py](src/herdr_hud/otlp_accumulator.py) | Thread-safe single-writer `finops.json` aggregator (`total_tokens`, `by_unit`, `by_slice`), multi-harness ingestion, and `0o600` PII-redacted rotating `otel-traces.jsonl` |
+| [src/herdr_hud/telemetry.py](src/herdr_hud/telemetry.py) | Loopback OTLP metadata (`otlp.json`), `ExecutionClockTracker` frozen-on-done clocks, `compute_unit_duration_sec`, `summarize_finops_usage`, and shell env formatting |
 | [src/herdr_hud/finops_view.py](src/herdr_hud/finops_view.py) | `build_otlp_env`, `evaluate_budget` (`budget_override_usd`), `$X.XX/$Y.YY` / `⚠ BUDGET` / `↻ FAILOVER` header badges, `format_machine_badge`, failover selector |
 | [src/herdr_hud/sdd.py](src/herdr_hud/sdd.py) | Zero-LLM SDD dashboard renderer (`plan.json` + `.orchestrator/state.json` + `finops.json` + worktree diffs + remote `@<machine>` non-stale handling) |
 | [src/herdr_hud/watchdog.py](src/herdr_hud/watchdog.py) | Zero-LLM Marathon Watchdog (`herdr-hud watch`: budget circuit breaker, worker `429` `quota_failover` busy-Lead retry, quota cooldown, stall & orphan-idle wakeups) |

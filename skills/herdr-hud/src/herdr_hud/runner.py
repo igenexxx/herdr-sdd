@@ -26,6 +26,7 @@ from .herdr_insights import (
     merge_detections,
     parse_pane_detection,
 )
+from .otlp_collector import start_embedded_otlp
 from .pulse import (
     STATUS_PRIORITY,
     StatusClockTracker,
@@ -39,6 +40,13 @@ from .pulse import (
 from .sidebar import sync_sidebar_metadata
 from .socket_client import AdaptiveHerdrClient, SocketHerdrClient
 from .state import read_json_file, write_json_atomic
+from .telemetry import (
+    compute_session_elapsed_sec,
+    format_pulse_usage_label,
+    read_otlp_endpoint,
+    resolve_active_slice,
+    summarize_finops_usage,
+)
 
 ALT_SCREEN_ENTER = "\x1b[?1049h\x1b[?25l\x1b[?7l"
 ALT_SCREEN_LEAVE = "\x1b[?7h\x1b[?25h\x1b[?1049l"
@@ -53,25 +61,18 @@ def build_frame(lines: list[str]) -> str:
 
 
 def build_snapshot_payload(
-    *,
-    snapshot: Mapping[str, Any],
-    session: Mapping[str, Any],
-    state: Mapping[str, Any],
-    workers: list[WorkerBadgeData],
-    lead_bg_shells: int = 0,
-    tabs: Sequence[Mapping[str, Any]] = (),
-    detection: Mapping[str, Any] | None = None,
-    ui: Mapping[str, Any] | None = None,
-    now: float,
-    tick: int,
-    cols: int,
-    canvas_rows: int,
+    *, snapshot: Mapping[str, Any], session: Mapping[str, Any], state: Mapping[str, Any],
+    workers: list[WorkerBadgeData], lead_bg_shells: int = 0, tabs: Sequence[Mapping[str, Any]] = (),
+    detection: Mapping[str, Any] | None = None, ui: Mapping[str, Any] | None = None,
+    otlp_endpoint: str = "", usage_summary: Mapping[str, Any] | None = None,
+    now: float, tick: int, cols: int, canvas_rows: int,
 ) -> dict[str, Any]:
     """Build the unified JSON payload saved to snapshot.json and piped to render scripts."""
-    started_at = float(session.get("started_at", now))
     return {
-        "now": now, "tick": tick, "elapsed_sec": max(0, int(now - started_at)),
+        "now": now, "tick": tick, "elapsed_sec": compute_session_elapsed_sec(session, state, now),
         "lead_bg_shells": lead_bg_shells,
+        "otlp_endpoint": otlp_endpoint or None,
+        "usage_summary": dict(usage_summary) if usage_summary is not None else summarize_finops_usage(None, otlp_endpoint=otlp_endpoint),
         "detection": dict(detection) if detection is not None else empty_detection(),
         "tabs": [dict(t) for t in tabs],
         "ui": dict(ui) if ui is not None else {"view": 1, "hide_done": False, "scroll": 0},
@@ -90,22 +91,17 @@ class HudRunner:
         clock: Callable[[], float] = time.time,
         size_fn: Callable[[], tuple[int, int]] | None = None,
         event_stream: HerdrEventStream | None = None,
+        enable_otlp: bool | None = None,
     ) -> None:
-        self._cfg = cfg
-        self._herdr = herdr
-        self._session_dir = session_dir
+        self._cfg, self._herdr, self._session_dir = cfg, herdr, session_dir
         self._interval = interval_sec if interval_sec is not None else cfg.hud.refresh_interval_sec
-        self._out = out or sys.stdout
+        self._out, self._enable_otlp = out or sys.stdout, enable_otlp
         self._clock, self._size_fn, self._events = clock, size_fn or self._terminal_size, event_stream
         self._hud_pane_id, self._tracker, self._stop, self._dirty = "", StatusClockTracker(), False, True
-        self._last_sidebar_sync = 0.0
-        self._last_utility_poll = 0.0
+        self._last_sidebar_sync = self._last_utility_poll = self._last_bg_poll = 0.0
         self._active_utility_ids: frozenset[str] = frozenset()
-        self._last_bg_poll = 0.0
         self._detection: dict[str, Any] = empty_detection()
-        self._view = 1
-        self._hide_done = False
-        self._scroll = 0
+        self._view, self._hide_done, self._scroll = 1, False, 0
 
     def _probe_active_utilities(self, candidates: list[Mapping[str, Any]], now: float) -> frozenset[str]:
         if not candidates:
@@ -164,7 +160,7 @@ class HudRunner:
         project_dir = str(session.get("project_dir") or os.getcwd())
         sdd_enabled = bool(session.get("sdd_enabled", False))
         plan_path = str(session.get("plan_path", ""))
-        started_at = float(session.get("started_at", now))
+        elapsed_sec = compute_session_elapsed_sec(session, state, now)
 
         snapshot: Mapping[str, Any] = {}
         snapshot_error = ""
@@ -175,14 +171,8 @@ class HudRunner:
 
         tracked_tabs = frozenset(str(t) for t in session.get("worker_tabs", []) if t)
         agent_workers = extract_workspace_workers(
-            snapshot,
-            workspace_id=workspace_id,
-            lead_pane_id=lead_pane_id,
-            hud_pane_id=hud_pane_id,
-            state=state,
-            tracker=self._tracker,
-            now=now,
-            tracked_tabs=tracked_tabs,
+            snapshot, workspace_id=workspace_id, lead_pane_id=lead_pane_id, hud_pane_id=hud_pane_id,
+            state=state, tracker=self._tracker, now=now, tracked_tabs=tracked_tabs,
         )
         custom_workers = state.get("workers") if isinstance(state.get("workers"), Mapping) else {}
         tracked_panes = frozenset(str(k) for k in custom_workers)
@@ -207,13 +197,18 @@ class HudRunner:
         workers = sorted([*agent_workers, *util_workers], key=lambda w: (w.is_lead, STATUS_PRIORITY.get(w.status, 9), w.label))
 
         snapshot_path = self._session_dir / self._cfg.session.snapshot_filename
+        finops = read_json_file(self._session_dir / self._cfg.finops.finops_filename)
+        otlp_endpoint = read_otlp_endpoint(self._session_dir, session)
+        active_slice = resolve_active_slice(state, project_dir=project_dir, plan_path=plan_path)
+        usage_summary = summarize_finops_usage(finops, active_slice=active_slice, otlp_endpoint=otlp_endpoint)
         payload = build_snapshot_payload(
             snapshot=snapshot, session=session, state=state, workers=workers,
             lead_bg_shells=lead_bg_shells, tabs=tabs, detection=detection,
             ui={"view": self._view, "hide_done": self._hide_done, "scroll": self._scroll},
+            otlp_endpoint=otlp_endpoint, usage_summary=usage_summary,
             now=now, tick=tick, cols=cols, canvas_rows=effective_rows,
         )
-        if finops := read_json_file(self._session_dir / self._cfg.finops.finops_filename):
+        if finops:
             payload["finops"] = finops
         write_json_atomic(snapshot_path, payload)
 
@@ -222,10 +217,10 @@ class HudRunner:
             self._last_sidebar_sync = now
 
         pulse = render_pulse_bar(
-            cols=cols, tick=tick, elapsed_sec=max(0, int(now - started_at)),
+            cols=cols, tick=tick, elapsed_sec=elapsed_sec,
             goal=str(state.get("goal", "")), workers=workers, snapshot_error=snapshot_error,
             lead_bg_shells=lead_bg_shells, lead_subagents=int(detection.get("subagent_count", 0)),
-            tokens_text=str(detection.get("tokens_text", "")),
+            tokens_text=format_pulse_usage_label(usage_summary),
         )
         live_pane_ids = (
             frozenset(str(p["pane_id"]) for p in snapshot.get("panes", []) if isinstance(p, Mapping) and p.get("pane_id"))
@@ -316,6 +311,10 @@ class HudRunner:
         stdin_fd = sys.stdin.fileno() if is_tty else None
         old_term = termios.tcgetattr(stdin_fd) if stdin_fd is not None else None
 
+        session = read_json_file(self._session_dir / self._cfg.session.session_filename)
+        owned_otlp = start_embedded_otlp(
+            self._session_dir, self._cfg.finops, session, enable_otlp=self._enable_otlp, clock=self._clock,
+        )
         owned_events: HerdrEventStream | None = None
         if self._events is None and isinstance(self._herdr, (SocketHerdrClient, AdaptiveHerdrClient)):
             owned_events = HerdrEventStream(socket_path=self._herdr.socket_path)
@@ -335,6 +334,8 @@ class HudRunner:
                 tick += 1
                 self._wait_for_next_tick(stdin_fd)
         finally:
+            if owned_otlp is not None:
+                owned_otlp.close()
             if owned_events is not None:
                 owned_events.close()
                 self._events = None

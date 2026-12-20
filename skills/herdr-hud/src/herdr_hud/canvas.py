@@ -19,6 +19,7 @@ from .ansi import (
 )
 from .pulse import SPINNER_FRAMES, WorkerBadgeData, format_duration
 from .sdd import render_sdd_dashboard
+from .telemetry import format_pulse_usage_label
 
 
 @dataclass(frozen=True)
@@ -199,12 +200,22 @@ def _render_subagent_lines(detection: Mapping[str, Any], tick: int, limit: int) 
 
 def _render_worker_rows(workers: Sequence[WorkerBadgeData], tick: int, limit: int) -> list[str]:
     spin = SPINNER_FRAMES[tick % len(SPINNER_FRAMES)]
-    return [
-        f" {style(spin if w.status in ('working', 'running') else '•', fg='cyan' if w.status == 'working' else 'gray')} "
-        f"{style(w.label, fg='white', bold=not w.is_lead)}  {style(w.status, fg='cyan' if w.status == 'working' else 'gray')}  "
-        f"{style(format_duration(w.elapsed_sec), fg='gray')}  {style(w.task or w.agent_kind, fg='blue')}"
-        for w in workers[: max(0, limit)]
-    ]
+    rows: list[str] = []
+    for w in workers[: max(0, limit)]:
+        if w.status in ("working", "running"):
+            glyph, fg = spin, "cyan" if w.status == "working" else "yellow"
+        elif w.status == "done":
+            glyph, fg = "✓", "green"
+        elif w.status == "blocked":
+            glyph, fg = "⚠", "red"
+        else:
+            glyph, fg = "•", "gray"
+        dur_text = format_duration(w.elapsed_sec) if (w.status in ("working", "running", "blocked") or w.elapsed_sec > 0) else "—"
+        rows.append(
+            f" {style(glyph, fg=fg)} {style(w.label, fg='white', bold=not w.is_lead)}  "
+            f"{style(w.status, fg=fg)}  {style(dur_text, fg='gray')}  {style(w.task or w.agent_kind, fg='blue')}"
+        )
+    return rows
 
 
 def _render_steps_lines(steps: Sequence[Any], limit: int, *, hide_done: bool = False, scroll: int = 0) -> list[str]:
@@ -226,13 +237,19 @@ def _render_fallback_header(ctx: CanvasContext, det: Mapping[str, Any], steps: S
         progress_str = f"{format_progress_bar(done_n, len(steps), width=14)} {style(f'{done_n}/{len(steps)}', fg='gray')}"
     else:
         progress_str = auto_progress_bar(progress_raw, width=14)
+    usage = ctx.payload.get("usage_summary")
+    if isinstance(usage, Mapping) and (usage.get("has_data") or usage.get("otlp_active")):
+        usage_label = format_pulse_usage_label(usage)
+        tok_part = style(usage_label, fg="gray" if usage_label.startswith("OTLP") else "magenta") if usage_label else ""
+    else:
+        tok_part = style(f"{det['tokens_text']} tok", fg="magenta") if det.get("tokens_text") else ""
     parts = [
         p for p in (
             style(phase, fg="cyan", bold=True) if phase else "",
             progress_str,
             style(f"⏱ {format_duration(elapsed)}", fg="gray") if elapsed > 0 and (phase or progress_str or det.get("model_text")) else "",
             style(str(det.get("model_text", "")), fg="blue") if det.get("model_text") else "",
-            style(f"{det['tokens_text']} tok", fg="magenta") if det.get("tokens_text") else "",
+            tok_part,
         )
         if p
     ]
@@ -263,7 +280,7 @@ def render_fallback_canvas(ctx: CanvasContext) -> list[str]:
                 ctx.project_dir, ctx.state, ctx.cols, max(1, body_budget - len(lines)),
                 plan_path=ctx.plan_path, live_pane_ids=ctx.live_pane_ids,
                 live_tab_ids=ctx.live_tab_ids, state_max_age_sec=ctx.sdd_state_max_age_sec,
-                session_dir=ctx.session_dir,
+                session_dir=ctx.session_dir, finops=ctx.payload.get("finops"),
             ))
         if view == 1:
             if not lines:

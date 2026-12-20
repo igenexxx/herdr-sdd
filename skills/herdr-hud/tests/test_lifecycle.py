@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import tempfile
 import unittest
 from collections.abc import Mapping, Sequence
@@ -62,7 +63,11 @@ class FakeHerdrPort:
     def run_in_pane(self, pane_id: str, command: str) -> None:
         self.calls.append(("run", (pane_id, command)))
         if self.session_dir is not None:
-            (self.session_dir / "snapshot.json").write_text("{}", encoding="utf-8")
+            snap_path = self.session_dir / "snapshot.json"
+            prev_mtime = snap_path.stat().st_mtime if snap_path.is_file() else None
+            snap_path.write_text("{}", encoding="utf-8")
+            if prev_mtime is not None:
+                os.utime(snap_path, (prev_mtime + 1.0, prev_mtime + 1.0))
 
     def close_pane(self, pane_id: str) -> None:
         self.calls.append(("close_pane", pane_id))
@@ -176,6 +181,59 @@ class LifecycleTest(unittest.TestCase):
             self.assertTrue(reused["reused"])
             self.assertTrue(reused["sdd_enabled"])
             self.assertEqual(reused["plan_path"], "context/changes/demo/plan.json")
+
+    def test_start_otlp_flags_status_endpoint_and_auto_ended_at(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            sdir = Path(tmp)
+            fake = FakeHerdrPort(caller_height=43, session_dir=sdir)
+            now = [1000.0]
+
+            def _sleep(sec: float) -> None:
+                now[0] += sec
+
+            service = HudLifecycleService(
+                cfg=self.cfg,
+                herdr=fake,
+                executable_path=Path("/usr/local/bin/herdr-hud"),
+                clock=lambda: now[0],
+                sleep_fn=_sleep,
+            )
+            res_no = service.start(caller=self.caller, goal="No OTLP", no_otlp=True, explicit_session_dir=tmp)
+            self.assertFalse(res_no["otlp_enabled"])
+            self.assertIsNone(res_no["otlp_endpoint"])
+            run_cmds = [c[1][1] for c in fake.calls if c[0] == "run"]
+            self.assertTrue(any("--no-otlp" in cmd for cmd in run_cmds))
+
+            # Simulate live otlp.json written by a running collector (current PID)
+            (sdir / "otlp.json").write_text(
+                json.dumps({"endpoint": "http://127.0.0.1:43199", "pid": os.getpid(), "started_at": 1000.0}),
+                encoding="utf-8",
+            )
+            st = service.status(caller=self.caller, explicit_session_dir=tmp)
+            self.assertEqual(st["otlp_endpoint"], "http://127.0.0.1:43199")
+
+            # Auto-stamp ended_at when status transitions to completed, and preserve existing ended_at
+            now[0] = 1234.0
+            upd1 = service.update(caller=self.caller, state_patch={"status": "completed"}, explicit_session_dir=tmp)
+            self.assertEqual(upd1["state"]["ended_at"], 1234.0)
+            now[0] = 5678.0
+            upd2 = service.update(caller=self.caller, state_patch={"status": "done"}, explicit_session_dir=tmp)
+            self.assertEqual(upd2["state"]["ended_at"], 1234.0)
+
+            # Re-activating a completed session pops stale ended_at so the timer unfreezes cleanly
+            upd3 = service.update(caller=self.caller, state_patch={"status": "running"}, explicit_session_dir=tmp)
+            self.assertNotIn("ended_at", upd3["state"])
+
+            # stop -> start clears stale ended_at and terminal status so new session does not freeze at 0s
+            now[0] = 6000.0
+            service.update(caller=self.caller, state_patch={"status": "completed"}, explicit_session_dir=tmp)
+            service.stop(caller=self.caller, explicit_session_dir=tmp)
+            now[0] = 7000.0
+            res_fresh = service.start(caller=self.caller, goal="Fresh Session", explicit_session_dir=tmp)
+            self.assertFalse(res_fresh["reused"])
+            fresh_state = json.loads((sdir / "state.json").read_text(encoding="utf-8"))
+            self.assertNotIn("ended_at", fresh_state)
+            self.assertNotIn("status", fresh_state)
 
 
 if __name__ == "__main__":

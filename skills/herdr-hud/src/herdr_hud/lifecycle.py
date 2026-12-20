@@ -19,6 +19,7 @@ from .herdr_client import (
 from .pulse import related_workspace_ids
 from .sidebar import clear_sidebar_metadata, sync_sidebar_metadata
 from .state import read_json_file, resolve_session_dir, write_json_atomic
+from .telemetry import read_otlp_endpoint
 
 __all__ = ["CallerContext", "HudEnvironmentError", "HudLifecycleService", "read_caller_context"]
 
@@ -73,16 +74,9 @@ class HudLifecycleService:
         )
 
     def start(
-        self,
-        *,
-        caller: CallerContext,
-        goal: str = "",
-        ratio: float | None = None,
-        min_rows: int | None = None,
-        sidebar_only: bool = False,
-        sdd: bool = False,
-        plan_path: str | None = None,
-        explicit_session_dir: str | None = None,
+        self, *, caller: CallerContext, goal: str = "", ratio: float | None = None,
+        min_rows: int | None = None, sidebar_only: bool = False, sdd: bool = False,
+        plan_path: str | None = None, explicit_session_dir: str | None = None, no_otlp: bool = False,
     ) -> dict[str, Any]:
         """Start (or idempotently reuse) the adaptive Top HUD + Sidebar session."""
         session_dir = self._session_dir(caller, explicit_session_dir)
@@ -100,6 +94,10 @@ class HudLifecycleService:
         snapshot = self._herdr.snapshot()
         prev_hud_pane = str(existing_session.get("hud_pane_id", ""))
         reused = bool(prev_hud_pane and _pane_is_live(snapshot, prev_hud_pane))
+        if not reused:
+            existing_state.pop("ended_at", None)
+            if str(existing_state.get("status", "")).strip().lower() in ("completed", "done"):
+                existing_state.pop("status", None)
 
         rect = self._herdr.pane_rect(caller.pane_id)
         effective_ratio = ratio if ratio is not None else self._cfg.hud.split_ratio
@@ -123,16 +121,14 @@ class HudLifecycleService:
             if plan_path is not None
             else (str(existing_session.get("plan_path", "")) if reused else "")
         )
+        effective_otlp = False if no_otlp else (bool(existing_session.get("otlp_enabled", True)) if reused else True)
 
         session_payload = {
-            "workspace_id": caller.workspace_id,
-            "tab_id": caller.tab_id,
-            "lead_pane_id": caller.pane_id,
-            "hud_pane_id": hud_pane_id,
+            "workspace_id": caller.workspace_id, "tab_id": caller.tab_id,
+            "lead_pane_id": caller.pane_id, "hud_pane_id": hud_pane_id,
             "project_dir": str(existing_session.get("project_dir") or caller.cwd),
-            "mode": mode,
-            "sdd_enabled": effective_sdd,
-            "plan_path": effective_plan,
+            "mode": mode, "sdd_enabled": effective_sdd, "plan_path": effective_plan,
+            "otlp_enabled": effective_otlp,
             "started_at": float(existing_session.get("started_at", self._clock())),
             "worker_tabs": list(existing_session.get("worker_tabs", [])),
         }
@@ -140,23 +136,18 @@ class HudLifecycleService:
         write_json_atomic(state_file, existing_state)
 
         if mode == "top-hud" and not reused and hud_pane_id:
-            self._launch_runner(hud_pane_id=hud_pane_id, session_dir=session_dir)
+            self._launch_runner(hud_pane_id=hud_pane_id, session_dir=session_dir, enable_otlp=effective_otlp)
 
+        otlp_endpoint = read_otlp_endpoint(session_dir, session_payload)
         warnings = sync_sidebar_metadata(self._herdr, self._cfg, workspace_id=caller.workspace_id, state=existing_state)
         return {
-            "ok": True,
-            "mode": mode,
-            "reused": reused,
-            "sdd_enabled": effective_sdd,
-            "plan_path": effective_plan,
-            "session_dir": str(session_dir),
-            "workspace_id": caller.workspace_id,
-            "tab_id": caller.tab_id,
-            "lead_pane_id": caller.pane_id,
-            "hud_pane_id": hud_pane_id or None,
+            "ok": True, "mode": mode, "reused": reused, "sdd_enabled": effective_sdd,
+            "plan_path": effective_plan, "otlp_enabled": effective_otlp,
+            "otlp_endpoint": otlp_endpoint or None, "session_dir": str(session_dir),
+            "workspace_id": caller.workspace_id, "tab_id": caller.tab_id,
+            "lead_pane_id": caller.pane_id, "hud_pane_id": hud_pane_id or None,
             "caller_rect": {"width": rect.width, "height": rect.height},
-            "canvas_rows": canvas_rows,
-            "renderer_path": str(session_dir / "render.py"),
+            "canvas_rows": canvas_rows, "renderer_path": str(session_dir / "render.py"),
             "warnings": warnings,
         }
 
@@ -183,11 +174,12 @@ class HudLifecycleService:
                 return
             self._sleep(0.15)
 
-    def _launch_runner(self, *, hud_pane_id: str, session_dir: Path) -> None:
+    def _launch_runner(self, *, hud_pane_id: str, session_dir: Path, enable_otlp: bool = True) -> None:
         """Wait for shell prompt, run hud-runner, and retry once if shell init ate the first line."""
         snapshot_file = session_dir / self._cfg.session.snapshot_filename
         before_mtime = snapshot_file.stat().st_mtime if snapshot_file.is_file() else 0.0
-        run_cmd = f"exec {shlex.quote(str(self._executable))} run --session-dir {shlex.quote(str(session_dir))}"
+        otlp_flag = "" if enable_otlp else " --no-otlp"
+        run_cmd = f"exec {shlex.quote(str(self._executable))} run --session-dir {shlex.quote(str(session_dir))}{otlp_flag}"
 
         self._wait_for_shell_ready(hud_pane_id)
         self._herdr.run_in_pane(hud_pane_id, run_cmd)
@@ -222,6 +214,11 @@ class HudLifecycleService:
         state = read_json_file(state_file)
         if state_patch:
             state.update(state_patch)
+            patch_status = str(state_patch.get("status", "")).strip().lower()
+            if patch_status in ("completed", "done") and "ended_at" not in state:
+                state["ended_at"] = self._clock()
+            elif patch_status in ("running", "active") and "ended_at" not in state_patch:
+                state.pop("ended_at", None)
         if goal is not None:
             state["goal"] = goal
         if progress is not None:
@@ -287,6 +284,7 @@ class HudLifecycleService:
             "session_dir": str(session_dir),
             "active": bool(session),
             "hud_pane_live": bool(hud_pane_id and _pane_is_live(snapshot, hud_pane_id)),
+            "otlp_endpoint": read_otlp_endpoint(session_dir, session) or None,
             "session": session,
             "state": state,
             "workspace_agents": agents,
@@ -336,6 +334,7 @@ class HudLifecycleService:
             )
         )
         session_file.unlink(missing_ok=True)
+        (session_dir / self._cfg.session.snapshot_filename).unlink(missing_ok=True)
         return {
             "ok": True,
             "session_dir": str(session_dir),

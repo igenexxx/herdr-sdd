@@ -22,6 +22,7 @@ EXPECTED_SUBCOMMANDS: tuple[str, ...] = (
     "setup-sidebar",
     "watch",
     "otlp",
+    "otlp-env",
 )
 BIN_PATH = Path(__file__).resolve().parents[1] / "bin" / "herdr-hud"
 
@@ -68,6 +69,7 @@ class CliHelpSmokeTest(unittest.TestCase):
             (["--help"], "usage: herdr-hud"),
             (["update", "--help"], "14/20 70%"),
             (["otlp", "--help"], "--budget-usd"),
+            (["otlp-env", "--help"], "--format"),
             (["--version"], "herdr-hud 2.0.0"),
         ):
             with self.subTest(argv=argv):

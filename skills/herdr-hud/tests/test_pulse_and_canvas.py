@@ -25,6 +25,7 @@ from herdr_hud.config import load_config
 from herdr_hud.herdr_insights import extract_workspace_tabs, parse_pane_detection
 from herdr_hud.pulse import (
     StatusClockTracker,
+    WorkerBadgeData,
     build_utility_workers,
     extract_workspace_workers,
     parse_bg_shell_count,
@@ -32,6 +33,7 @@ from herdr_hud.pulse import (
     select_utility_candidates,
 )
 from herdr_hud.runner import HudRunner
+from herdr_hud.telemetry import format_pulse_usage_label, summarize_finops_usage
 
 
 class PulseBarTest(unittest.TestCase):
@@ -178,6 +180,56 @@ class PulseBarTest(unittest.TestCase):
         self.assertNotIn("cmd:seed-db", pulse)
         self.assertNotIn("idle-shell", pulse)
         self.assertNotIn("1 idle", pulse)
+
+    def test_frozen_execution_clock_transitions_and_badge_formatting(self) -> None:
+        tracker = StatusClockTracker()
+        # First-seen inactive never ticks
+        self.assertEqual(tracker.elapsed_for("p_done", "done", 100.0), 0)
+        self.assertEqual(tracker.elapsed_for("p_done", "done", 5100.0), 0)
+        self.assertEqual(tracker.elapsed_for("p_idle", "idle", 100.0), 0)
+        self.assertEqual(tracker.elapsed_for("p_idle", "idle", 5100.0), 0)
+
+        # working -> running continuity -> done freezes -> done->idle preserves -> 2nd turn resets
+        self.assertEqual(tracker.elapsed_for("p1", "working", 100.0), 0)
+        self.assertEqual(tracker.elapsed_for("p1", "working", 145.0), 45)
+        self.assertEqual(tracker.elapsed_for("p1", "running", 195.0), 95)
+        self.assertEqual(tracker.elapsed_for("p1", "done", 220.0), 120)
+        self.assertEqual(tracker.elapsed_for("p1", "done", 9999.0), 120)
+        self.assertEqual(tracker.elapsed_for("p1", "idle", 15000.0), 120)
+        self.assertEqual(tracker.elapsed_for("p1", "working", 16000.0), 0)
+        self.assertEqual(tracker.elapsed_for("p1", "working", 16017.0), 17)
+
+        # blocked resets clock on entry and exit
+        self.assertEqual(tracker.elapsed_for("p1", "blocked", 16030.0), 0)
+        self.assertEqual(tracker.elapsed_for("p1", "blocked", 16050.0), 20)
+        self.assertEqual(tracker.elapsed_for("p1", "working", 16060.0), 0)
+
+        workers = [
+            WorkerBadgeData("p_done", "t1", "dev:u01", "claude", "done", 0, "", False, is_tracked=True),
+            WorkerBadgeData("p_fin", "t2", "dev:u02", "claude", "done", 95, "", False, is_tracked=True),
+        ]
+        usage = summarize_finops_usage(
+            {
+                "total_tokens": 154_200,
+                "total_usd": 0.42,
+                "by_slice": {"s1": {"total_tokens": 42_000, "cost_usd": 0.12, "units": ["u01"]}},
+            },
+            active_slice="s1",
+            otlp_endpoint="http://127.0.0.1:4318",
+        )
+        lbl = format_pulse_usage_label(usage)
+        self.assertEqual(lbl, "slice 42.0k · Σ 154.2k tok · $0.42")
+        pulse = strip_ansi(render_pulse_bar(cols=160, tick=0, elapsed_sec=120, goal="Demo", workers=workers, tokens_text=lbl))
+        self.assertIn("[dev:u01 ✓]", pulse)
+        self.assertNotIn("[dev:u01 ✓ 0s]", pulse)
+        self.assertIn("[dev:u02 ✓ 1m35s]", pulse)
+        self.assertIn("slice 42.0k · Σ 154.2k tok · $0.42", pulse)
+
+        idle_lbl = format_pulse_usage_label(summarize_finops_usage(None, otlp_endpoint="http://127.0.0.1:4318"))
+        self.assertEqual(idle_lbl, "OTLP 0 tok")
+        pulse_idle = strip_ansi(render_pulse_bar(cols=120, tick=0, elapsed_sec=10, goal="Demo", workers=[], tokens_text=idle_lbl))
+        self.assertIn("OTLP 0 tok", pulse_idle)
+        self.assertNotIn("OTLP 0 tok tok", pulse_idle)
 
 
 class CanvasRendererTest(unittest.TestCase):

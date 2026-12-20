@@ -8,6 +8,9 @@ from typing import Any
 
 from .ansi import BG_PULSE, RESET, clip_ansi_line, join_badges, style, visible_width
 from .herdr_insights import parse_pane_detection
+from .telemetry import ExecutionClockTracker
+
+StatusClockTracker = ExecutionClockTracker
 
 SPINNER_FRAMES: tuple[str, ...] = ("⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏")
 
@@ -59,20 +62,6 @@ def format_duration(seconds: int) -> str:
         return f"{mins}m{rem:02d}s"
     hours, rem_mins = divmod(mins, 60)
     return f"{hours}h{rem_mins:02d}m"
-
-
-class StatusClockTracker:
-    """Tracks how long each pane has remained in its current agent_status."""
-
-    def __init__(self) -> None:
-        self._seen: dict[str, tuple[str, float]] = {}
-
-    def elapsed_for(self, pane_id: str, status: str, now: float) -> int:
-        prev = self._seen.get(pane_id)
-        if prev is None or prev[0] != status:
-            self._seen[pane_id] = (status, now)
-            return 0
-        return max(0, int(now - prev[1]))
 
 
 def related_workspace_ids(snapshot: Mapping[str, Any], workspace_id: str) -> frozenset[str]:
@@ -266,7 +255,12 @@ def _render_worker_badge(worker: WorkerBadgeData, tick: int, *, lead_bg_shells: 
     fg, fixed_icon = STATUS_STYLES.get(worker.status, ("gray", "?"))
     icon = SPINNER_FRAMES[tick % len(SPINNER_FRAMES)] if worker.status in ("working", "running") else fixed_icon
     bg_note = f" bg:{lead_bg_shells}" if (worker.is_lead and lead_bg_shells > 0) else ""
-    suffix = " BLOCKED" if worker.status == "blocked" else f" {format_duration(worker.elapsed_sec)}{bg_note}"
+    if worker.status == "blocked":
+        suffix = " BLOCKED"
+    elif worker.status in ("working", "running") or worker.elapsed_sec > 0:
+        suffix = f" {format_duration(worker.elapsed_sec)}{bg_note}"
+    else:
+        suffix = bg_note
     text = f"[{worker.label} {icon}{suffix}]"
     return style(text, fg=fg, bg=BG_PULSE, bold=(worker.status in ("blocked", "working", "running")))
 
@@ -306,7 +300,12 @@ def _render_counts(
     if has_bg:
         parts.append(style(f"bg:{lead_bg_shells}", fg="yellow", bg=BG_PULSE, bold=True))
     if tokens_text:
-        parts.append(style(f"{tokens_text} tok", fg="magenta", bg=BG_PULSE))
+        if tokens_text.startswith("OTLP"):
+            parts.append(style(tokens_text, fg="gray", bg=BG_PULSE))
+        elif "tok" in tokens_text or "$" in tokens_text:
+            parts.append(style(tokens_text, fg="magenta", bg=BG_PULSE))
+        else:
+            parts.append(style(f"{tokens_text} tok", fg="magenta", bg=BG_PULSE))
     idle_count = sum(1 for w in target if w.status == "idle" and (not w.is_lead or (not has_cmd and not has_bg and not has_sub)))
     if idle_count > 0:
         parts.append(style(f"{idle_count} idle", fg="gray", bg=BG_PULSE))

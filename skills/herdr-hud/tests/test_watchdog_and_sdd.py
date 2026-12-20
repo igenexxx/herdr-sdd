@@ -803,6 +803,68 @@ class SddAndWatchdogTest(unittest.TestCase):
             lines_unit = render_sdd_dashboard(str(root), {}, cols=160, max_rows=5, now=1000.0, session_dir=sdir)
             self.assertIn("⚠ BUDGET u01 $3.50/$3.00", strip_ansi(lines_unit[0]))
 
+    def test_sdd_dashboard_renders_slice_session_tokens_unit_finops_and_frozen_durations(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            sdir = root / "session"
+            sdir.mkdir()
+            change_dir = root / "context" / "changes" / "2026-12-20-otlp"
+            change_dir.mkdir(parents=True)
+            (change_dir / "plan.json").write_text(
+                json.dumps({
+                    "changeSlug": "2026-12-20-otlp",
+                    "tier": "S",
+                    "units": [
+                        {"id": "u01", "title": "Done unit", "role": "dev-back"},
+                        {"id": "u02", "title": "Live unit", "role": "dev-back"},
+                    ],
+                }),
+                encoding="utf-8",
+            )
+            orch_dir = root / ".orchestrator"
+            orch_dir.mkdir()
+            (orch_dir / "state.json").write_text(
+                json.dumps({
+                    "changeSlug": "2026-12-20-otlp",
+                    "units": [
+                        {"id": "u01", "status": "done", "durationSec": 95},
+                        {"id": "u02", "status": "running", "startedAt": 1000.0},
+                    ],
+                }),
+                encoding="utf-8",
+            )
+            (sdir / "finops.json").write_text(
+                json.dumps({
+                    "total_usd": 1.25,
+                    "total_tokens": 120_000,
+                    "cache_hit_ratio": 0.5,
+                    "by_unit": {
+                        "u01": {"cost_usd": 0.18, "total_tokens": 42_100},
+                        "u02": {"cost_usd": 0.07, "total_tokens": 7_900},
+                    },
+                    "by_slice": {
+                        "2026-12-20-otlp": {"cost_usd": 0.25, "total_tokens": 50_000, "units": ["u01", "u02"]},
+                    },
+                }),
+                encoding="utf-8",
+            )
+            lines_t1 = [strip_ansi(x) for x in render_sdd_dashboard(str(root), {}, cols=180, max_rows=5, now=1060.0, session_dir=sdir)]
+            self.assertIn("slice 50.0k / Σ 120.0k tok · $1.25 · 50% cache", lines_t1[0])
+            u01_t1 = next(x for x in lines_t1 if "u01" in x)
+            u02_t1 = next(x for x in lines_t1 if "u02" in x)
+            self.assertIn("1m35s", u01_t1)
+            self.assertIn("42.1k/$0.18", u01_t1)
+            self.assertIn("1m00s", u02_t1)
+            self.assertIn("7.9k/$0.07", u02_t1)
+
+            # Advance now by +10000s: done unit stays frozen at 1m35s, running unit advances!
+            lines_t2 = [strip_ansi(x) for x in render_sdd_dashboard(str(root), {}, cols=180, max_rows=5, now=11060.0, session_dir=sdir)]
+            u01_t2 = next(x for x in lines_t2 if "u01" in x)
+            u02_t2 = next(x for x in lines_t2 if "u02" in x)
+            self.assertIn("1m35s", u01_t2)
+            self.assertNotIn("1m00s", u02_t2)
+            self.assertIn("2h47m", u02_t2)
+
     def test_watchdog_budget_breaker_preempts_cooldown_wakes_once_and_unpauses_on_override(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

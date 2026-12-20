@@ -28,6 +28,11 @@ from herdr_hud.finops_view import (
 )
 from herdr_hud.otlp_collector import FinOpsAccumulator, OtlpCollectorServer
 from herdr_hud.runner import HudRunner
+from herdr_hud.telemetry import (
+    clear_otlp_metadata,
+    read_otlp_endpoint,
+    write_otlp_metadata,
+)
 
 BIN_PATH = Path(__file__).resolve().parents[1] / "bin" / "herdr-hud"
 ALLOWLIST_KEYS = frozenset({
@@ -190,6 +195,11 @@ class FinOpsConfigAndViewTest(unittest.TestCase):
             env,
             {
                 "CLAUDE_CODE_ENABLE_TELEMETRY": "1",
+                "GEMINI_TELEMETRY_ENABLED": "true",
+                "GEMINI_TELEMETRY_TARGET": "local",
+                "GEMINI_TELEMETRY_OTLP_ENDPOINT": "http://127.0.0.1:4318",
+                "GEMINI_TELEMETRY_OTLP_PROTOCOL": "http",
+                "GEMINI_TELEMETRY_TRACES_ENABLED": "true",
                 "OTEL_METRICS_EXPORTER": "otlp",
                 "OTEL_TRACES_EXPORTER": "otlp",
                 "OTEL_LOGS_EXPORTER": "none",
@@ -199,17 +209,22 @@ class FinOpsConfigAndViewTest(unittest.TestCase):
                 "OTEL_RESOURCE_ATTRIBUTES": "herdr.unit_id=u01",
             },
         )
-        for bad_ep, bad_uid in (
-            ("https://127.0.0.1:4318", "u01"),
-            ("http://localhost.evil.com:4318", "u01"),
-            ("http://0.0.0.0:4318", "u01"),
-            ("http://127.0.0.1:99999", "u01"),
-            ("http://127.0.0.1:4318", "u01,evil=1"),
-            ("http://127.0.0.1:4318", "../escape"),
-            ("http://127.0.0.1:4318", ""),
+        env_slice = build_otlp_env("http://localhost:4318", "u01", slice_slug="2026-12-20-otlp.v1")
+        self.assertEqual(env_slice["OTEL_RESOURCE_ATTRIBUTES"], "herdr.unit_id=u01,herdr.slice=2026-12-20-otlp.v1")
+        for bad_ep, bad_uid, bad_slice in (
+            ("https://127.0.0.1:4318", "u01", ""),
+            ("http://localhost.evil.com:4318", "u01", ""),
+            ("http://0.0.0.0:4318", "u01", ""),
+            ("http://127.0.0.1:99999", "u01", ""),
+            ("http://127.0.0.1:4318", "u01,evil=1", ""),
+            ("http://127.0.0.1:4318", "../escape", ""),
+            ("http://127.0.0.1:4318", "", ""),
+            ("http://127.0.0.1:4318", "u01", "../escape"),
+            ("http://127.0.0.1:4318", "u01", "slice,inject=1"),
+            ("http://127.0.0.1:4318", "u01", "a" * 65),
         ):
-            with self.subTest(endpoint=bad_ep, unit_id=bad_uid), self.assertRaises(ValueError):
-                build_otlp_env(bad_ep, bad_uid)
+            with self.subTest(endpoint=bad_ep, unit_id=bad_uid, slice=bad_slice), self.assertRaises(ValueError):
+                build_otlp_env(bad_ep, bad_uid, slice_slug=bad_slice)
 
     def test_evaluate_budget_and_render_finops_badge(self) -> None:
         plan = {
@@ -721,6 +736,182 @@ class OtlpCollectorSecurityAndMathTest(unittest.TestCase):
             snap_both = acc.snapshot()
             self.assertAlmostEqual(snap_both["by_unit"]["u02"]["cost_usd"], 0.165, places=6)
             self.assertAlmostEqual(snap_both["total_usd"], 0.39, places=6)
+
+    def test_multi_harness_metrics_by_slice_rollups_and_otlp_metadata_lifecycle(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            sdir = Path(tmp)
+            acc = FinOpsAccumulator(session_dir=sdir, cfg=self.cfg.finops)
+            # Gemini CLI metric with thought & tool token types + herdr.slice
+            gem_payload = _metrics_payload(
+                unit_id="u01", metric_name="gemini_cli.token.usage", value=20_000,
+                token_type="thought", model="gemini-2.5-pro",
+            )
+            gem_payload["resourceMetrics"][0]["resource"]["attributes"].append(
+                {"key": "herdr.slice", "value": {"stringValue": "slice-a"}}
+            )
+            acc.ingest_metrics(gem_payload)
+            # Codex metric with token_type=cached_input and reasoning + herdr.slice
+            codex_payload = _metrics_payload(
+                unit_id="u02", metric_name="codex.turn.v2.token_usage", value=30_000,
+                token_type="cached_input", model="gpt-5-codex", token_attr_key="token_type",
+            )
+            codex_payload["resourceMetrics"][0]["resource"]["attributes"].append(
+                {"key": "herdr.slice", "value": {"stringValue": "slice-b"}}
+            )
+            acc.ingest_metrics(codex_payload)
+            snap = acc.snapshot()
+            self.assertEqual(snap["total_tokens"], 50_000)
+            self.assertEqual(snap["by_unit"]["u01"]["output_tokens"], 20_000)
+            self.assertEqual(snap["by_unit"]["u01"]["total_tokens"], 20_000)
+            self.assertEqual(snap["by_unit"]["u01"]["slice_id"], "slice-a")
+            self.assertEqual(snap["by_unit"]["u02"]["cache_read_tokens"], 30_000)
+            self.assertEqual(snap["by_slice"]["slice-a"]["total_tokens"], 20_000)
+            self.assertEqual(snap["by_slice"]["slice-a"]["units"], ["u01"])
+            self.assertEqual(snap["by_slice"]["slice-b"]["total_tokens"], 30_000)
+
+            # otlp.json lifecycle: port field, live pid, PermissionError=alive, dead pid=stale, non-clobber on close
+            write_otlp_metadata(sdir, "http://127.0.0.1:45001", pid=os.getpid(), started_at=100.0)
+            meta = json.loads((sdir / "otlp.json").read_text(encoding="utf-8"))
+            self.assertEqual(meta["port"], 45001)
+            self.assertEqual(read_otlp_endpoint(sdir), "http://127.0.0.1:45001")
+            write_otlp_metadata(sdir, "http://127.0.0.1", pid=os.getpid(), started_at=100.0)
+            self.assertEqual(json.loads((sdir / "otlp.json").read_text(encoding="utf-8"))["port"], 80)
+            write_otlp_metadata(sdir, "http://127.0.0.1:45001", pid=os.getpid(), started_at=100.0)
+            with mock.patch("herdr_hud.telemetry.os.kill", side_effect=PermissionError("eperm")):
+                self.assertEqual(read_otlp_endpoint(sdir), "http://127.0.0.1:45001")
+            with mock.patch("herdr_hud.telemetry.os.kill", side_effect=ProcessLookupError("esrch")):
+                self.assertEqual(read_otlp_endpoint(sdir), "")
+            # Closing a different collector must NOT clobber current otlp.json
+            clear_otlp_metadata(sdir, endpoint="http://127.0.0.1:49999", pid=os.getpid())
+            self.assertTrue((sdir / "otlp.json").is_file())
+            clear_otlp_metadata(sdir, endpoint="http://127.0.0.1:45001", pid=os.getpid())
+            self.assertFalse((sdir / "otlp.json").exists())
+
+    def test_multi_slice_same_unit_id_preserves_both_slices_and_trace_only_slice2(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            acc = FinOpsAccumulator(session_dir=Path(tmp), cfg=self.cfg.finops)
+            # Slice 1: u01 reports metrics (10k input tokens + $0.05 explicit cost)
+            s1_tok = _metrics_payload(unit_id="u01", metric_name="claude_code.token.usage", value="10000", token_type="input")
+            s1_tok["resourceMetrics"][0]["resource"]["attributes"].append({"key": "herdr.slice", "value": {"stringValue": "slice-1"}})
+            s1_cost = _metrics_payload(unit_id="u01", metric_name="claude_code.cost.usage", value=0.05, as_double=True)
+            s1_cost["resourceMetrics"][0]["resource"]["attributes"].append({"key": "herdr.slice", "value": {"stringValue": "slice-1"}})
+            acc.ingest_metrics(s1_tok)
+            acc.ingest_metrics(s1_cost)
+
+            # Slice 2: same unit_id u01 reports ONLY traces (2000 input, 500 output -> must NOT be blacked out by slice-1 metrics)
+            s2_trace = _traces_payload(unit_id="u01", model="claude-sonnet-4-5-20250929", in_tok="2000", out_tok="500", cr_tok="0", cc_tok="0")
+            s2_trace["resourceSpans"][0]["resource"]["attributes"].append({"key": "herdr.slice", "value": {"stringValue": "slice-2"}})
+            acc.ingest_traces(s2_trace)
+
+            snap = acc.snapshot()
+            self.assertIn("slice-1", snap["by_slice"])
+            self.assertIn("slice-2", snap["by_slice"])
+            self.assertEqual(snap["by_slice"]["slice-1"]["total_tokens"], 10_000)
+            self.assertAlmostEqual(snap["by_slice"]["slice-1"]["cost_usd"], 0.05, places=6)
+            self.assertEqual(snap["by_slice"]["slice-2"]["total_tokens"], 2_500)
+            self.assertEqual(snap["total_tokens"], 12_500)
+            # by_unit['u01'] projects active/latest slice (slice-2) only
+            self.assertEqual(snap["by_unit"]["u01"]["slice_id"], "slice-2")
+            self.assertEqual(snap["by_unit"]["u01"]["source"], "traces")
+            self.assertEqual(snap["by_unit"]["u01"]["total_tokens"], 2_500)
+
+    def test_runner_embedded_otlp_autostart_no_otlp_and_frozen_ended_at(self) -> None:
+        class _StopAfterOneTickHerdr:
+            def __init__(self, runner_ref: list[HudRunner]) -> None:
+                self._ref = runner_ref
+
+            def snapshot(self) -> dict[str, object]:
+                self._ref[0]._stop = True
+                return {"workspaces": [], "tabs": [], "panes": [], "agents": []}
+
+            def pane_process_info(self, _pid: str) -> dict[str, object]:
+                return {}
+
+            def pane_read_detection(self, _pid: str, lines: int = 15) -> str:
+                return "◯ general-purpose  Scan  1m00s · ↓ 999.9k tokens\n"
+
+            def report_workspace_metadata(self, _ws: str, **_kw: object) -> None:
+                pass
+
+        with tempfile.TemporaryDirectory() as tmp:
+            sdir = Path(tmp)
+            (sdir / "session.json").write_text(
+                json.dumps({"workspace_id": "", "lead_pane_id": "w1:p1", "hud_pane_id": "", "started_at": 100.0}),
+                encoding="utf-8",
+            )
+            (sdir / "state.json").write_text(json.dumps({"goal": "OTLP Auto", "ended_at": 145.0}), encoding="utf-8")
+            ref: list[HudRunner] = []
+            out = mock.MagicMock()
+            runner = HudRunner(
+                cfg=self.cfg, herdr=_StopAfterOneTickHerdr(ref), session_dir=sdir,
+                out=out, clock=lambda: 9999.0, size_fn=lambda: (120, 4),
+            )
+            ref.append(runner)
+            with mock.patch("herdr_hud.runner.sys.stdin.isatty", return_value=False):
+                self.assertEqual(runner.run_forever(), 0)
+            snap = json.loads((sdir / "snapshot.json").read_text(encoding="utf-8"))
+            self.assertEqual(snap["elapsed_sec"], 45)
+            self.assertTrue(str(snap["otlp_endpoint"]).startswith("http://127.0.0.1:"))
+            self.assertTrue(snap["usage_summary"]["otlp_active"])
+            # After run_forever closes, otlp.json is cleaned up
+            self.assertFalse((sdir / "otlp.json").exists())
+            # Pulse bar & fallback header use OTLP usage_summary, NEVER screen-scraped 999.9k detection tokens
+            rendered_lines = strip_ansi("".join(call.args[0] for call in out.write.call_args_list)).splitlines()
+            pulse_line = next(line for line in rendered_lines if "OTLP Auto" in line)
+            self.assertIn("OTLP 0 tok", pulse_line)
+            self.assertNotIn("999.9k", pulse_line)
+
+            # --no-otlp (enable_otlp=False) skips embedded collector
+            ref2: list[HudRunner] = []
+            runner2 = HudRunner(
+                cfg=self.cfg, herdr=_StopAfterOneTickHerdr(ref2), session_dir=sdir,
+                out=mock.MagicMock(), clock=lambda: 9999.0, size_fn=lambda: (120, 4), enable_otlp=False,
+            )
+            ref2.append(runner2)
+            with mock.patch("herdr_hud.runner.sys.stdin.isatty", return_value=False):
+                self.assertEqual(runner2.run_forever(), 0)
+            snap2 = json.loads((sdir / "snapshot.json").read_text(encoding="utf-8"))
+            self.assertIsNone(snap2["otlp_endpoint"])
+
+    def test_cli_otlp_env_json_shell_errors_and_injection_rejection(self) -> None:
+        env_clean = {k: v for k, v in os.environ.items() if not k.startswith("HERDR_")}
+        with tempfile.TemporaryDirectory() as tmp:
+            sdir = Path(tmp)
+            write_otlp_metadata(sdir, "http://127.0.0.1:43188", pid=os.getpid(), started_at=100.0)
+            p_json = subprocess.run(
+                [sys.executable, str(BIN_PATH), "otlp-env", "--unit", "u01", "--slice", "s-1", "--session-dir", str(sdir)],
+                capture_output=True, text=True, env=env_clean, timeout=10, check=False,
+            )
+            self.assertEqual(p_json.returncode, 0, msg=p_json.stderr)
+            parsed = json.loads(p_json.stdout)
+            self.assertTrue(parsed["ok"])
+            self.assertEqual(parsed["env"]["OTEL_RESOURCE_ATTRIBUTES"], "herdr.unit_id=u01,herdr.slice=s-1")
+
+            p_sh = subprocess.run(
+                [sys.executable, str(BIN_PATH), "otlp-env", "--unit", "u01", "--slice", "s-1", "--endpoint", "http://127.0.0.1:43188", "--format", "shell"],
+                capture_output=True, text=True, env=env_clean, timeout=10, check=False,
+            )
+            self.assertEqual(p_sh.returncode, 0, msg=p_sh.stderr)
+            self.assertTrue(p_sh.stdout.strip().startswith("export "))
+            self.assertEqual(len(p_sh.stdout.strip().splitlines()), 1)
+            self.assertIn("GEMINI_TELEMETRY_ENABLED=true", p_sh.stdout)
+
+            # Missing endpoint in --format shell writes error to stderr, empty stdout
+            p_err = subprocess.run(
+                [sys.executable, str(BIN_PATH), "otlp-env", "--unit", "u01", "--session-dir", str(sdir / "empty"), "--format", "shell"],
+                capture_output=True, text=True, env=env_clean, timeout=10, check=False,
+            )
+            self.assertEqual(p_err.returncode, 1)
+            self.assertEqual(p_err.stdout.strip(), "")
+            self.assertIn("No active OTLP", p_err.stderr)
+
+            # Injection attempt in --slice rejected
+            p_inj = subprocess.run(
+                [sys.executable, str(BIN_PATH), "otlp-env", "--unit", "u01", "--slice", "x,evil=1", "--endpoint", "http://127.0.0.1:43188", "--format", "shell"],
+                capture_output=True, text=True, env=env_clean, timeout=10, check=False,
+            )
+            self.assertEqual(p_inj.returncode, 1)
+            self.assertEqual(p_inj.stdout.strip(), "")
 
 
 if __name__ == "__main__":

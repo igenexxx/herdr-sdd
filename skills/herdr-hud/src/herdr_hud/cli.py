@@ -14,13 +14,15 @@ from typing import Any
 
 from . import __version__
 from .config import AppConfig, HudConfigurationError, load_config
+from .finops_view import build_otlp_env
 from .herdr_client import HerdrCommandError
 from .lifecycle import HudEnvironmentError, HudLifecycleService, read_caller_context
 from .otlp_collector import OtlpCollectorServer
 from .runner import HudRunner
 from .sidebar import apply_sidebar_config
 from .socket_client import create_herdr_client
-from .state import resolve_session_dir
+from .state import read_json_file, resolve_session_dir
+from .telemetry import format_otlp_env_shell, read_otlp_endpoint
 from .watchdog import MarathonWatchdog
 
 
@@ -56,6 +58,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_start.add_argument("--sdd", action="store_true", default=False, help="Enable built-in SDD dashboard fallback canvas.")
     p_start.add_argument("--plan", default=None, help="Explicit path to SDD plan.json.")
     p_start.add_argument("--session-dir", default=None, help="Explicit session directory path.")
+    p_start.add_argument("--no-otlp", action="store_true", help="Disable auto-starting the embedded 127.0.0.1 OTLP collector.")
 
     p_update = sub.add_parser("update", help="Update semantic HUD state and native sidebar tokens.")
     p_update.add_argument("--goal", default=None, help="Update task goal.")
@@ -77,6 +80,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_run = sub.add_parser("run", help="Run the flicker-free HUD loop inside the top pane.")
     p_run.add_argument("--session-dir", required=True, help="Session directory path.")
     p_run.add_argument("--interval", type=float, default=None, help="Refresh interval in seconds.")
+    p_run.add_argument("--no-otlp", action="store_true", help="Disable auto-starting the embedded 127.0.0.1 OTLP collector.")
 
     p_setup = sub.add_parser("setup-sidebar", help="Add $goal/$progress/$task tokens to Herdr config.toml.")
     p_setup.add_argument(
@@ -98,6 +102,13 @@ def _build_parser() -> argparse.ArgumentParser:
     p_otlp.add_argument("--budget-usd", type=float, default=None, help="Optional root FinOps USD budget cap.")
     p_otlp.add_argument("--trace-file", default=None, help="Optional custom path for redacted JSONL trace output.")
     p_otlp.add_argument("--no-traces", action="store_true", help="Disable JSONL trace file output.")
+
+    p_env = sub.add_parser("otlp-env", help="Print unified OTLP harness environment variables for a unit.")
+    p_env.add_argument("--unit", required=True, help="Unit identifier (herdr.unit_id).")
+    p_env.add_argument("--slice", default="", help="Optional SDD change slice slug (herdr.slice).")
+    p_env.add_argument("--session-dir", default=None, help="Explicit session directory path (skips HERDR_ENV check).")
+    p_env.add_argument("--endpoint", default=None, help="Explicit loopback OTLP endpoint (skips HERDR_ENV check).")
+    p_env.add_argument("--format", choices=("json", "shell"), default="json", help="Output format (json or shell export line).")
     return parser
 
 
@@ -112,6 +123,7 @@ def _cmd_start(args: argparse.Namespace, cfg: AppConfig, service: HudLifecycleSe
         sdd=args.sdd,
         plan_path=args.plan,
         explicit_session_dir=args.session_dir,
+        no_otlp=args.no_otlp,
     )
     _print_json(result)
     return 0
@@ -162,6 +174,7 @@ def _cmd_run(args: argparse.Namespace, cfg: AppConfig, _service: HudLifecycleSer
         herdr=herdr,
         session_dir=Path(args.session_dir).expanduser().resolve(),
         interval_sec=args.interval,
+        enable_otlp=(False if args.no_otlp else None),
     )
     return runner.run_forever()
 
@@ -232,6 +245,32 @@ def _cmd_otlp(args: argparse.Namespace, cfg: AppConfig) -> int:
     return 0
 
 
+def _cmd_otlp_env(args: argparse.Namespace, cfg: AppConfig) -> int:
+    endpoint = str(args.endpoint or "").strip()
+    if not endpoint:
+        if args.session_dir:
+            session_dir = Path(args.session_dir).expanduser().resolve()
+        else:
+            caller = read_caller_context()
+            session_dir = resolve_session_dir(cfg.session, workspace_id=caller.workspace_id, lead_pane_id=caller.pane_id)
+        session = read_json_file(session_dir / cfg.session.session_filename)
+        endpoint = read_otlp_endpoint(session_dir, session)
+    if not endpoint:
+        raise ValueError("No active OTLP collector endpoint found for session")
+    env = build_otlp_env(endpoint, args.unit, slice_slug=args.slice)
+    if args.format == "shell":
+        print(format_otlp_env_shell(env))
+        return 0
+    _print_json({
+        "ok": True,
+        "endpoint": env["OTEL_EXPORTER_OTLP_ENDPOINT"],
+        "unit_id": args.unit.strip(),
+        "slice_slug": args.slice.strip(),
+        "env": env,
+    })
+    return 0
+
+
 _HANDLERS: Mapping[str, Callable[[argparse.Namespace, AppConfig, HudLifecycleService], int]] = {
     "start": _cmd_start,
     "update": _cmd_update,
@@ -252,10 +291,15 @@ def main(argv: Sequence[str] | None = None, *, executable_path: Path | None = No
         cfg = load_config()
         if args.command == "otlp":
             return _cmd_otlp(args, cfg)
+        if args.command == "otlp-env":
+            return _cmd_otlp_env(args, cfg)
         herdr = create_herdr_client(cfg.herdr, transport=args.transport)
         exe = executable_path or Path(sys.argv[0]).resolve()
         service = HudLifecycleService(cfg=cfg, herdr=herdr, executable_path=exe)
         return _HANDLERS[args.command](args, cfg, service)
     except (HudConfigurationError, HudEnvironmentError, HerdrCommandError, ValueError, OSError, json.JSONDecodeError) as exc:
+        if getattr(args, "command", None) == "otlp-env" and getattr(args, "format", None) == "shell":
+            print(f"herdr-hud otlp-env: {exc}", file=sys.stderr)
+            return 1
         _print_json({"ok": False, "error": str(exc)})
         return 1

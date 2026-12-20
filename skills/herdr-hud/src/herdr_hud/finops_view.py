@@ -11,10 +11,15 @@ from typing import Any
 from .ansi import strip_ansi, style
 from .pulse import format_duration
 from .state import read_json_file
+from .telemetry import (
+    format_compact_tokens,
+    is_valid_loopback_endpoint,
+    summarize_finops_usage,
+    validate_slice_slug,
+)
 
 _CTRL_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]+")
 _UNIT_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}\Z", re.ASCII)
-_LOOPBACK_EP_RE = re.compile(r"^http://(?:127\.0\.0\.1|localhost)(?::([0-9]{1,5}))?\Z", re.ASCII)
 
 
 def sanitize_label(raw: Any, *, max_len: int = 128) -> str:
@@ -193,56 +198,65 @@ def _render_watchdog_badge(hud_state: Mapping[str, Any], now: float) -> str:
 
 
 def render_finops_badge(
-    finops: Mapping[str, Any] | None,
-    plan: Mapping[str, Any] | None,
-    hud_state: Mapping[str, Any] | None = None,
+    finops: Mapping[str, Any] | None, plan: Mapping[str, Any] | None,
+    hud_state: Mapping[str, Any] | None = None, *, active_slice: str = "",
 ) -> str:
-    """Render FinOps spend/cache or ⚠ BUDGET badge from finops.json + plan + hud_state."""
+    """Render FinOps spend/tokens/cache or ⚠ BUDGET badge from finops.json + plan + hud_state."""
     if not isinstance(finops, Mapping) or not finops:
         return ""
     ev = evaluate_budget(finops, plan, hud_state)
     if ev["budget_exceeded"]:
         return _format_budget_badge(bool(ev["root_exceeded"]), float(ev["total_usd"]), ev["budget_usd"], ev["breached_units"])
     total_usd, budget_usd = float(ev["total_usd"]), ev["budget_usd"]
+    usage = summarize_finops_usage(finops, active_slice=active_slice)
+    tok_prefix = ""
+    if usage["total_tokens"] > 0:
+        sl, tot_tok = usage["active_slice"], format_compact_tokens(usage["total_tokens"])
+        if sl and 0 < sl["total_tokens"] < usage["total_tokens"]:
+            tok_prefix = f"slice {format_compact_tokens(sl['total_tokens'])} / Σ {tot_tok} tok · "
+        else:
+            tok_prefix = f"Σ {tot_tok} tok · "
     ratio = min(1.0, parse_nonneg_num(finops.get("cache_hit_ratio")) or 0.0)
     cache_part = f" · {round(ratio * 100)}% cache"
     if budget_usd is not None:
-        fg = "yellow" if total_usd >= (0.8 * budget_usd) else "green"
-        return style(f"💰 ${total_usd:.2f}/${budget_usd:.2f}{cache_part}", fg=fg)
-    return style(f"💰 ${total_usd:.2f}{cache_part}", fg="green")
+        return style(f"💰 {tok_prefix}${total_usd:.2f}/${budget_usd:.2f}{cache_part}", fg="yellow" if total_usd >= (0.8 * budget_usd) else "green")
+    return style(f"💰 {tok_prefix}${total_usd:.2f}{cache_part}", fg="green")
 
 
 def render_header_status_badges(
-    finops: Mapping[str, Any] | None,
-    plan: Mapping[str, Any] | None,
-    hud_state: Mapping[str, Any],
-    now: float,
+    finops: Mapping[str, Any] | None, plan: Mapping[str, Any] | None,
+    hud_state: Mapping[str, Any], now: float, *, active_slice: str = "",
 ) -> list[str]:
     """Return deduplicated FinOps and Watchdog header badges for the SDD dashboard."""
-    fin_badge = render_finops_badge(finops, plan, hud_state)
+    fin_badge = render_finops_badge(finops, plan, hud_state, active_slice=active_slice)
     wd_badge = _render_watchdog_badge(hud_state, now)
     if "⚠ BUDGET" in fin_badge and "⚠ BUDGET" in wd_badge:
         wd_badge = ""
     return [b for b in (fin_badge, wd_badge) if b]
 
 
-def build_otlp_env(endpoint: str, unit_id: str) -> dict[str, str]:
-    """Build standard OTLP/HTTP JSON environment variables for spawned worker harnesses."""
-    clean_ep = endpoint.strip().rstrip("/")
-    match = _LOOPBACK_EP_RE.fullmatch(clean_ep)
-    if not match or (match.group(1) is not None and not (1 <= int(match.group(1)) <= 65535)):
-        raise ValueError(f"OTLP endpoint must target loopback http://127.0.0.1 or localhost, got {endpoint!r}")
+def build_otlp_env(endpoint: str, unit_id: str, *, slice_slug: str = "") -> dict[str, str]:
+    """Build unified OTLP/HTTP JSON environment variables for spawned worker harnesses."""
+    clean_ep = is_valid_loopback_endpoint(endpoint)
     if not isinstance(unit_id, str) or not _UNIT_ID_RE.fullmatch(unit_id.strip()):
         raise ValueError(f"unit_id must match ^[A-Za-z0-9_-]{{1,64}}$, got {unit_id!r}")
+    uid = unit_id.strip()
+    clean_slice = validate_slice_slug(slice_slug) if slice_slug else ""
+    attrs = f"herdr.unit_id={uid},herdr.slice={clean_slice}" if clean_slice else f"herdr.unit_id={uid}"
     return {
         "CLAUDE_CODE_ENABLE_TELEMETRY": "1",
+        "GEMINI_TELEMETRY_ENABLED": "true",
+        "GEMINI_TELEMETRY_TARGET": "local",
+        "GEMINI_TELEMETRY_OTLP_ENDPOINT": clean_ep,
+        "GEMINI_TELEMETRY_OTLP_PROTOCOL": "http",
+        "GEMINI_TELEMETRY_TRACES_ENABLED": "true",
         "OTEL_METRICS_EXPORTER": "otlp",
         "OTEL_TRACES_EXPORTER": "otlp",
         "OTEL_LOGS_EXPORTER": "none",
         "OTEL_METRIC_EXPORT_INTERVAL": "5000",
         "OTEL_EXPORTER_OTLP_PROTOCOL": "http/json",
         "OTEL_EXPORTER_OTLP_ENDPOINT": clean_ep,
-        "OTEL_RESOURCE_ATTRIBUTES": f"herdr.unit_id={unit_id.strip()}",
+        "OTEL_RESOURCE_ATTRIBUTES": attrs,
     }
 
 
