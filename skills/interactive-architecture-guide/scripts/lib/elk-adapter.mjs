@@ -12,6 +12,7 @@ import {
   NODE_GAP,
   NODE_H,
   NODE_W,
+  ROOT_CONTAINER_ID,
   buildRoundedOrthoPath,
   computeGroupDepths,
   computeLcaContainer,
@@ -80,7 +81,7 @@ const buildElkGraph = (model, direction) => {
   const elkContainers = new Map();
 
   const root = {
-    id: 'root',
+    id: ROOT_CONTAINER_ID,
     layoutOptions: {
       'elk.algorithm': 'layered',
       'elk.direction': direction,
@@ -95,7 +96,7 @@ const buildElkGraph = (model, direction) => {
     children: [],
     edges: [],
   };
-  elkContainers.set('root', root);
+  elkContainers.set(ROOT_CONTAINER_ID, root);
 
   for (const g of model.groups) {
     const minW = Math.max(MIN_GROUP_W, Math.ceil(g.label.length * 8.5 + 56));
@@ -112,18 +113,18 @@ const buildElkGraph = (model, direction) => {
   }
 
   for (const g of model.groups) {
-    const parent = elkContainers.get(g.parentId ?? 'root');
+    const parent = elkContainers.get(g.parentId ?? ROOT_CONTAINER_ID);
     parent.children.push(elkContainers.get(g.id));
   }
   for (const n of model.nodes) {
-    const parent = elkContainers.get(n.groupId ?? 'root');
+    const parent = elkContainers.get(n.groupId ?? ROOT_CONTAINER_ID);
     parent.children.push({ id: n.id, width: NODE_W, height: NODE_H });
   }
   for (const e of model.edges) {
     const fromNode = nodeMap.get(e.from);
     const toNode = nodeMap.get(e.to);
     const lcaId = computeLcaContainer(fromNode.groupId, toNode.groupId, groupMap);
-    const container = elkContainers.get(lcaId) ?? root;
+    const container = elkContainers.get(lcaId) ?? elkContainers.get(ROOT_CONTAINER_ID);
     container.edges.push({ id: e.id, sources: [e.from], targets: [e.to] });
   }
   return root;
@@ -156,7 +157,7 @@ const collectElkResults = (laidOut, groupIds, nodeIds) => {
     const absX = parentAbsX + (Number.isFinite(item.x) ? item.x : 0);
     const absY = parentAbsY + (Number.isFinite(item.y) ? item.y : 0);
     if (isRoot) {
-      absContainerPos.set('root', { x: absX, y: absY });
+      absContainerPos.set(ROOT_CONTAINER_ID, { x: absX, y: absY });
     } else if (groupIds.has(item.id)) {
       absContainerPos.set(item.id, { x: absX, y: absY });
       groupBoxes.set(item.id, {
@@ -237,7 +238,7 @@ export const layoutWithElk = async (model, { direction = 'RIGHT', elkPath } = {}
     const elkEdge = elkEdges.get(e.id);
     const lcaId = computeLcaContainer(src.groupId, dst.groupId, groupMap);
     const frameId = elkEdge?.container && absContainerPos.has(elkEdge.container) ? elkEdge.container : lcaId;
-    const offset = absContainerPos.get(frameId) ?? { x: 0, y: 0 };
+    const offset = absContainerPos.get(frameId) ?? absContainerPos.get(ROOT_CONTAINER_ID) ?? { x: 0, y: 0 };
     const sectionPts = extractSectionPoints(elkEdge, offset);
     const points = sectionPts.length >= 2 ? sectionPts : fallbackEdgePoints(src, dst, direction);
     return { ...e, lcaContainer: frameId, points };

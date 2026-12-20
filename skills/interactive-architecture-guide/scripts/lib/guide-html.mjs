@@ -39,7 +39,10 @@ const normalizeExplicitScenarios = (scenarios) =>
       runtimeCode: st.runtimeCode || `Compiled step ${idx + 1} runtime flow`,
       iacOrConfigCode: st.iacOrConfigCode ?? st.cdkCode ?? `Compiled step ${idx + 1} topology boundary`,
       gotcha: st.gotcha || 'Verify timeouts, retries, and least-privilege permissions.',
-      payload: st.payload || '{}',
+      payload:
+        typeof st.payload === 'object' && st.payload !== null
+          ? JSON.stringify(st.payload, null, 2)
+          : String(st.payload || '{}'),
     })),
   }));
 

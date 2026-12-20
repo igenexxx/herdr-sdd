@@ -6,6 +6,7 @@ export const GROUP_PAD = Object.freeze({ top: 44, left: 28, bottom: 28, right: 2
 export const CANVAS_PAD = 40;
 export const MIN_GROUP_W = 216;
 export const ICON_SIZE = 64;
+export const ROOT_CONTAINER_ID = '$root';
 
 export const roundCoord = (v) => (Number.isFinite(Number(v)) ? Math.round(Number(v) * 10) / 10 : 0);
 
@@ -126,17 +127,17 @@ export const buildAncestryChain = (groupId, groupMap) => {
     cur = groupMap.get(cur).parentId ?? null;
   }
   chain.reverse();
-  return ['root', ...chain];
+  return [ROOT_CONTAINER_ID, ...chain];
 };
 
 /**
- * Computes the true Lowest Common Ancestor container ID ("root" or group ID)
+ * Computes the true Lowest Common Ancestor container ID (ROOT_CONTAINER_ID or group ID)
  * for an edge connecting nodes in fromGroupId and toGroupId.
  */
 export const computeLcaContainer = (fromGroupId, toGroupId, groupMap) => {
   const chainA = buildAncestryChain(fromGroupId, groupMap);
   const chainB = buildAncestryChain(toGroupId, groupMap);
-  let lca = 'root';
+  let lca = ROOT_CONTAINER_ID;
   const maxLen = Math.min(chainA.length, chainB.length);
   for (let i = 0; i < maxLen; i++) {
     if (chainA[i] !== chainB[i]) break;

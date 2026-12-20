@@ -170,7 +170,13 @@ const validateScenarios = (rawScenarios, nodeMap, edgeIds) => {
     if (!sc || typeof sc !== 'object' || Array.isArray(sc) || typeof sc.id !== 'string' || !Array.isArray(sc.steps)) {
       throw new LayoutModelError('Each scenario must be an object with string "id" and array "steps".');
     }
+    if (sc.steps.length === 0) {
+      throw new LayoutModelError(`Scenario "${sc.id}" must declare at least one step.`);
+    }
     for (const [idx, step] of sc.steps.entries()) {
+      if (!step || typeof step !== 'object' || Array.isArray(step)) {
+        throw new LayoutModelError(`Scenario "${sc.id}" step #${idx + 1} must be an object.`);
+      }
       for (const nid of step?.nodes ?? []) {
         if (!nodeMap.has(nid)) throw new LayoutModelError(`Scenario "${sc.id}" step #${idx + 1} references undeclared node "${nid}".`);
       }

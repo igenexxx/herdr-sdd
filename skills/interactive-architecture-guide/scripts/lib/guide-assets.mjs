@@ -253,8 +253,18 @@ export const GUIDE_RUNTIME_JS = `
     const sel = document.getElementById('scenarioSelect');
     sel.innerHTML = SCENARIOS.map((s, i) => \`<option value="\${i}">\${escapeHtml(s.name)}</option>\`).join('');
     sel.addEventListener('change', () => { state.scenarioIdx = Number(sel.value) || 0; state.stepIdx = 0; state.elapsed = 0; render(); });
-    document.getElementById('btnPrev').addEventListener('click', () => { const n = SCENARIOS[state.scenarioIdx].steps.length; state.stepIdx = (state.stepIdx - 1 + n) % n; render(); });
-    document.getElementById('btnNext').addEventListener('click', () => { state.stepIdx = (state.stepIdx + 1) % SCENARIOS[state.scenarioIdx].steps.length; render(); });
+    document.getElementById('btnPrev').addEventListener('click', () => {
+      const n = SCENARIOS[state.scenarioIdx]?.steps?.length ?? 0;
+      if (!n) return;
+      state.stepIdx = (state.stepIdx - 1 + n) % n;
+      render();
+    });
+    document.getElementById('btnNext').addEventListener('click', () => {
+      const n = SCENARIOS[state.scenarioIdx]?.steps?.length ?? 0;
+      if (!n) return;
+      state.stepIdx = (state.stepIdx + 1) % n;
+      render();
+    });
     document.getElementById('btnPlay').addEventListener('click', () => { state.playing = !state.playing; document.getElementById('btnPlay').textContent = state.playing ? 'Pause' : 'Play'; ensureLoop(); });
     document.getElementById('themeToggle').addEventListener('click', () => {
       const next = { auto: 'light', light: 'dark', dark: 'auto' }[state.theme];

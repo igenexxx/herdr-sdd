@@ -8,14 +8,18 @@ import { fileURLToPath } from 'node:url';
 import { compileGuideFile, compileGuideModel } from './layout-guide.mjs';
 import { LayoutEngineError, LayoutModelError } from './lib/errors.mjs';
 import {
+  CANVAS_PAD,
   GROUP_PAD,
   NODE_H,
   NODE_W,
+  ROOT_CONTAINER_ID,
   computeLcaContainer,
   findNodeOverlaps,
   layoutBuiltin,
   layoutModel,
 } from './lib/layout-engine.mjs';
+import { GUIDE_RUNTIME_JS } from './lib/guide-assets.mjs';
+import { VALID_ID_RE } from './lib/model-ast.mjs';
 import { detectModelFormat, parseD2, parseJsonModel, parseLikeC4, parseModel } from './lib/model-parsers.mjs';
 import { scanGuide } from './lib/parser.mjs';
 import { validateGuide } from './validate-guide.mjs';
@@ -357,11 +361,14 @@ test('ELK adapter accumulates recursive container offsets and translates nested-
       mockElkPath,
       `export default class MockELK {
         async layout(graph) {
+          if (graph.id !== '${ROOT_CONTAINER_ID}') {
+            throw new Error('expected synthetic root ID ${ROOT_CONTAINER_ID}, got ' + graph.id);
+          }
           if (graph.layoutOptions?.['elk.hierarchyHandling'] !== 'INCLUDE_CHILDREN') {
             throw new Error('missing INCLUDE_CHILDREN');
           }
           return {
-            id: 'root', x: 0, y: 0, width: 1280, height: 480,
+            id: graph.id, x: 0, y: 0, width: 1280, height: 480,
             children: [
               { id: 'client', x: 40, y: 180, width: ${NODE_W}, height: ${NODE_H} },
               {
@@ -422,7 +429,7 @@ test('ELK adapter accumulates recursive container offsets and translates nested-
     const groupMap = new Map(model.groups.map((g) => [g.id, g]));
     assert.equal(computeLcaContainer('vpc.private', 'vpc.private', groupMap), 'vpc.private');
     assert.equal(computeLcaContainer('vpc.public', 'vpc.private', groupMap), 'vpc');
-    assert.equal(computeLcaContainer(null, 'vpc.public', groupMap), 'root');
+    assert.equal(computeLcaContainer(null, 'vpc.public', groupMap), ROOT_CONTAINER_ID);
 
     const layout = await layoutModel(model, { engine: 'elk', elkModule: mockElkPath });
     assert.equal(layout.engineUsed, 'elk');
@@ -649,4 +656,266 @@ test('adversarial: prototype-property icon names, malicious CSS colors, and expl
     assert.equal(report.errors, 0, JSON.stringify(report.issues));
     assert.equal(report.warnings, 0, JSON.stringify(report.issues));
   });
+});
+
+const writeStrictMockElk = (dir, filename = 'strict-mock-elk.mjs') => {
+  const mockPath = path.join(dir, filename);
+  fs.writeFileSync(
+    mockPath,
+    `const assertUniqueIds = (item, seen) => {
+      if (seen.has(item.id)) throw new Error('Duplicate ELK ID: ' + item.id);
+      seen.add(item.id);
+      for (const e of item.edges ?? []) {
+        if (seen.has(e.id)) throw new Error('Duplicate ELK edge ID: ' + e.id);
+        seen.add(e.id);
+      }
+      for (const child of item.children ?? []) {
+        if (child === item) throw new Error('Self-referential container: ' + item.id);
+        assertUniqueIds(child, seen);
+      }
+    };
+    const placeRecursive = (container, isRoot) => {
+      const padLeft = isRoot ? ${CANVAS_PAD} : ${GROUP_PAD.left};
+      const padTop = isRoot ? ${CANVAS_PAD} : ${GROUP_PAD.top};
+      const padRight = isRoot ? ${CANVAS_PAD} : ${GROUP_PAD.right};
+      const padBottom = isRoot ? ${CANVAS_PAD} : ${GROUP_PAD.bottom};
+      let cursorX = padLeft;
+      let maxH = 0;
+      const children = [];
+      const childById = new Map();
+      for (const ch of container.children ?? []) {
+        const laid = Array.isArray(ch.children)
+          ? placeRecursive(ch, false)
+          : { id: ch.id, width: ch.width ?? ${NODE_W}, height: ch.height ?? ${NODE_H} };
+        laid.x = cursorX;
+        laid.y = padTop;
+        cursorX += laid.width + 64;
+        maxH = Math.max(maxH, laid.height);
+        children.push(laid);
+        childById.set(laid.id, laid);
+      }
+      const edges = (container.edges ?? []).map((e, idx) => ({
+        id: e.id,
+        container: container.id,
+        sections: [{
+          startPoint: { x: padLeft + 10 + idx * 10, y: padTop + 50 },
+          endPoint: { x: Math.max(padLeft + 180, cursorX - 64), y: padTop + 50 },
+        }],
+      }));
+      return {
+        id: container.id,
+        x: 0,
+        y: 0,
+        width: Math.max(260, cursorX - 64 + padRight),
+        height: Math.max(${NODE_H} + padTop + padBottom, maxH + padTop + padBottom),
+        children,
+        edges,
+      };
+    };
+    export default class StrictMockELK {
+      async layout(graph) {
+        if (graph.id !== '${ROOT_CONTAINER_ID}') {
+          throw new Error('Expected synthetic ELK root id ${ROOT_CONTAINER_ID}, got ' + graph.id);
+        }
+        assertUniqueIds(graph, new Set());
+        return placeRecursive(graph, true);
+      }
+    }\n`,
+  );
+  return mockPath;
+};
+
+test('M-01 regression: group named "root" lays out cleanly with zero overlaps or detached boxes in builtin and ELK', async () => {
+  assert.equal(ROOT_CONTAINER_ID, '$root');
+  assert.equal(VALID_ID_RE.test(ROOT_CONTAINER_ID), false);
+
+  await withTempDir(async (dir) => {
+    const strictElk = writeStrictMockElk(dir);
+
+    // 1. Minimal D2 diagram with top-level group named "root"
+    const minimalD2 = parseD2('root: "AWS Root Account" { api: "API" }');
+    for (const engine of ['builtin', 'elk']) {
+      const layout = await layoutModel(minimalD2, { engine, elkModule: strictElk });
+      assert.equal(layout.engineUsed, engine);
+      assert.deepEqual(findNodeOverlaps(layout.nodes), []);
+      const rootGroup = layout.groups.find((g) => g.id === 'root');
+      const apiNode = layout.nodes.find((n) => n.id === 'root.api');
+      assert.ok(rootGroup && apiNode);
+      assert.equal(rootGroup.depth, 1);
+      assert.ok(rootGroup.x >= CANVAS_PAD && rootGroup.y >= CANVAS_PAD, `${engine}: root group detached at (${rootGroup.x},${rootGroup.y})`);
+      assert.ok(apiNode.x >= rootGroup.x + GROUP_PAD.left - 0.5 && apiNode.y >= rootGroup.y + GROUP_PAD.top - 0.5);
+      assert.ok(apiNode.x + apiNode.width <= rootGroup.x + rootGroup.width - GROUP_PAD.right + 0.5);
+      assert.ok(apiNode.y + apiNode.height <= rootGroup.y + rootGroup.height - GROUP_PAD.bottom + 0.5);
+    }
+
+    // 2. Complex D2 diagram mixing top-level node, group "root", nested subgroup, and intra/cross-boundary edges
+    const complexD2 = parseD2(`
+      client: "External Client" { icon: spa }
+      root: "AWS Root Account" {
+        api: "API Gateway" { icon: apigw }
+        nested: "Nested OU" {
+          db: "Ledger DB" { icon: dynamodb }
+        }
+        api -> nested.db: "Query"
+      }
+      client -> root.api: "HTTPS"
+    `);
+    const groupMap = new Map(complexD2.groups.map((g) => [g.id, g]));
+    assert.equal(computeLcaContainer('root', 'root', groupMap), 'root');
+    assert.equal(computeLcaContainer('root', 'root.nested', groupMap), 'root');
+    assert.equal(computeLcaContainer(null, 'root', groupMap), ROOT_CONTAINER_ID);
+
+    for (const engine of ['builtin', 'elk']) {
+      for (const direction of ['RIGHT', 'DOWN']) {
+        const layout = await layoutModel(complexD2, { engine, direction, elkModule: strictElk });
+        assert.equal(layout.engineUsed, engine);
+        assert.deepEqual(findNodeOverlaps(layout.nodes), [], `${engine}/${direction} overlaps`);
+        const gRoot = layout.groups.find((g) => g.id === 'root');
+        const gNested = layout.groups.find((g) => g.id === 'root.nested');
+        const nApi = layout.nodes.find((n) => n.id === 'root.api');
+        const nDb = layout.nodes.find((n) => n.id === 'root.nested.db');
+        assert.equal(gRoot.depth, 1);
+        assert.equal(gNested.depth, 2);
+        assert.ok(gRoot.x >= CANVAS_PAD && gRoot.y >= CANVAS_PAD);
+        assert.ok(nApi.x >= gRoot.x + GROUP_PAD.left - 0.5 && nApi.y >= gRoot.y + GROUP_PAD.top - 0.5);
+        assert.ok(nDb.x >= gNested.x + GROUP_PAD.left - 0.5 && nDb.y >= gNested.y + GROUP_PAD.top - 0.5);
+        assert.ok(gNested.x >= gRoot.x + GROUP_PAD.left - 0.5 && gNested.y >= gRoot.y + GROUP_PAD.top - 0.5);
+        if (engine === 'elk') {
+          const eIntra = layout.edges.find((e) => e.from === 'root.api' && e.to === 'root.nested.db');
+          const eCross = layout.edges.find((e) => e.from === 'client' && e.to === 'root.api');
+          assert.equal(eIntra.lcaContainer, 'root');
+          assert.equal(eCross.lcaContainer, ROOT_CONTAINER_ID);
+          // Intra-root edge must be shifted by root group's non-zero absolute offset (not synthetic root 0,0)
+          assert.ok(eIntra.points[0][0] >= gRoot.x, `intra edge x=${eIntra.points[0][0]} not shifted by gRoot.x=${gRoot.x}`);
+        }
+      }
+    }
+
+    // 3. JSON model with group named "root" compiles into a valid single-file HTML guide
+    const jsonRes = await compileGuideModel(
+      JSON.stringify({
+        title: 'Root Account Group Test',
+        groups: [{ id: 'root', label: 'AWS Root Account', parentId: null }],
+        nodes: [
+          { id: 'client', title: 'Client', groupId: null },
+          { id: 'api', title: 'API', groupId: 'root' },
+        ],
+        edges: [{ id: 'e1', from: 'client', to: 'api', label: 'HTTPS' }],
+      }),
+      { format: 'json', engine: 'builtin' },
+    );
+    assert.deepEqual(findNodeOverlaps(jsonRes.layout.nodes), []);
+    const htmlPath = path.join(dir, 'root-group.html');
+    fs.writeFileSync(htmlPath, jsonRes.html, 'utf8');
+    const report = validateGuide(htmlPath, { lang: 'en', mode: 'single-file' });
+    assert.equal(report.errors, 0, JSON.stringify(report.issues));
+    assert.equal(report.warnings, 0, JSON.stringify(report.issues));
+  });
+});
+
+test('M-01 regression: node named "root" lays out cleanly with zero duplicate IDs or overlaps in builtin and ELK', async () => {
+  await withTempDir(async (dir) => {
+    const strictElk = writeStrictMockElk(dir);
+    const d2Text = 'root: "Root CA"\napi: "API"\nroot -> api';
+    const model = parseD2(d2Text);
+
+    for (const engine of ['builtin', 'elk']) {
+      const layout = await layoutModel(model, { engine, elkModule: strictElk });
+      assert.equal(layout.engineUsed, engine);
+      assert.deepEqual(findNodeOverlaps(layout.nodes), []);
+      const rootNode = layout.nodes.find((n) => n.id === 'root');
+      const apiNode = layout.nodes.find((n) => n.id === 'api');
+      assert.ok(rootNode && apiNode);
+      assert.ok(rootNode.x >= CANVAS_PAD && rootNode.y >= CANVAS_PAD, `${engine}: root node detached at (${rootNode.x},${rootNode.y})`);
+      assert.ok(apiNode.x >= CANVAS_PAD && apiNode.y >= CANVAS_PAD);
+      assert.notDeepEqual([rootNode.x, rootNode.y], [apiNode.x, apiNode.y]);
+      assert.equal(layout.edges.length, 1);
+      if (engine === 'elk') {
+        assert.equal(layout.edges[0].lcaContainer, ROOT_CONTAINER_ID);
+      }
+    }
+
+    const res = await compileGuideModel(d2Text, { format: 'd2', engine: 'elk', elkModule: strictElk });
+    const htmlPath = path.join(dir, 'root-node.html');
+    fs.writeFileSync(htmlPath, res.html, 'utf8');
+    const report = validateGuide(htmlPath, { lang: 'en', mode: 'single-file' });
+    assert.equal(report.errors, 0, JSON.stringify(report.issues));
+    assert.equal(report.warnings, 0, JSON.stringify(report.issues));
+  });
+});
+
+test('m-01 regression: rejects empty scenario steps, serializes object payloads as JSON, and guards prev/next against empty steps', async () => {
+  // 1. Empty steps: [] fails closed with LayoutModelError
+  assert.throws(
+    () =>
+      parseJsonModel(
+        JSON.stringify({
+          nodes: [{ id: 'a', title: 'Alpha' }],
+          scenarios: [{ id: 'empty-sc', name: 'Empty', steps: [] }],
+        }),
+      ),
+    (err) => err instanceof LayoutModelError && /Scenario "empty-sc" must declare at least one step\./.test(err.message),
+  );
+
+  // Non-object step entry fails closed with LayoutModelError
+  assert.throws(
+    () =>
+      parseJsonModel(
+        JSON.stringify({
+          nodes: [{ id: 'a', title: 'Alpha' }],
+          scenarios: [{ id: 'bad-step', name: 'Bad Step', steps: [null] }],
+        }),
+      ),
+    LayoutModelError,
+  );
+
+  // 2. Object, array, null, omitted, and string payloads serialize cleanly without "[object Object]"
+  await withTempDir(async (dir) => {
+    const objPayload = { status: 200, trace: { ok: true, tags: ['edge', 'prod'] }, tricky: '</script><!--' };
+    const arrPayload = ['hop-1', 'hop-2'];
+    const res = await compileGuideModel(
+      JSON.stringify({
+        title: 'Scenario Payload Formatting',
+        nodes: [
+          { id: 'a', title: 'Alpha' },
+          { id: 'b', title: 'Beta' },
+        ],
+        edges: [{ id: 'e1', from: 'a', to: 'b', label: 'calls' }],
+        scenarios: [
+          {
+            id: 'payload-types',
+            name: 'Payload Serialization',
+            steps: [
+              { stage: 'S1', title: 'Object Payload', nodes: ['a'], edges: ['e1'], payload: objPayload },
+              { stage: 'S2', title: 'Array Payload', nodes: ['b'], edges: [], payload: arrPayload },
+              { stage: 'S3', title: 'Null Payload', nodes: ['a'], edges: [], payload: null },
+              { stage: 'S4', title: 'String Payload', nodes: ['b'], edges: [], payload: '{"raw":true}' },
+            ],
+          },
+        ],
+      }),
+      { format: 'json', engine: 'builtin' },
+    );
+
+    const steps = res.jsonReport.scenarios[0].steps;
+    assert.equal(steps[0].payload, JSON.stringify(objPayload, null, 2));
+    assert.deepEqual(JSON.parse(steps[0].payload), objPayload);
+    assert.equal(steps[1].payload, JSON.stringify(arrPayload, null, 2));
+    assert.equal(steps[2].payload, '{}');
+    assert.equal(steps[3].payload, '{"raw":true}');
+    assert.doesNotMatch(res.html, /\[object Object\]/);
+
+    // Compiled HTML passes strict validation and preserves parsed JSON payload inside #guide-data
+    const htmlPath = path.join(dir, 'payloads.html');
+    fs.writeFileSync(htmlPath, res.html, 'utf8');
+    const report = validateGuide(htmlPath, { lang: 'en', mode: 'single-file' });
+    assert.equal(report.errors, 0, JSON.stringify(report.issues));
+    assert.equal(report.warnings, 0, JSON.stringify(report.issues));
+    const snap = scanGuide(htmlPath, 'single-file');
+    assert.equal(snap.graphExtract.data.scenarios[0].steps[0].payload, JSON.stringify(objPayload, null, 2));
+  });
+
+  // 3. Runtime #btnPrev and #btnNext handlers guard against empty/missing steps to prevent NaN modulo
+  const prevGuardMatches = GUIDE_RUNTIME_JS.match(/const n = SCENARIOS\[state\.scenarioIdx\]\?\.steps\?\.length \?\? 0;\s*if \(!n\) return;/g);
+  assert.equal(prevGuardMatches?.length, 2, 'both #btnPrev and #btnNext must guard empty steps before modulo');
 });

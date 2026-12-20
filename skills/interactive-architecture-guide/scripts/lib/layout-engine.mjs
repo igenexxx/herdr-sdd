@@ -10,6 +10,7 @@ import {
   NODE_GAP,
   NODE_H,
   NODE_W,
+  ROOT_CONTAINER_ID,
   buildAncestryChain,
   buildRoundedOrthoPath,
   computeGroupDepths,
@@ -27,6 +28,7 @@ export {
   NODE_GAP,
   NODE_H,
   NODE_W,
+  ROOT_CONTAINER_ID,
   buildRoundedOrthoPath,
   computeLcaContainer,
   computeTopologicalLayers,
@@ -106,12 +108,12 @@ export const layoutBuiltin = (model, { direction = 'RIGHT' } = {}) => {
 
   const childGroupsByParent = new Map();
   const directNodesByParent = new Map();
-  for (const key of ['root', ...groupMap.keys()]) {
+  for (const key of [ROOT_CONTAINER_ID, ...groupMap.keys()]) {
     childGroupsByParent.set(key, []);
     directNodesByParent.set(key, []);
   }
-  for (const g of model.groups) childGroupsByParent.get(g.parentId ?? 'root').push(g);
-  for (const n of model.nodes) directNodesByParent.get(n.groupId ?? 'root').push(n);
+  for (const g of model.groups) childGroupsByParent.get(g.parentId ?? ROOT_CONTAINER_ID).push(g);
+  for (const n of model.nodes) directNodesByParent.get(n.groupId ?? ROOT_CONTAINER_ID).push(n);
 
   const localBox = new Map();
   const localChildrenPos = new Map();
@@ -143,7 +145,7 @@ export const layoutBuiltin = (model, { direction = 'RIGHT' } = {}) => {
     const { layers } = computeTopologicalLayers(itemIds, localEdges, (id) => itemMinLayer.get(id));
     const { positions, contentWidth, contentHeight } = packLayers(layers, sizeMap, direction);
     const pad =
-      containerId === 'root'
+      containerId === ROOT_CONTAINER_ID
         ? { top: CANVAS_PAD, left: CANVAS_PAD, bottom: CANVAS_PAD, right: CANVAS_PAD }
         : GROUP_PAD;
 
@@ -160,7 +162,7 @@ export const layoutBuiltin = (model, { direction = 'RIGHT' } = {}) => {
     localBox.set(containerId, { width, height });
   };
 
-  layoutContainer('root');
+  layoutContainer(ROOT_CONTAINER_ID);
 
   const absGroupPos = new Map();
   const absNodePos = new Map();
@@ -178,7 +180,7 @@ export const layoutBuiltin = (model, { direction = 'RIGHT' } = {}) => {
       applyAbsolute(g.id, gx, gy);
     }
   };
-  applyAbsolute('root', 0, 0);
+  applyAbsolute(ROOT_CONTAINER_ID, 0, 0);
 
   const groups = model.groups
     .map((g) => {
@@ -209,7 +211,7 @@ export const layoutBuiltin = (model, { direction = 'RIGHT' } = {}) => {
     };
   });
 
-  const rootBox = localBox.get('root');
+  const rootBox = localBox.get(ROOT_CONTAINER_ID);
   const { edges, maxX, maxY } = routeBuiltinEdges(
     model.edges,
     nodes,
