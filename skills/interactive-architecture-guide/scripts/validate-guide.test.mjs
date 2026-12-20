@@ -908,3 +908,45 @@ test('extractScriptBlocks sequential cursor handles 6000 unclosed <script> tags 
     assert.equal(nestedReport.errors, 0, JSON.stringify(nestedReport.issues));
   });
 });
+
+test('N-03: query-only, hash-only, and whitespace-only local <script src> emit invalid local script path errors', () => {
+  const badSrcs = ['?query', '#hash', '   ', ' ?v=1#top ', '\t#frag'];
+  withTempDir((dir) => {
+    const scriptTags = badSrcs.map((src) => `<script src="${src}"></script>`).join('');
+    const singlePath = path.join(dir, 'single.html');
+    fs.writeFileSync(
+      singlePath,
+      buildMinimalSingleFileHtml(JSON.stringify(makeValidGraphData()), { extraHead: scriptTags }),
+    );
+    const singleReport = validateGuide(singlePath, { mode: 'single-file' });
+    const gde003 = singleReport.issues.filter((i) => i.id === 'GDE-003' && i.severity === 'error');
+    for (const src of badSrcs) {
+      assert.ok(
+        gde003.some((i) => i.message.includes(`src="${src}"`) && i.message.includes('invalid local script path')),
+        `single-file GDE-003 missing invalid local script path for ${JSON.stringify(src)}: ${JSON.stringify(gde003)}`,
+      );
+    }
+
+    const multiDir = path.join(dir, 'multi');
+    fs.mkdirSync(path.join(multiDir, 'data'), { recursive: true });
+    fs.writeFileSync(path.join(multiDir, 'app.mjs'), `if (window.location.protocol === 'file:') {}`);
+    fs.writeFileSync(
+      path.join(multiDir, 'data', 'manifest.json'),
+      JSON.stringify({ nodes: [{ id: 'spa', icon: 'icon-spa' }], edges: [], scenarios: [] }),
+    );
+    fs.writeFileSync(
+      path.join(multiDir, 'index.html'),
+      `<!DOCTYPE html><html lang="en"><head>${scriptTags}</head><body><svg><defs><g id="icon-spa"></g></defs><text font-size="12">Hi</text></svg><script type="module" src=" ./app.mjs ?v=2#init "></script></body></html>`,
+    );
+    const multiReport = validateGuide(path.join(multiDir, 'index.html'), { mode: 'multi-file' });
+    const gde004 = multiReport.issues.filter((i) => i.id === 'GDE-004' && i.severity === 'error');
+    for (const src of badSrcs) {
+      assert.ok(
+        gde004.some((i) => i.message.includes(`src="${src}"`) && i.message.includes('invalid local script path')),
+        `multi-file GDE-004 missing invalid local script path for ${JSON.stringify(src)}: ${JSON.stringify(gde004)}`,
+      );
+    }
+    // Trimmed space before ?v=2#init still resolves ./app.mjs and satisfies the file:// guard
+    assert.ok(!gde004.some((i) => i.message.includes("window.location.protocol === 'file:'")), JSON.stringify(gde004));
+  });
+});

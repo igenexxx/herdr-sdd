@@ -13,3 +13,19 @@ export class GuideConfigError extends Error {
     this.code = 'GUIDE_CONFIG_ERROR';
   }
 }
+
+export class LayoutModelError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = 'LayoutModelError';
+    this.code = 'LAYOUT_MODEL_ERROR';
+  }
+}
+
+export class LayoutEngineError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = 'LayoutEngineError';
+    this.code = 'LAYOUT_ENGINE_ERROR';
+  }
+}

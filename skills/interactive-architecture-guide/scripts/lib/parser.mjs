@@ -253,20 +253,20 @@ const readLocalModuleSources = (entryDir, externalScripts) => {
   const sources = [];
   const errors = [];
   for (const s of externalScripts) {
-    if (isExternalUri(s.src)) {
-      continue;
-    }
-    const cleanSrc = s.src.trim().split(/[?#]/)[0];
+    const rawSrc = typeof s.src === 'string' ? s.src : '';
+    if (isExternalUri(rawSrc)) continue;
+    const cleanSrc = rawSrc.trim().split(/[?#]/)[0].trim();
     if (!cleanSrc) {
+      if (rawSrc.length > 0) errors.push({ src: rawSrc, error: 'invalid local script path' });
       continue;
     }
     if (!isInsideDir(entryDir, cleanSrc)) {
-      errors.push({ src: s.src, error: 'path escapes guide directory' });
+      errors.push({ src: rawSrc, error: 'path escapes guide directory' });
       continue;
     }
     const fullPath = path.resolve(entryDir, cleanSrc);
     if (!fs.existsSync(fullPath) || !fs.statSync(fullPath).isFile()) {
-      errors.push({ src: s.src, error: 'file not found' });
+      errors.push({ src: rawSrc, error: 'file not found' });
       continue;
     }
     sources.push(fs.readFileSync(fullPath, 'utf8'));
