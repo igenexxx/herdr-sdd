@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import os
 import re
 import shutil
@@ -54,6 +55,12 @@ def _install_logging_herdr(
             "      exit 1\n"
             "    fi\n"
         )
+    server_status_cmd = (
+        'printf "status: running\\nprivate_protocol: 22\\n"; exit 0'
+        if server_running
+        else "exit 1"
+    )
+    escaped_integration = integration_status_output.replace("\n", "\\n")
     script = (
         "#!/usr/bin/env bash\n"
         f'printf "%s\\n" "$*" >> "{log_path}"\n'
@@ -62,14 +69,14 @@ def _install_logging_herdr(
         '  --version) printf "herdr 0.9.5\\n"; exit 0 ;;\n'
         '  status)\n'
         '    if [ "${2:-}" = "server" ]; then\n'
-        f'      {"printf \"status: running\\nprivate_protocol: 22\\n\"; exit 0" if server_running else "exit 1"}\n'
+        f"      {server_status_cmd}\n"
         '    fi\n'
         f'    printf \'{{"server":{{"running":{str(server_running).lower()},"protocol":22}}}}\\n\'; exit 0 ;;\n'
         '  config) exit 0 ;;\n'
         '  server) exit 0 ;;\n'
         '  integration)\n'
         '    if [ "${2:-}" = "status" ]; then\n'
-        f'      printf %b "{integration_status_output.replace(chr(10), "\\n")}"\n'
+        f'      printf %b "{escaped_integration}"\n'
         "      exit 0\n"
         "    fi\n"
         "    exit 0 ;;\n"
@@ -452,6 +459,33 @@ class InstallScriptTests(unittest.TestCase):
             self.assertIn("--no-plugin", res.stdout)
             self.assertIn("--no-sidebar", res.stdout)
             self.assertIn("--uninstall", res.stdout)
+
+    def test_ci_enforces_py310_target_and_logging_herdr_stub_output(self) -> None:
+        # Regression: test_install.py must stay Python 3.10 syntax-compatible and CI must enforce py310.
+        ast.parse(Path(__file__).read_text(encoding="utf-8"), filename=__file__, feature_version=(3, 10))
+        ci_text = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        self.assertIn("ruff check --isolated --target-version py310", ci_text)
+
+        with tempfile.TemporaryDirectory() as raw:
+            tmp = Path(raw)
+            log_path = tmp / "herdr.log"
+            stub = _install_logging_herdr(
+                tmp,
+                log_path,
+                server_running=True,
+                integration_status_output="claude: outdated (v0.8.0)\ncodex: current (v0.9.5)\n",
+            )
+            status_res = subprocess.run([str(stub), "status", "server"], capture_output=True, text=True, check=False)
+            self.assertEqual(status_res.returncode, 0)
+            self.assertEqual(status_res.stdout, "status: running\nprivate_protocol: 22\n")
+
+            int_res = subprocess.run([str(stub), "integration", "status"], capture_output=True, text=True, check=False)
+            self.assertEqual(int_res.returncode, 0)
+            self.assertEqual(int_res.stdout, "claude: outdated (v0.8.0)\ncodex: current (v0.9.5)\n")
+
+            stub_down = _install_logging_herdr(tmp, log_path, server_running=False)
+            down_res = subprocess.run([str(stub_down), "status", "server"], capture_output=True, text=True, check=False)
+            self.assertEqual(down_res.returncode, 1)
 
 
 if __name__ == "__main__":

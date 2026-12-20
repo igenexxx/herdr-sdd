@@ -58,7 +58,7 @@ jobs:
           shellcheck install.sh
 
       - name: Lint Python sources and tests with ruff
-        run: ruff check --isolated plugin plugin/herdr-sdd-doctor skills/herdr-hud/src skills/herdr-hud/tests skills/herdr-orchestrate/scripts skills/herdr-orchestrate/tests tests
+        run: ruff check --isolated --target-version py310 plugin plugin/herdr-sdd-doctor skills/herdr-hud/src skills/herdr-hud/tests skills/herdr-orchestrate/scripts skills/herdr-orchestrate/tests tests
 
       - name: Enforce source file line-count guardrails (G2-loc)
         run: |
