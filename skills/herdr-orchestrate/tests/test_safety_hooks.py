@@ -343,6 +343,105 @@ class SafetyHooksTest(unittest.TestCase):
             )
             self.assertEqual(bad_cli.returncode, 2)
 
+    def test_jj_secondary_workspace_without_git_and_colocated_excludes_and_toml(self) -> None:
+        def bwrap_ok(_cmd: list[str], _t: float, _cwd: str | None) -> tuple[int, str, str]:
+            return (0, "", "")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            # 1) Pure jj repo (NO .git anywhere) + secondary workspace with relative .jj/repo pointer
+            primary = root / "jj-primary"
+            jj_repo = primary / ".jj" / "repo"
+            jj_repo.mkdir(parents=True)
+            (jj_repo / "config.toml").write_text('[user]\nname = "Dev"\n', encoding="utf-8")
+
+            wt = root / "jj-wt-u02"
+            (wt / ".jj").mkdir(parents=True)
+            (wt / "src" / "owned").mkdir(parents=True)
+            (wt / ".jj" / "repo").write_text(os.path.relpath(jj_repo, wt / ".jj") + "\n", encoding="utf-8")
+
+            plan = {
+                "schemaVersion": "1.0",
+                "immutablePaths": ["context/changes/s3/spec.md"],
+                "units": [{"id": "u02", "mode": "write", "ownedPaths": ["src/owned/**"]}],
+            }
+            # Ancestor walk from nested subdir resolves pointer to primary repo root
+            self.assertEqual(safety_hooks._find_repo_root(wt / "src" / "owned"), Path(os.path.realpath(str(primary))))
+
+            res = safety_hooks.install_safety_hooks(
+                worktree=wt, unit=plan["units"][0], plan=plan, kind="agy",
+                platform_name="linux", runner=bwrap_ok,
+                vcs_runner=lambda _c, _t, _d: (1, "", ""),
+            )
+            self.assertEqual(res["vcsMode"], "jj")
+            self.assertIsNone(res["gitCommonDir"])
+            self.assertEqual(res["jjRepoDir"], os.path.realpath(str(jj_repo)))
+            self.assertTrue(res["sandbox"]["linkedWorktree"])
+            self.assertEqual(res["sandbox"]["writableExtraPaths"], [os.path.realpath(str(jj_repo))])
+
+            # Policy lands OUTSIDE secondary workspace under <primary>/.orchestrator/policies/
+            pol_path = Path(res["policyPath"])
+            self.assertEqual(pol_path, Path(os.path.realpath(str(primary))) / ".orchestrator" / "policies" / "unit-policy-u02.json")
+            self.assertEqual(stat.S_IMODE(pol_path.parent.stat().st_mode), 0o700)
+            self.assertEqual(stat.S_IMODE(pol_path.stat().st_mode), 0o600)
+
+            # <primary>/.jj/repo/config.toml preserves [user], adds valid [snapshot] auto-track, and is idempotent
+            toml_text = (jj_repo / "config.toml").read_text(encoding="utf-8")
+            self.assertIn('[user]\nname = "Dev"', toml_text)
+            self.assertIn("[snapshot]", toml_text)
+            for entry in safety_hooks.EXCLUDE_ENTRIES:
+                self.assertIn(entry.rstrip("/"), toml_text)
+            if sys.version_info >= (3, 11):
+                import tomllib
+
+                parsed = tomllib.loads(toml_text)
+                self.assertEqual(parsed["user"]["name"], "Dev")
+                self.assertIn(".agents/hooks.json", parsed["snapshot"]["auto-track"])
+
+            # Second run is 100% idempotent
+            safety_hooks.ensure_jj_excludes(jj_repo)
+            self.assertEqual((jj_repo / "config.toml").read_text(encoding="utf-8"), toml_text)
+
+            # Pre-existing single-quoted auto-track merges cleanly into valid TOML
+            (jj_repo / "config.toml").write_text("[snapshot]\nauto-track = \"glob:'*.rs'\"\n", encoding="utf-8")
+            safety_hooks.ensure_jj_excludes(jj_repo)
+            merged_toml = (jj_repo / "config.toml").read_text(encoding="utf-8")
+            self.assertIn(".agents/hooks.json", merged_toml)
+            if sys.version_info >= (3, 11):
+                import tomllib
+
+                self.assertIn("glob:'*.rs'", tomllib.loads(merged_toml)["snapshot"]["auto-track"])
+
+            # Tracked hook in jj returns conflict-tracked-hook without overwriting
+            (wt / ".agents" / "hooks.json").write_text('{"tracked": true}\n', encoding="utf-8")
+            res_tracked = safety_hooks.install_safety_hooks(
+                worktree=wt, unit=plan["units"][0], plan=plan, kind="agy",
+                platform_name="linux", runner=bwrap_ok,
+                vcs_runner=lambda cmd, _t, _d: (0, ".agents/hooks.json\n", "") if "file" in cmd else (1, "", ""),
+            )
+            self.assertEqual(res_tracked["hookSupport"], "conflict-tracked-hook")
+            self.assertEqual((wt / ".agents" / "hooks.json").read_text(encoding="utf-8"), '{"tracked": true}\n')
+
+            # 2) Colocated jj + git repo -> writableExtraPaths includes BOTH .jj/repo and .git AND both excludes updated
+            coloc = root / "coloc"
+            _init_repo_with_plan(coloc)
+            coloc_jj_repo = coloc / ".jj" / "repo"
+            coloc_jj_repo.mkdir(parents=True)
+            coloc_wt = root / "coloc-wt"
+            (coloc_wt / ".jj").mkdir(parents=True)
+            (coloc_wt / ".jj" / "repo").write_text(str(coloc_jj_repo) + "\n", encoding="utf-8")
+            res_coloc = safety_hooks.install_safety_hooks(
+                worktree=coloc_wt, unit=plan["units"][0], plan=plan, kind="claude",
+                platform_name="linux", runner=bwrap_ok,
+            )
+            self.assertEqual(res_coloc["vcsMode"], "jj")
+            self.assertEqual(
+                res_coloc["sandbox"]["writableExtraPaths"],
+                [os.path.realpath(str(coloc_jj_repo)), os.path.realpath(str(coloc / ".git"))],
+            )
+            self.assertTrue((coloc / ".git" / "info" / "exclude").is_file())
+            self.assertTrue((coloc_jj_repo / "config.toml").is_file())
+
 
 if __name__ == "__main__":
     unittest.main()

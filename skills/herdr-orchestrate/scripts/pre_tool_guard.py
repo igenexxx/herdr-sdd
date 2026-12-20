@@ -28,7 +28,7 @@ __all__ = [
 DIALECTS: tuple[str, ...] = ("agy", "claude", "copilot")
 DELIVERABLE_GLOBS: tuple[str, ...] = (".orchestrator/report-*.md", ".orchestrator/screenshots/**", ".evidence/**")
 CONTROL_PLANE_GLOBS: tuple[str, ...] = (
-    ".git", ".git/**", ".agents", ".agents/**", ".claude", ".claude/**",
+    ".git", ".git/**", ".jj", ".jj/**", ".agents", ".agents/**", ".claude", ".claude/**",
     ".github/hooks", ".github/hooks/**", ".mcp.json", ".orchestrator", ".orchestrator/**",
 )
 _SECRET_DIRS = frozenset({".ssh", ".aws", ".gnupg", ".kube"})
@@ -106,7 +106,7 @@ def _is_control_plane(rel: str | None) -> bool:
 
 def _is_external_cp(raw: str) -> bool:
     parts = [p.lower() for p in _segments(raw)]
-    return bool(parts and (".git" in parts or parts[-1] == ".mcp.json" or any((parts[i], parts[i + 1]) in _EXT_CP_PAIRS for i in range(len(parts) - 1))))
+    return bool(parts and (".git" in parts or ".jj" in parts or parts[-1] == ".mcp.json" or any((parts[i], parts[i + 1]) in _EXT_CP_PAIRS for i in range(len(parts) - 1))))
 
 
 def _check_shell_token_path(cand: str, real_root: str) -> tuple[str, str] | None:

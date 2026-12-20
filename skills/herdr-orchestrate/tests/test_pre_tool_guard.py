@@ -492,6 +492,69 @@ class PreToolGuardTest(unittest.TestCase):
             self.assertEqual(ptg.check_shell_command('bash -c "git push"', str(wt))[0], "FORBIDDEN_SHELL_CMD")
             self.assertIsNone(ptg.check_shell_command("git status", str(wt)))
 
+    def test_jj_control_plane_and_shell_guard_across_all_dialects(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            wt = root / "wt"
+            (wt / ".jj").mkdir(parents=True)
+            (wt / ".jj" / "repo").write_text(str(root / "primary" / ".jj" / "repo"), encoding="utf-8")
+            super_pol = self._write_policy(root, wt, name="unit-policy-jj.json", mode="write", owned=["**"], allow_immutable=True)
+
+            # 1) .jj and .jj/** are non-overridable control-plane paths across all 3 dialects
+            dialect_specs = [
+                ("agy", "write_file", "Path", "run_command", "CommandLine", False),
+                ("claude", "Write", "file_path", "Bash", "command", False),
+                ("copilot", "edit", "path", "bash", "command", True),
+            ]
+            for dialect, w_tool, p_key, sh_tool, c_key, str_args in dialect_specs:
+                for cp_path in (".jj", ".jj/repo", ".jj/repo/config.toml"):
+                    with self.subTest(dialect=dialect, jj_cp_write=cp_path):
+                        payload = _make_payload(dialect, w_tool, {p_key: cp_path, "content": "x"}, stringify_copilot=str_args)
+                        self._assert_denied(_run_guard_cli(super_pol, dialect, payload), dialect, "CONTROL_PLANE_PATH")
+
+                for cmd, code in (
+                    ("jj git push", "FORBIDDEN_SHELL_CMD"),
+                    ("jj -R /tmp/wt git push --all", "FORBIDDEN_SHELL_CMD"),
+                    ("jj --repository /tmp/wt op restore deadbeef", "FORBIDDEN_SHELL_CMD"),
+                    ("jj --at-op deadbeef op undo", "FORBIDDEN_SHELL_CMD"),
+                    ("jj --at-operation deadbeef op abandon", "FORBIDDEN_SHELL_CMD"),
+                    ("jj operation restore deadbeef", "FORBIDDEN_SHELL_CMD"),
+                    ("jj operation undo", "FORBIDDEN_SHELL_CMD"),
+                    ("jj operation abandon", "FORBIDDEN_SHELL_CMD"),
+                    ("jj --config user.name=Bot --color never undo", "FORBIDDEN_SHELL_CMD"),
+                    ("jj --config-file /tmp/c.toml abandon", "FORBIDDEN_SHELL_CMD"),
+                    ("jj restore", "FORBIDDEN_SHELL_CMD"),
+                    ("jj workspace add ../wt2 --name u03", "FORBIDDEN_SHELL_CMD"),
+                    ("jj workspace forget u02", "FORBIDDEN_SHELL_CMD"),
+                    ("jj workspace rename newname", "FORBIDDEN_SHELL_CMD"),
+                    ("(jj git push)", "FORBIDDEN_SHELL_CMD"),
+                    ('bash -c "jj op restore deadbeef"', "FORBIDDEN_SHELL_CMD"),
+                    ("timeout 5 jj undo", "FORBIDDEN_SHELL_CMD"),
+                    ("sudo -u root jj workspace forget u02", "FORBIDDEN_SHELL_CMD"),
+                    ('jj commit -m "$(jj git push)"', "FORBIDDEN_SHELL_CMD"),
+                    ('jj describe -m "$(cat ~/.ssh/id_rsa)"', "SECRET_PATH"),
+                    ("rm -rf .jj", "CONTROL_PLANE_PATH"),
+                    ("cat ../primary/.jj/repo/config.toml", "CONTROL_PLANE_PATH"),
+                ):
+                    with self.subTest(dialect=dialect, jj_blocked=cmd):
+                        payload = _make_payload(dialect, sh_tool, {c_key: cmd}, stringify_copilot=str_args)
+                        self._assert_denied(_run_guard_cli(super_pol, dialect, payload), dialect, code)
+
+                for safe_cmd in (
+                    "jj status",
+                    "jj -R /tmp/wt diff --summary",
+                    "jj log -n 5",
+                    "jj new",
+                    "jj workspace list",
+                    "jj op log --limit 1",
+                    "jj git fetch",
+                    'jj describe -m "docs: block jj git push, jj op restore, .jj/repo, and .env"',
+                    "jj commit -m 'mentions $(jj git push) in single-quoted prose'",
+                ):
+                    with self.subTest(dialect=dialect, jj_allowed=safe_cmd):
+                        payload = _make_payload(dialect, sh_tool, {c_key: safe_cmd}, stringify_copilot=str_args)
+                        self._assert_allowed(_run_guard_cli(super_pol, dialect, payload), dialect)
+
 
 if __name__ == "__main__":
     unittest.main()

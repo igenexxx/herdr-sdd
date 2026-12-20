@@ -12,31 +12,26 @@ __all__ = ["PathCheckerFn", "check_shell_command", "expand_home"]
 PathCheckerFn = Callable[[str, str], tuple[str, str] | None]
 
 _GIT_VAL_FLAGS = frozenset({"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env", "--exec-path"})
+_JJ_VAL_FLAGS = frozenset({"-R", "--repository", "--at-op", "--at-operation", "--config", "--config-file", "--color"})
+_JJ_BLOCKED_SINGLES = frozenset({"undo", "abandon", "restore"})
+_JJ_BLOCKED_PAIRS = frozenset({
+    ("git", "push"), ("op", "restore"), ("op", "undo"), ("op", "abandon"), ("operation", "restore"),
+    ("operation", "undo"), ("operation", "abandon"), ("workspace", "add"), ("workspace", "forget"), ("workspace", "rename"),
+})
 _GH_VAL_FLAGS = frozenset({"-R", "--repo", "-H", "--hostname"})
-_SHELL_EXECUTORS = frozenset({"sh", "bash", "zsh", "dash"})
-_SHELL_VAL_FLAGS = frozenset({"-o", "+o"})
+_SHELL_EXECUTORS, _SHELL_VAL_FLAGS = frozenset({"sh", "bash", "zsh", "dash"}), frozenset({"-o", "+o"})
 _LEADING_KEYWORDS = frozenset({"{", "}", "!", "if", "elif", "then", "else", "do", "while", "until"})
 _WRAPPER_VAL_FLAGS: Mapping[str, frozenset[str]] = {
-    "env": frozenset({"-u", "--unset", "-C", "--chdir"}),
-    "command": frozenset(), "builtin": frozenset(), "nohup": frozenset(),
-    "exec": frozenset({"-a"}),
-    "time": frozenset({"-f", "--format", "-o", "--output"}),
-    "nice": frozenset({"-n", "--adjustment"}),
+    "env": frozenset({"-u", "--unset", "-C", "--chdir"}), "command": frozenset(), "builtin": frozenset(), "nohup": frozenset(),
+    "exec": frozenset({"-a"}), "time": frozenset({"-f", "--format", "-o", "--output"}), "nice": frozenset({"-n", "--adjustment"}),
     "stdbuf": frozenset({"-i", "-o", "-e", "--input", "--output", "--error"}),
-    "sudo": frozenset({
-        "-u", "-g", "-C", "-D", "-h", "-p", "-r", "-t", "-T", "-U", "--user", "--group",
-        "--close-from", "--chdir", "--host", "--prompt", "--role", "--type", "--command-timeout", "--other-user",
-    }),
+    "sudo": frozenset({"-u", "-g", "-C", "-D", "-h", "-p", "-r", "-t", "-T", "-U", "--user", "--group", "--close-from", "--chdir", "--host", "--prompt", "--role", "--type", "--command-timeout", "--other-user"}),
     "timeout": frozenset({"-k", "-s", "--kill-after", "--signal"}),
 }
 _INTERP_RE = re.compile(r"^(?:sh|bash|zsh|dash|python(?:\d+(?:\.\d+)*)?|node|nodejs|perl|ruby)$")
-_SHORT_FLAG_RE = re.compile(r"^-[A-Za-z]+$")
-_COMMIT_M_FLAG_RE = re.compile(r"^-[A-Za-z]*m$")
-_TOKEN_SPLIT_RE = re.compile(r"""[\s"'(),;<>|&]+""")
-_ENV_ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=(.*)$")
-_OP_SPLIT_RE = re.compile(r"\|\||&&|\|&|[;&|\n()]")
-_PURE_OP_RE = re.compile(r"^[;&|\n()]+$")
-_PROC_DL_RE = re.compile(r"^\s*(?:curl|wget)\b")
+_SHORT_FLAG_RE, _COMMIT_M_FLAG_RE = re.compile(r"^-[A-Za-z]+$"), re.compile(r"^-[A-Za-z]*m$")
+_TOKEN_SPLIT_RE, _ENV_ASSIGN_RE = re.compile(r"""[\s"'(),;<>|&]+"""), re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=(.*)$")
+_OP_SPLIT_RE, _PURE_OP_RE, _PROC_DL_RE = re.compile(r"\|\||&&|\|&|[;&|\n()]"), re.compile(r"^[;&|\n()]+$"), re.compile(r"^\s*(?:curl|wget)\b")
 _MAX_DEPTH = 4
 
 
@@ -209,19 +204,21 @@ def _strip_prefix(tokens: Sequence[str]) -> list[str]:
     return list(tokens[idx:])
 
 
-def _git_subcmd(tokens: Sequence[str]) -> tuple[str | None, int]:
-    idx = 1
+def _next_pos(tokens: Sequence[str], val_flags: frozenset[str], idx: int = 1) -> tuple[str | None, int]:
     while idx < len(tokens):
+        if tokens[idx] == "--":
+            return (tokens[idx + 1], idx + 1) if idx + 1 < len(tokens) else (None, len(tokens))
         if not tokens[idx].startswith("-"):
             return (tokens[idx], idx)
-        idx += 2 if tokens[idx] in _GIT_VAL_FLAGS else 1
+        idx += 2 if tokens[idx] in val_flags else 1
     return (None, len(tokens))
 
 
 def _strip_commit_msgs(tokens: Sequence[str]) -> list[str]:
     core = _strip_prefix(tokens)
-    sub, sub_idx = _git_subcmd(core) if (core and os.path.basename(core[0]) == "git") else (None, 0)
-    if sub != "commit":
+    cmd = os.path.basename(core[0]) if core else ""
+    sub, sub_idx = _next_pos(core, _GIT_VAL_FLAGS) if cmd == "git" else (_next_pos(core, _JJ_VAL_FLAGS) if cmd == "jj" else (None, 0))
+    if not ((cmd == "git" and sub == "commit") or (cmd == "jj" and sub in {"commit", "describe", "desc"})):
         return list(tokens)
     kept, idx = [*tokens[: len(tokens) - len(core)], *core[: sub_idx + 1]], sub_idx + 1
     while idx < len(core):
@@ -269,18 +266,24 @@ def _extract_nested_script(core: Sequence[str]) -> str | None:
 def _check_cmd_policy(core: Sequence[str]) -> tuple[str, str] | None:
     cmd = os.path.basename(core[0])
     if cmd == "git":
-        sub, sub_idx = _git_subcmd(core)
+        sub, sub_idx = _next_pos(core, _GIT_VAL_FLAGS)
         if sub == "push":
             return ("FORBIDDEN_SHELL_CMD", "git push is blocked for autonomous workers")
         if sub == "reset" and "--hard" in core[sub_idx + 1 :]:
             return ("FORBIDDEN_SHELL_CMD", "git reset --hard is blocked for autonomous workers")
+    elif cmd == "jj":
+        sub, sub_idx = _next_pos(core, _JJ_VAL_FLAGS)
+        if sub in _JJ_BLOCKED_SINGLES:
+            return ("FORBIDDEN_SHELL_CMD", f"jj {sub} is blocked for autonomous workers")
+        sub2, _ = _next_pos(core, _JJ_VAL_FLAGS, sub_idx + 1) if sub else (None, len(core))
+        if sub and sub2 and (sub, sub2) in _JJ_BLOCKED_PAIRS:
+            return ("FORBIDDEN_SHELL_CMD", f"jj {sub} {sub2} is blocked for autonomous workers")
     elif cmd == "gh":
         pos = [t for i, t in enumerate(core[1:], 1) if not t.startswith("-") and core[i - 1] not in _GH_VAL_FLAGS]
         if len(pos) >= 2 and pos[0] == "pr" and pos[1] in {"create", "merge"}:
             return ("FORBIDDEN_SHELL_CMD", f"gh pr {pos[1]} is blocked for autonomous workers")
     elif cmd == "rm":
-        flags = [t for t in core[1:] if t.startswith("-") and t != "--"]
-        rec = any(t in {"-r", "-R", "--recursive"} or (not t.startswith("--") and ("r" in t[1:] or "R" in t[1:])) for t in flags)
+        rec = any(t in {"-r", "-R", "--recursive"} or (t.startswith("-") and not t.startswith("--") and ("r" in t[1:] or "R" in t[1:])) for t in core[1:] if t != "--")
         home = (os.environ.get("HOME") or os.path.expanduser("~")).rstrip("/")
         bad = {"/", "/*", "~", "~/*", "$HOME", "$HOME/*", "${HOME}", "${HOME}/*", home, f"{home}/*"}
         if rec and any((t.strip().rstrip("/") or "/") in bad or (expand_home(t).rstrip("/") or "/") in bad for t in core[1:] if not t.startswith("-")):

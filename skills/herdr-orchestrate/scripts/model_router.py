@@ -71,6 +71,9 @@ def load_routing_config(
         raise ModelRoutingConfigError("Invalid fallbackRoleTier or harnesses map", code="CONFIG_SCHEMA_ERROR")
     if not isinstance(data.get("flagProbes"), dict) or not isinstance(data.get("modelClassificationRules"), list):
         raise ModelRoutingConfigError("Invalid flagProbes or modelClassificationRules", code="CONFIG_SCHEMA_ERROR")
+    raw_fb = data.get("defaultFallbackKinds", [])
+    if not isinstance(raw_fb, list) or not all(isinstance(item, str) for item in raw_fb):
+        raise ModelRoutingConfigError("defaultFallbackKinds must be an array of strings", code="CONFIG_SCHEMA_ERROR")
     return data
 
 

@@ -1,6 +1,7 @@
 {
   "schemaVersion": "2.0",
   "defaultKind": "agy",
+  "defaultFallbackKinds": [],
   "probeTimeoutSeconds": 4.0,
   "cacheTtlSeconds": 3600,
   "helpProbeArgs": ["--help"],

@@ -5,10 +5,18 @@ from __future__ import annotations
 import json
 import os
 import re
-import subprocess
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
+
+from vcs_adapter import (
+    VcsAdapter,
+    create_vcs_adapter,
+    validate_vcs_ref,
+)
+from vcs_adapter import (
+    normalize_rel_path as _normalize_rel_path,
+)
 
 DEFAULT_IMMUTABLE_GLOBS: tuple[str, ...] = (
     "context/architecture/guardrails-and-nfr.md",
@@ -23,7 +31,6 @@ SKIP_TOKENS: tuple[str, ...] = (
     "@unittest.skip", "@pytest.mark.skip", "pytest.skip(", "#[ignore]",
 )
 
-_IGNORED_DIRTY_GLOBS: tuple[str, ...] = (".orchestrator", ".orchestrator/**", ".evidence", ".evidence/**")
 _TEST_CODE_EXTS: frozenset[str] = frozenset({".py", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".go", ".rs"})
 _SOURCE_CODE_EXTS: frozenset[str] = _TEST_CODE_EXTS | frozenset({".sh"})
 _TEST_DIR_SEGMENTS: frozenset[str] = frozenset({"tests", "__tests__", "test", "e2e"})
@@ -50,13 +57,6 @@ _LINT_SUPPRESSION_RE = re.compile(
 _TEST_DECL_RE = re.compile(
     r"^\s*(?:(?:async\s+)?def\s+test_|func\s+Test[A-Z_]|(?:it|test)\s*\()"
 )
-
-
-def _normalize_rel_path(raw: str) -> str:
-    norm = re.sub(r"/+", "/", raw.strip().replace("\\", "/"))
-    while norm.startswith("./"):
-        norm = norm[2:]
-    return norm.lstrip("/")
 
 
 def _glob_to_regex(pattern: str) -> re.Pattern[str]:
@@ -118,28 +118,16 @@ def _read_json_optional(path: Path) -> dict[str, Any]:
     return data
 
 
-def _run_git(worktree: Path, args: Sequence[str]) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        ["git", "-C", str(worktree), "-c", "core.quotepath=false", *args],
-        capture_output=True, text=True, check=False,
-    )
-
-
-def _collect_diff_entries(worktree: Path, base: str, files: Sequence[str]) -> list[tuple[str, str, str]]:
-    if not files:
-        return []
-    diff = _run_git(worktree, ["diff", "--no-renames", "-U0", f"{base}...HEAD", "--", *files])
-    if diff.returncode != 0:
-        return []
+def _parse_unified_diff(diff_text: str) -> list[tuple[str, str, str]]:
     entries: list[tuple[str, str, str]] = []
     del_file, add_file, in_hunk = "", "", False
-    for line in diff.stdout.splitlines():
+    for line in diff_text.splitlines():
         if line.startswith("diff --git "):
             del_file, add_file, in_hunk = "", "", False
         elif not in_hunk and line.startswith("--- a/"):
-            del_file = line[6:]
+            del_file = _normalize_rel_path(line[6:])
         elif not in_hunk and line.startswith("+++ b/"):
-            add_file = line[6:]
+            add_file = _normalize_rel_path(line[6:])
         elif line.startswith("@@ "):
             in_hunk = True
         elif in_hunk and line.startswith("+"):
@@ -149,18 +137,8 @@ def _collect_diff_entries(worktree: Path, base: str, files: Sequence[str]) -> li
     return entries
 
 
-def _collect_dirty_files(worktree: Path) -> list[str]:
-    st = _run_git(worktree, ["status", "--porcelain", "--untracked-files=all"])
-    if st.returncode != 0:
-        return []
-    dirty: list[str] = []
-    for line in st.stdout.splitlines():
-        if len(line) < 4:
-            continue
-        rel = _normalize_rel_path(line[3:].split(" -> ")[-1].strip().strip('"'))
-        if rel and not matches_any_glob(rel, _IGNORED_DIRTY_GLOBS):
-            dirty.append(rel)
-    return dirty
+def _collect_diff_entries(adapter: VcsAdapter, worktree: Path, base: str, files: Sequence[str]) -> list[tuple[str, str, str]]:
+    return _parse_unified_diff(adapter.unified_diff(worktree, base, files)) if files else []
 
 
 def _find_symlink_violations(
@@ -227,10 +205,12 @@ def _find_test_deletion_violations(entries: Sequence[tuple[str, str, str]]) -> l
     }]
 
 
-def _find_lint_suppression_violations(worktree: Path, base: str, changed_files: Sequence[str]) -> list[dict[str, str]]:
+def _find_lint_suppression_violations(
+    adapter: VcsAdapter, worktree: Path, base: str, changed_files: Sequence[str],
+) -> list[dict[str, str]]:
     source_files = [f for f in changed_files if is_non_test_code_file(f)]
     violations: list[dict[str, str]] = []
-    for file_path, kind, line in _collect_diff_entries(worktree, base, source_files):
+    for file_path, kind, line in _collect_diff_entries(adapter, worktree, base, source_files):
         if kind != "+":
             continue
         match = _LINT_SUPPRESSION_RE.search(_STRING_ONLY_RE.sub("", line))
@@ -267,27 +247,24 @@ def _check_path_guards(
 def verify_branch(
     *, base: str, worktree: Path, plan_path: Path | None = None,
     unit_id: str | None = None, allow_immutable: bool = False,
+    vcs_mode: str = "auto", vcs_adapter: VcsAdapter | None = None,
 ) -> dict[str, Any]:
     """Verify rebase freshness, dirty worktree, plan/unit scope, symlinks, and anti-reward-hacking rules."""
-    if not isinstance(base, str) or not base.strip() or base.strip().startswith("-"):
-        raise ValueError(f"Invalid base ref: {base!r}")
-    base = base.strip()
+    base = validate_vcs_ref(base, label="base ref")
     violations: list[dict[str, str]] = []
     plan_missing = plan_path is not None and not plan_path.is_file()
     if plan_missing:
         violations.append({"code": "PLAN_NOT_FOUND", "file": str(plan_path), "message": f"Plan file not found: {plan_path}"})
     plan = {} if (plan_path is None or plan_missing) else _read_json_optional(plan_path)
+    effective_mode = vcs_mode if vcs_mode != "auto" else str(plan.get("vcsMode") or "auto")
+    adapter = vcs_adapter if vcs_adapter is not None else create_vcs_adapter(worktree, effective_mode)
 
-    if _run_git(worktree, ["merge-base", "--is-ancestor", base, "HEAD"]).returncode != 0:
-        violations.append({"code": "REBASE_REQUIRED", "file": "", "message": f"Branch HEAD in {worktree} is not rebased onto latest '{base}'"})
+    if not adapter.is_rebased(worktree, base):
+        violations.append({"code": "REBASE_REQUIRED", "file": "", "message": f"Workspace in {worktree} is not rebased onto latest '{base}'"})
 
-    diff_names = _run_git(worktree, ["diff", "--no-renames", "--name-only", f"{base}...HEAD"])
-    if diff_names.returncode != 0:
-        raise ValueError(f"git diff failed: {diff_names.stderr.strip()}")
-    changed = [_normalize_rel_path(line) for line in diff_names.stdout.splitlines() if line.strip()]
-
-    dirty = _collect_dirty_files(worktree)
-    violations.extend({"code": "DIRTY_WORKTREE", "file": f, "message": f"Uncommitted/untracked file '{f}' in worktree"} for f in dirty)
+    changed = adapter.changed_files(worktree, base)
+    dirty = adapter.dirty_files(worktree, base)
+    violations.extend({"code": "DIRTY_WORKTREE", "file": f, "message": f"Uncommitted/untracked file or conflict '{f}' in worktree"} for f in dirty)
 
     unit: Mapping[str, Any] | None = None
     if not plan_missing and unit_id:
@@ -308,13 +285,13 @@ def verify_branch(
     check_skips = not bool(plan.get("allowTestSkips", False))
     check_deletions = not bool(plan.get("allowTestDeletions", False))
     if check_skips or check_deletions:
-        test_entries = _collect_diff_entries(worktree, base, [f for f in changed if is_code_test_file(f)])
+        test_entries = _collect_diff_entries(adapter, worktree, base, [f for f in changed if is_code_test_file(f)])
         if check_skips:
             violations.extend(_find_test_skip_violations(test_entries))
         if check_deletions:
             violations.extend(_find_test_deletion_violations(test_entries))
 
     if not bool(plan.get("allowLintSuppressions", False)):
-        violations.extend(_find_lint_suppression_violations(worktree, base, changed))
+        violations.extend(_find_lint_suppression_violations(adapter, worktree, base, changed))
 
-    return {"ok": len(violations) == 0, "changedFiles": changed, "violations": violations}
+    return {"ok": len(violations) == 0, "vcsMode": adapter.mode, "changedFiles": changed, "violations": violations}
