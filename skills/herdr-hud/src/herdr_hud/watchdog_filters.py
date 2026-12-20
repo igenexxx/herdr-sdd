@@ -2,7 +2,14 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
+import subprocess
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any
+
+TERMINAL_UNIT_STATUSES = frozenset({"merged", "done", "skipped", "failed"})
 
 _MIN_QUOTA_COOLDOWN_SEC = 30
 _RETRY_IN_RE = re.compile(
@@ -135,3 +142,31 @@ def _parse_quota_cooldown_sec(text: str, *, default_sec: int, max_sec: int) -> i
             total = int(h or 0) * 3600 + int(mins or 0) * 60 + int(s or 0)
             return max(_MIN_QUOTA_COOLDOWN_SEC, min(total, max_sec))
     return default_sec
+
+
+def default_git_fingerprint(worktree: str) -> str:
+    """Compute a compact SHA-1 fingerprint of HEAD + porcelain status for a worktree."""
+    if not worktree or not Path(worktree).is_dir():
+        return ""
+    try:
+        head = subprocess.run(["git", "-C", worktree, "rev-parse", "HEAD"], capture_output=True, text=True, timeout=0.5, check=False)
+        stat = subprocess.run(["git", "-C", worktree, "status", "--porcelain"], capture_output=True, text=True, timeout=0.5, check=False)
+    except (subprocess.TimeoutExpired, OSError):
+        return ""
+    return hashlib.sha1(f"{head.stdout.strip()}\n{stat.stdout}".encode("utf-8", errors="ignore")).hexdigest()[:12]
+
+
+def _pane_revision(snapshot: Mapping[str, Any], pane_id: str) -> int:
+    for pane in snapshot.get("panes", []):
+        if isinstance(pane, Mapping) and str(pane.get("pane_id", "")) == pane_id:
+            return int(pane.get("revision", 0))
+    return 0
+
+
+def _all_units_terminal(orch_state: Mapping[str, Any]) -> bool:
+    if str(orch_state.get("status", "")).lower() == "completed":
+        return True
+    units = orch_state.get("units")
+    if not isinstance(units, list) or not units:
+        return False
+    return all(isinstance(u, Mapping) and str(u.get("status", "")) in TERMINAL_UNIT_STATUSES for u in units)

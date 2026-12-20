@@ -96,13 +96,8 @@ class HudRunner:
         self._session_dir = session_dir
         self._interval = interval_sec if interval_sec is not None else cfg.hud.refresh_interval_sec
         self._out = out or sys.stdout
-        self._clock = clock
-        self._size_fn = size_fn or self._terminal_size
-        self._events = event_stream
-        self._hud_pane_id = ""
-        self._tracker = StatusClockTracker()
-        self._stop = False
-        self._dirty = True
+        self._clock, self._size_fn, self._events = clock, size_fn or self._terminal_size, event_stream
+        self._hud_pane_id, self._tracker, self._stop, self._dirty = "", StatusClockTracker(), False, True
         self._last_sidebar_sync = 0.0
         self._last_utility_poll = 0.0
         self._active_utility_ids: frozenset[str] = frozenset()
@@ -218,6 +213,8 @@ class HudRunner:
             ui={"view": self._view, "hide_done": self._hide_done, "scroll": self._scroll},
             now=now, tick=tick, cols=cols, canvas_rows=effective_rows,
         )
+        if finops := read_json_file(self._session_dir / self._cfg.finops.finops_filename):
+            payload["finops"] = finops
         write_json_atomic(snapshot_path, payload)
 
         if workspace_id and (now - self._last_sidebar_sync) >= 30.0:

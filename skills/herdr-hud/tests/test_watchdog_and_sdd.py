@@ -734,6 +734,228 @@ class SddAndWatchdogTest(unittest.TestCase):
         rendered_req = strip_ansi(_render_gate_pills(unit_required))
         self.assertEqual(rendered_req, "SOC○ PLU○ HOO○ G2-○")
 
+    def test_sdd_dashboard_renders_finops_budget_failover_and_override_badges(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            sdir = root / "session"
+            sdir.mkdir()
+            change_dir = root / "context" / "changes" / "2026-12-20-finops"
+            change_dir.mkdir(parents=True)
+            (change_dir / "plan.json").write_text(
+                json.dumps({
+                    "changeSlug": "2026-12-20-finops",
+                    "tier": "M",
+                    "budgetUsd": 10.0,
+                    "units": [
+                        {"id": "u01", "title": "Collector", "role": "dev-back", "budgetUsd": 3.0},
+                        {"id": "u02", "title": "View", "role": "dev-back"},
+                    ],
+                }),
+                encoding="utf-8",
+            )
+            (sdir / "finops.json").write_text(
+                json.dumps({
+                    "total_usd": 12.5,
+                    "cache_hit_ratio": 0.72,
+                    "by_unit": {"u01": {"cost_usd": 2.0}, "u02": {"cost_usd": 10.5}},
+                }),
+                encoding="utf-8",
+            )
+            # Plan-level breach + failover badge; deduplicates duplicate ⚠ BUDGET
+            lines_breach = render_sdd_dashboard(
+                str(root),
+                {"watchdog": {"status": "budget_exceeded", "root_exceeded": True, "total_usd": 12.5, "budget_usd": 10.0}},
+                cols=160,
+                max_rows=5,
+                now=1000.0,
+                session_dir=sdir,
+            )
+            header_breach = strip_ansi(lines_breach[0])
+            self.assertIn("⚠ BUDGET $12.50/$10.00", header_breach)
+            self.assertEqual(header_breach.count("⚠ BUDGET"), 1)
+
+            # Runtime budget_override_usd clears ⚠ BUDGET and renders normal FinOps + ↻ FAILOVER badge
+            lines_over = render_sdd_dashboard(
+                str(root),
+                {
+                    "budget_override_usd": 25.0,
+                    "watchdog": {"status": "quota_failover", "failed_kind": "agy", "fallback_kind": "copilot"},
+                },
+                cols=160,
+                max_rows=5,
+                now=1000.0,
+                session_dir=sdir,
+            )
+            header_over = strip_ansi(lines_over[0])
+            self.assertIn("$12.50/$25.00", header_over)
+            self.assertIn("72% cache", header_over)
+            self.assertIn("↻ FAILOVER agy→copilot", header_over)
+            self.assertNotIn("⚠ BUDGET", header_over)
+
+            # Unit-only breach renders ⚠ BUDGET <uid> $X.XX/$Y.YY
+            (sdir / "finops.json").write_text(
+                json.dumps({"total_usd": 4.0, "cache_hit_ratio": 0.5, "by_unit": {"u01": {"cost_usd": 3.5}}}),
+                encoding="utf-8",
+            )
+            lines_unit = render_sdd_dashboard(str(root), {}, cols=160, max_rows=5, now=1000.0, session_dir=sdir)
+            self.assertIn("⚠ BUDGET u01 $3.50/$3.00", strip_ansi(lines_unit[0]))
+
+    def test_watchdog_budget_breaker_preempts_cooldown_wakes_once_and_unpauses_on_override(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            change_dir = root / "context" / "changes" / "2026-12-20-cap"
+            change_dir.mkdir(parents=True)
+            (change_dir / "plan.json").write_text(
+                json.dumps({
+                    "changeSlug": "2026-12-20-cap",
+                    "budgetUsd": 5.0,
+                    "units": [{"id": "u01", "title": "Work", "budgetUsd": 2.0}],
+                }),
+                encoding="utf-8",
+            )
+            session_dir = self._setup_watchdog_env(root, [{"id": "u01", "status": "running", "paneId": "w9:p2"}])
+            # Pre-existing active quota_cooldown must be preempted by budget_exceeded
+            (session_dir / "state.json").write_text(
+                json.dumps({"watchdog": {"status": "quota_cooldown", "resume_at": 99999.0}}),
+                encoding="utf-8",
+            )
+            (session_dir / "finops.json").write_text(
+                json.dumps({"total_usd": 6.25, "by_unit": {"u01": {"cost_usd": 6.25}}}),
+                encoding="utf-8",
+            )
+            fake = FakeWatchHerdr()
+            now = [9000.0]
+            dog = self._make_watchdog(fake, session_dir, now)
+
+            # First breach: preempts cooldown, wakes idle Lead once, persists budget_exceeded
+            res1 = dog.step()
+            self.assertEqual(res1, {"done": False, "action": "budget_exceeded"})
+            self.assertEqual(len(fake.prompts), 1)
+            self.assertIn("budget exceeded", fake.prompts[0][1].lower())
+            saved = json.loads((session_dir / "state.json").read_text(encoding="utf-8"))
+            self.assertEqual(saved["watchdog"]["status"], "budget_exceeded")
+            self.assertTrue(saved["watchdog"]["alerted"])
+
+            # Subsequent ticks stay paused without repeating prompts
+            now[0] += 500.0
+            res2 = dog.step()
+            self.assertEqual(res2, {"done": False, "action": "budget_exceeded"})
+            self.assertEqual(len(fake.prompts), 1)
+
+            # Human raises budget_override_usd + unit override -> watchdog unpauses cleanly
+            saved["budget_override_usd"] = 20.0
+            saved["unit_budget_overrides"] = {"u01": 10.0}
+            (session_dir / "state.json").write_text(json.dumps(saved), encoding="utf-8")
+            now[0] += 50.0
+            res3 = dog.step()
+            self.assertEqual(res3, {"done": False, "action": "watching"})
+
+    def test_watchdog_worker_429_failover_retries_busy_lead_and_keeps_lead_on_cooldown(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            change_dir = root / "context" / "changes" / "2026-12-20-fo"
+            change_dir.mkdir(parents=True)
+            (change_dir / "plan.json").write_text(
+                json.dumps({
+                    "changeSlug": "2026-12-20-fo",
+                    "defaultKind": "agy",
+                    "fallbackKinds": ["copilot", "claude"],
+                    "units": [{"id": "u01", "title": "Back", "kind": "agy"}],
+                }),
+                encoding="utf-8",
+            )
+            session_dir = self._setup_watchdog_env(
+                root,
+                [{"id": "u01", "status": "running", "paneId": "w9:p2", "kind": "agy"}],
+            )
+            fake = FakeWatchHerdr()
+            fake.lead_status = "working"
+            fake.pane_tails["w9:p2"] = "Error: HTTP 429 Too Many Requests - rate limit reached"
+            now = [10000.0]
+            dog = self._make_watchdog(fake, session_dir, now)
+
+            # Tick 1: Lead is busy -> persists quota_failover with woke=False
+            r1 = dog.step()
+            self.assertEqual(r1, {"done": False, "action": "quota_failover"})
+            self.assertEqual(len(fake.prompts), 0)
+            wd1 = json.loads((session_dir / "state.json").read_text(encoding="utf-8"))["watchdog"]
+            self.assertEqual(wd1["status"], "quota_failover")
+            self.assertEqual(wd1["target"], "w9:p2")
+            self.assertEqual(wd1["failed_kind"], "agy")
+            self.assertEqual(wd1["fallback_kind"], "copilot")
+            self.assertFalse(wd1["woke"])
+
+            # Tick 2: Lead still busy -> awaits Lead inside _handle_active_cooldown
+            now[0] += 30.0
+            self.assertEqual(dog.step(), {"done": False, "action": "failover_await_lead"})
+            self.assertEqual(len(fake.prompts), 0)
+
+            # Tick 3: Lead becomes idle -> wakes Lead with failover instruction & marks woke=True
+            fake.lead_status = "idle"
+            now[0] += 30.0
+            self.assertEqual(dog.step(), {"done": False, "action": "quota_failover"})
+            self.assertEqual(len(fake.prompts), 1)
+            self.assertIn("--blocked-kind agy", fake.prompts[0][1])
+            self.assertIn("copilot", fake.prompts[0][1])
+            wd3 = json.loads((session_dir / "state.json").read_text(encoding="utf-8"))["watchdog"]
+            self.assertTrue(wd3["woke"])
+
+            # Tick 4: Already woken -> returns to normal watching without double-waking
+            now[0] += 30.0
+            self.assertEqual(dog.step()["action"], "watching")
+            self.assertEqual(len(fake.prompts), 1)
+
+            # Skips blockedKinds (picks claude when copilot is blocked), then falls back to quota_cooldown when exhausted
+            (root / ".orchestrator" / "state.json").write_text(
+                json.dumps({
+                    "blockedKinds": ["copilot"],
+                    "units": [{"id": "u02", "status": "running", "paneId": "w9:p2", "kind": "agy"}],
+                }),
+                encoding="utf-8",
+            )
+            fake.pane_tails["w9:p2"] = "Error: resource_exhausted retry in 60s"
+            now[0] += self.cfg.watchdog.wake_cooldown_sec + 5
+            self.assertEqual(dog.step(), {"done": False, "action": "quota_failover"})
+            wd_second = json.loads((session_dir / "state.json").read_text(encoding="utf-8"))["watchdog"]
+            self.assertEqual(wd_second["fallback_kind"], "claude")
+            self.assertTrue(wd_second["woke"])
+
+            (root / ".orchestrator" / "state.json").write_text(
+                json.dumps({
+                    "blockedKinds": ["copilot", "claude"],
+                    "units": [{"id": "u03", "status": "running", "paneId": "w9:p2", "kind": "agy"}],
+                }),
+                encoding="utf-8",
+            )
+            fake.pane_tails["w9:p2"] = "Error: status: 429 retry in 90s"
+            now[0] += 30.0
+            self.assertEqual(dog.step()["action"], "quota_cooldown")
+
+        # Lead pane itself hitting 429 MUST stay on quota_cooldown even when fallbackKinds exist
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            change_dir = root / "context" / "changes" / "2026-12-20-lead429"
+            change_dir.mkdir(parents=True)
+            (change_dir / "plan.json").write_text(
+                json.dumps({
+                    "changeSlug": "2026-12-20-lead429",
+                    "fallbackKinds": ["copilot"],
+                    "units": [{"id": "u01", "title": "Work"}],
+                }),
+                encoding="utf-8",
+            )
+            session_dir = self._setup_watchdog_env(root, [{"id": "u01", "status": "pending"}])
+            fake = FakeWatchHerdr()
+            fake.lead_status = "idle"
+            fake.pane_tails["w9:p1"] = "Error: HTTP 429 Too Many Requests"
+            now = [11000.0]
+            dog = self._make_watchdog(fake, session_dir, now)
+            res = dog.step()
+            self.assertEqual(res["action"], "quota_cooldown")
+            wd = json.loads((session_dir / "state.json").read_text(encoding="utf-8"))["watchdog"]
+            self.assertEqual(wd["status"], "quota_cooldown")
+            self.assertEqual(wd["target"], "w9:p1")
+
 
 if __name__ == "__main__":
     unittest.main()

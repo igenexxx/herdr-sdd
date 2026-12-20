@@ -65,5 +65,50 @@
     "max_utility_panes": 4,
     "lead_bg_poll_interval_sec": 5.0,
     "lead_bg_tail_lines": 15
+  },
+  "finops": {
+    "bind_host": "127.0.0.1",
+    "max_payload_bytes": 2097152,
+    "finops_filename": "finops.json",
+    "trace_filename": "otel-traces.jsonl",
+    "max_trace_bytes": 10485760,
+    "pricing_per_mtok": {
+      "opus": {
+        "input": 15.0,
+        "output": 75.0,
+        "cache_read": 1.5,
+        "cache_creation": 18.75
+      },
+      "sonnet": {
+        "input": 3.0,
+        "output": 15.0,
+        "cache_read": 0.3,
+        "cache_creation": 3.75
+      },
+      "haiku": {
+        "input": 0.8,
+        "output": 4.0,
+        "cache_read": 0.08,
+        "cache_creation": 1.0
+      },
+      "gpt-5": {
+        "input": 2.5,
+        "output": 10.0,
+        "cache_read": 0.25,
+        "cache_creation": 2.5
+      },
+      "gemini": {
+        "input": 1.25,
+        "output": 5.0,
+        "cache_read": 0.125,
+        "cache_creation": 1.25
+      },
+      "default": {
+        "input": 3.0,
+        "output": 15.0,
+        "cache_read": 0.3,
+        "cache_creation": 3.75
+      }
+    }
   }
 }

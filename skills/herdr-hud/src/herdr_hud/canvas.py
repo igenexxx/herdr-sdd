@@ -263,6 +263,7 @@ def render_fallback_canvas(ctx: CanvasContext) -> list[str]:
                 ctx.project_dir, ctx.state, ctx.cols, max(1, body_budget - len(lines)),
                 plan_path=ctx.plan_path, live_pane_ids=ctx.live_pane_ids,
                 live_tab_ids=ctx.live_tab_ids, state_max_age_sec=ctx.sdd_state_max_age_sec,
+                session_dir=ctx.session_dir,
             ))
         if view == 1:
             if not lines:

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import os
 import signal
 import subprocess
@@ -12,20 +11,25 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from . import finops_view
 from .config import AppConfig
 from .event_stream import HerdrEventStream
 from .herdr_client import HerdrCommandError, HerdrPort
 from .herdr_insights import parse_pane_detection
 from .pulse import related_workspace_ids
+from .sdd import _resolve_plan
 from .socket_client import AdaptiveHerdrClient, SocketHerdrClient
 from .state import read_json_file, write_json_atomic
 from .watchdog_filters import (
+    TERMINAL_UNIT_STATUSES,
+    _all_units_terminal,
     _match_quota_hit,
+    _pane_revision,
     _parse_quota_cooldown_sec,
     _tail_from_hit,
+    default_git_fingerprint,
 )
 
-TERMINAL_UNIT_STATUSES = frozenset({"merged", "done", "skipped", "failed"})
 WAKEABLE_LEAD_STATUSES = frozenset({"idle", "done"})
 _DETECTION_ERRORS = (
     HerdrCommandError, OSError, RuntimeError, subprocess.SubprocessError,
@@ -39,18 +43,6 @@ class UnitProgress:
     git_fp: str
     last_activity_at: float
     last_git_change_at: float
-
-
-def default_git_fingerprint(worktree: str) -> str:
-    """Compute a compact SHA-1 fingerprint of HEAD + porcelain status for a worktree."""
-    if not worktree or not Path(worktree).is_dir():
-        return ""
-    try:
-        head = subprocess.run(["git", "-C", worktree, "rev-parse", "HEAD"], capture_output=True, text=True, timeout=0.5, check=False)
-        stat = subprocess.run(["git", "-C", worktree, "status", "--porcelain"], capture_output=True, text=True, timeout=0.5, check=False)
-    except (subprocess.TimeoutExpired, OSError):
-        return ""
-    return hashlib.sha1(f"{head.stdout.strip()}\n{stat.stdout}".encode("utf-8", errors="ignore")).hexdigest()[:12]
 
 
 def lead_is_wakeable(snapshot: Mapping[str, Any], lead_pane_id: str, herdr: HerdrPort | None = None) -> bool:
@@ -77,22 +69,6 @@ def lead_is_wakeable(snapshot: Mapping[str, Any], lead_pane_id: str, herdr: Herd
     return int(det.get("bg_shells", 0)) == 0 and int(det.get("subagent_count", 0)) == 0
 
 
-def _pane_revision(snapshot: Mapping[str, Any], pane_id: str) -> int:
-    for pane in snapshot.get("panes", []):
-        if isinstance(pane, Mapping) and str(pane.get("pane_id", "")) == pane_id:
-            return int(pane.get("revision", 0))
-    return 0
-
-
-def _all_units_terminal(orch_state: Mapping[str, Any]) -> bool:
-    if str(orch_state.get("status", "")).lower() == "completed":
-        return True
-    units = orch_state.get("units")
-    if not isinstance(units, list) or not units:
-        return False
-    return all(isinstance(u, Mapping) and str(u.get("status", "")) in TERMINAL_UNIT_STATUSES for u in units)
-
-
 class MarathonWatchdog:
     """Supervises long-running Herdr SDLC orchestrations at 0 LLM tokens."""
 
@@ -103,19 +79,12 @@ class MarathonWatchdog:
         git_fingerprint_fn: Callable[[str], str] = default_git_fingerprint,
         event_stream: HerdrEventStream | None = None,
     ) -> None:
-        self._cfg = cfg
-        self._herdr = herdr
-        self._session_dir = session_dir
+        self._cfg, self._herdr, self._session_dir = cfg, herdr, session_dir
         self._interval = interval_sec if interval_sec is not None else cfg.watchdog.poll_interval_sec
-        self._clock = clock
-        self._sleep = sleep_fn
-        self._git_fp = git_fingerprint_fn
-        self._events = event_stream
-        self._hud_pane_id = ""
-        self._stop = False
+        self._clock, self._sleep, self._git_fp, self._events = clock, sleep_fn, git_fingerprint_fn, event_stream
+        self._hud_pane_id, self._stop, self._last_wake_at = "", False, 0.0
         self._unit_progress: dict[str, UnitProgress] = {}
         self._seen_quota_sigs: set[str] = set()
-        self._last_wake_at = 0.0
         self._lead_idle_since: float | None = None
 
     def _save_watchdog_state(self, hud_state: dict[str, Any], payload: Mapping[str, Any]) -> None:
@@ -192,13 +161,35 @@ class MarathonWatchdog:
                 return uid, pane_id
         return "", ""
 
+    def _handle_budget_breach(
+        self, hud_state: dict[str, Any], snapshot: Mapping[str, Any], lead_pane_id: str,
+        plan: Mapping[str, Any], now: float,
+    ) -> dict[str, Any] | None:
+        ev = finops_view.evaluate_budget(
+            finops_view.load_finops(self._session_dir, self._cfg.finops.finops_filename), plan, hud_state,
+        )
+        if not ev["budget_exceeded"]:
+            return None
+        prev = hud_state.get("watchdog") if isinstance(hud_state.get("watchdog"), Mapping) else {}
+        if prev.get("status") != "budget_exceeded":
+            woke = self._maybe_wake_lead(snapshot, lead_pane_id, finops_view.build_budget_prompt(ev), now)
+            self._save_watchdog_state(hud_state, finops_view.build_budget_watchdog_payload(ev, woke, now))
+        return {"done": False, "action": "budget_exceeded"}
+
     def _handle_active_cooldown(
         self, hud_state: dict[str, Any], snapshot: Mapping[str, Any], lead_pane_id: str, now: float,
     ) -> dict[str, Any] | None:
         wd = hud_state.get("watchdog") if isinstance(hud_state.get("watchdog"), Mapping) else {}
-        if wd.get("status") == "billing_blocked":
+        status = wd.get("status")
+        if status == "billing_blocked":
             return {"done": False, "action": "billing_blocked"}
-        if wd.get("status") != "quota_cooldown":
+        if status == "quota_failover" and not wd.get("woke"):
+            msg = finops_view.build_failover_prompt(str(wd.get("target", "")), str(wd.get("failed_kind", "")), str(wd.get("fallback_kind", "")))
+            woke = self._maybe_wake_lead(snapshot, lead_pane_id, msg, now)
+            if woke:
+                self._save_watchdog_state(hud_state, {**dict(wd), "woke": True, "updated_at": now})
+            return {"done": False, "action": "quota_failover" if woke else "failover_await_lead"}
+        if status != "quota_cooldown":
             return None
         if now < float(wd.get("resume_at", 0.0)):
             return {"done": False, "action": "cooldown_wait"}
@@ -260,8 +251,11 @@ class MarathonWatchdog:
             self._save_watchdog_state(hud_state, {"status": "error", "error": str(exc)[:120], "updated_at": now})
             return {"done": False, "action": "snapshot_error"}
 
-        cooldown_res = self._handle_active_cooldown(hud_state, snapshot, lead_pane_id, now)
-        if cooldown_res is not None:
+        plan = _resolve_plan(Path(project_dir), str(session.get("plan_path", "")), orch_state, is_stale=False)
+        if (budget_res := self._handle_budget_breach(hud_state, snapshot, lead_pane_id, plan, now)) is not None:
+            return budget_res
+
+        if (cooldown_res := self._handle_active_cooldown(hud_state, snapshot, lead_pane_id, now)) is not None:
             return cooldown_res
 
         units = [u for u in orch_state.get("units", []) if isinstance(u, Mapping)]
@@ -270,6 +264,14 @@ class MarathonWatchdog:
             self._save_watchdog_state(hud_state, {"status": "billing_blocked", "target": hit_pane, "reason": hit_line, "updated_at": now})
             return {"done": False, "action": "billing_blocked"}
         if hit_kind == "quota":
+            failed_k, fb_k = ("", "") if hit_pane == lead_pane_id else finops_view.select_failover_kind(hit_pane, units, plan, orch_state, snapshot)
+            if fb_k:
+                woke = self._maybe_wake_lead(snapshot, lead_pane_id, finops_view.build_failover_prompt(hit_pane, failed_k, fb_k), now)
+                self._save_watchdog_state(
+                    hud_state,
+                    {"status": "quota_failover", "target": hit_pane, "failed_kind": failed_k, "fallback_kind": fb_k, "woke": woke, "updated_at": now},
+                )
+                return {"done": False, "action": "quota_failover"}
             self._save_watchdog_state(
                 hud_state,
                 {"status": "quota_cooldown", "target": hit_pane, "reason": hit_line, "resume_at": now + cooldown_sec, "updated_at": now},

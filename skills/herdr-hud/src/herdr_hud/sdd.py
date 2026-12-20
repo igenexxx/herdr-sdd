@@ -10,8 +10,15 @@ from pathlib import Path
 from typing import Any
 
 from .ansi import style
+from .finops_view import (
+    _render_watchdog_badge,
+    render_header_status_badges,
+    resolve_finops_data,
+)
 from .pulse import format_duration
 from .state import read_json_file
+
+__all__ = ["_render_watchdog_badge", "discover_active_plan", "render_sdd_dashboard"]
 
 _ACTIVE_STATUSES: frozenset[str] = frozenset({"running", "briefed", "review"})
 
@@ -181,24 +188,6 @@ def _short_worktree_diff(worktree: str) -> str:
     return f"+{ins} -{dels}" if (ins or dels) else ""
 
 
-def _render_watchdog_badge(hud_state: Mapping[str, Any], now: float) -> str:
-    wd = hud_state.get("watchdog") if isinstance(hud_state.get("watchdog"), Mapping) else {}
-    status = str(wd.get("status", "")).strip()
-    if status == "quota_cooldown":
-        rem = max(0, int(float(wd.get("resume_at", now)) - now))
-        return style(f"⏸ QUOTA {format_duration(rem)}", fg="yellow", bold=True)
-    if status == "billing_blocked":
-        return style("⛔ BILLING", fg="red", bold=True)
-    if status == "stall_detected":
-        stalled = str(wd.get("stalled_unit", "?"))
-        return style(f"⚠ STALL {stalled}", fg="red", bold=True)
-    if status == "watching":
-        return style("🛡 Watchdog", fg="green")
-    if status == "completed":
-        return style("✓ Watchdog done", fg="gray")
-    return ""
-
-
 def _render_progress_blocks(units: list[dict[str, Any]]) -> str:
     glyph_for = {
         "merged": ("■", "green"),
@@ -272,14 +261,9 @@ def _format_unit_row(unit: Mapping[str, Any], diff_stat: str) -> str:
 
 
 def _build_header_line(
-    effective_state: Mapping[str, Any],
-    plan: Mapping[str, Any],
-    units: list[dict[str, Any]],
-    hud_state: Mapping[str, Any],
-    *,
-    ts: float,
-    is_stale: bool,
-    state_age_sec: int | None,
+    effective_state: Mapping[str, Any], plan: Mapping[str, Any], units: list[dict[str, Any]],
+    hud_state: Mapping[str, Any], *, ts: float, is_stale: bool, state_age_sec: int | None,
+    finops: Mapping[str, Any] | None = None,
 ) -> str:
     slug = str(effective_state.get("changeSlug") or plan.get("changeSlug") or "")
     tier = str(effective_state.get("tier") or plan.get("tier") or "")
@@ -296,7 +280,7 @@ def _build_header_line(
             _render_progress_blocks(units),
             style(f"Shift #{shift}", fg="gray") if shift else "",
             stale_badge,
-            _render_watchdog_badge(hud_state, ts),
+            *render_header_status_badges(finops, plan, hud_state, ts),
         )
         if p
     ]
@@ -304,16 +288,10 @@ def _build_header_line(
 
 
 def render_sdd_dashboard(
-    project_dir: str,
-    hud_state: Mapping[str, Any],
-    cols: int,
-    max_rows: int,
-    *,
-    now: float | None = None,
-    plan_path: str = "",
-    live_pane_ids: frozenset[str] | None = None,
-    live_tab_ids: frozenset[str] | None = None,
-    state_max_age_sec: int | None = None,
+    project_dir: str, hud_state: Mapping[str, Any], cols: int, max_rows: int, *,
+    now: float | None = None, plan_path: str = "", live_pane_ids: frozenset[str] | None = None,
+    live_tab_ids: frozenset[str] | None = None, state_max_age_sec: int | None = None,
+    session_dir: Path | str | None = None, finops: Mapping[str, Any] | None = None,
 ) -> list[str]:
     """Render compact SDD header + prioritized unit/gate/diff rows for Layer 2 HUD."""
     if not project_dir or max_rows <= 0:
@@ -332,8 +310,10 @@ def render_sdd_dashboard(
         _reconcile_unit(u, is_stale=is_stale, live_pane_ids=live_pane_ids, live_tab_ids=live_tab_ids)
         for u in raw_units
     ]
+    finops_data = resolve_finops_data(finops, hud_state, session_dir)
     header = _build_header_line(
-        effective_state, plan, units, hud_state, ts=ts, is_stale=is_stale, state_age_sec=state_age_sec
+        effective_state, plan, units, hud_state, ts=ts, is_stale=is_stale,
+        state_age_sec=state_age_sec, finops=finops_data,
     )
     ordered = sorted(units, key=lambda u: (_UNIT_PRIORITY.get(str(u.get("status", "pending")), 10), str(u.get("id", ""))))
     diff_budget = 3

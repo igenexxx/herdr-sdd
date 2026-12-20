@@ -5,7 +5,9 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import signal
 import sys
+import threading
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -14,6 +16,7 @@ from . import __version__
 from .config import AppConfig, HudConfigurationError, load_config
 from .herdr_client import HerdrCommandError
 from .lifecycle import HudEnvironmentError, HudLifecycleService, read_caller_context
+from .otlp_collector import OtlpCollectorServer
 from .runner import HudRunner
 from .sidebar import apply_sidebar_config
 from .socket_client import create_herdr_client
@@ -87,6 +90,14 @@ def _build_parser() -> argparse.ArgumentParser:
     p_watch.add_argument("--session-dir", default=None, help="Explicit session directory path.")
     p_watch.add_argument("--interval", type=float, default=None, help="Polling interval in seconds.")
     p_watch.add_argument("--once", action="store_true", help="Run a single watchdog evaluation tick and exit.")
+
+    p_otlp = sub.add_parser("otlp", help="Run loopback-only 127.0.0.1 OTLP/HTTP JSON FinOps collector.")
+    p_otlp.add_argument("--port", type=int, default=0, help="Loopback TCP port (default: 0 for ephemeral).")
+    p_otlp.add_argument("--session-dir", default=None, help="Explicit session directory path (skips HERDR_ENV check).")
+    p_otlp.add_argument("--plan", default=None, help="Optional path to SDD plan.json for default budgetUsd.")
+    p_otlp.add_argument("--budget-usd", type=float, default=None, help="Optional root FinOps USD budget cap.")
+    p_otlp.add_argument("--trace-file", default=None, help="Optional custom path for redacted JSONL trace output.")
+    p_otlp.add_argument("--no-traces", action="store_true", help="Disable JSONL trace file output.")
     return parser
 
 
@@ -174,6 +185,53 @@ def _cmd_watch(args: argparse.Namespace, cfg: AppConfig, _service: HudLifecycleS
     return dog.run_forever(once=args.once)
 
 
+def _cmd_otlp(args: argparse.Namespace, cfg: AppConfig) -> int:
+    if args.session_dir:
+        session_dir = Path(args.session_dir).expanduser().resolve()
+    else:
+        caller = read_caller_context()
+        session_dir = resolve_session_dir(
+            cfg.session,
+            workspace_id=caller.workspace_id,
+            lead_pane_id=caller.pane_id,
+        )
+    plan_path = Path(args.plan).expanduser().resolve() if args.plan else None
+    trace_file = Path(args.trace_file).expanduser().resolve() if args.trace_file else None
+    server = OtlpCollectorServer(
+        session_dir=session_dir,
+        cfg=cfg.finops,
+        port=args.port,
+        trace_file=trace_file,
+        enable_traces=not args.no_traces,
+        budget_usd=args.budget_usd,
+        plan_path=plan_path,
+    )
+    stop_event = threading.Event()
+
+    def _handle_stop(_signum: int, _frame: Any) -> None:
+        stop_event.set()
+
+    signal.signal(signal.SIGINT, _handle_stop)
+    signal.signal(signal.SIGTERM, _handle_stop)
+    server.start()
+    try:
+        startup = {
+            "ok": True,
+            "endpoint": server.endpoint,
+            "host": server.host,
+            "port": server.port,
+            "session_dir": str(session_dir),
+            "finops_file": str(server.accumulator.finops_path),
+            "trace_file": str(server.trace_path) if server.trace_path is not None else None,
+        }
+        print(json.dumps(startup, ensure_ascii=False, separators=(",", ":")), flush=True)
+        while not stop_event.wait(0.25):
+            pass
+    finally:
+        server.close()
+    return 0
+
+
 _HANDLERS: Mapping[str, Callable[[argparse.Namespace, AppConfig, HudLifecycleService], int]] = {
     "start": _cmd_start,
     "update": _cmd_update,
@@ -192,10 +250,12 @@ def main(argv: Sequence[str] | None = None, *, executable_path: Path | None = No
         if args.transport:
             os.environ["HERDR_HUD_TRANSPORT"] = args.transport
         cfg = load_config()
+        if args.command == "otlp":
+            return _cmd_otlp(args, cfg)
         herdr = create_herdr_client(cfg.herdr, transport=args.transport)
         exe = executable_path or Path(sys.argv[0]).resolve()
         service = HudLifecycleService(cfg=cfg, herdr=herdr, executable_path=exe)
         return _HANDLERS[args.command](args, cfg, service)
-    except (HudConfigurationError, HudEnvironmentError, HerdrCommandError, ValueError, json.JSONDecodeError) as exc:
+    except (HudConfigurationError, HudEnvironmentError, HerdrCommandError, ValueError, OSError, json.JSONDecodeError) as exc:
         _print_json({"ok": False, "error": str(exc)})
         return 1

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -83,6 +84,16 @@ class PulseConfig:
 
 
 @dataclass(frozen=True)
+class FinOpsConfig:
+    bind_host: str
+    max_payload_bytes: int
+    finops_filename: str
+    trace_filename: str
+    max_trace_bytes: int
+    pricing_per_mtok: Mapping[str, Mapping[str, float]]
+
+
+@dataclass(frozen=True)
 class AppConfig:
     hud: HudDisplayConfig
     herdr: HerdrClientConfig
@@ -91,6 +102,7 @@ class AppConfig:
     watchdog: WatchdogConfig
     sdd: SddConfig
     pulse: PulseConfig
+    finops: FinOpsConfig
 
 
 def default_config_path() -> Path:
@@ -109,7 +121,7 @@ def _require_float(section: Mapping[str, Any], key: str, *, lo: float, hi: float
     if not isinstance(value, (int, float)) or isinstance(value, bool):
         raise HudConfigurationError("CONFIG_INVALID_TYPE", f"Expected number for '{key}'")
     num = float(value)
-    if not (lo <= num <= hi):
+    if not math.isfinite(num) or not (lo <= num <= hi):
         raise HudConfigurationError("CONFIG_OUT_OF_RANGE", f"'{key}'={num} outside [{lo}, {hi}]")
     return num
 
@@ -135,6 +147,43 @@ def _require_str_tuple(section: Mapping[str, Any], key: str) -> tuple[str, ...]:
     if not isinstance(value, list) or not value or any(not isinstance(item, str) or not item.strip() for item in value):
         raise HudConfigurationError("CONFIG_INVALID_TYPE", f"Expected non-empty string[] for '{key}'")
     return tuple(item.strip() for item in value)
+
+
+def _require_filename(section: Mapping[str, Any], key: str) -> str:
+    name = _require_str(section, key)
+    if "/" in name or "\\" in name or ".." in name:
+        raise HudConfigurationError("CONFIG_INVALID_FILENAME", f"Unsafe filename for '{key}': {name!r}")
+    return name
+
+
+def _require_pricing_table(section: Mapping[str, Any], key: str) -> dict[str, dict[str, float]]:
+    raw_table = section.get(key)
+    if not isinstance(raw_table, Mapping) or "default" not in raw_table:
+        raise HudConfigurationError("CONFIG_INVALID_TYPE", f"Expected pricing map with 'default' for '{key}'")
+    table: dict[str, dict[str, float]] = {}
+    for model_key, rates in raw_table.items():
+        if not isinstance(model_key, str) or not model_key.strip() or not isinstance(rates, Mapping):
+            raise HudConfigurationError("CONFIG_INVALID_TYPE", f"Invalid pricing entry '{model_key}'")
+        table[model_key.strip().lower()] = {
+            rate_k: _require_float(rates, rate_k, lo=0.0, hi=10000.0)
+            for rate_k in ("input", "output", "cache_read", "cache_creation")
+        }
+    return table
+
+
+def _parse_finops_config(raw: Mapping[str, Any]) -> FinOpsConfig:
+    finops_raw = _require_section(raw, "finops")
+    bind_host = _require_str(finops_raw, "bind_host")
+    if bind_host != "127.0.0.1":
+        raise HudConfigurationError("CONFIG_INVALID_HOST", f"finops.bind_host must be '127.0.0.1', got {bind_host!r}")
+    return FinOpsConfig(
+        bind_host=bind_host,
+        max_payload_bytes=_require_int(finops_raw, "max_payload_bytes", lo=1024, hi=2_097_152),
+        finops_filename=_require_filename(finops_raw, "finops_filename"),
+        trace_filename=_require_filename(finops_raw, "trace_filename"),
+        max_trace_bytes=_require_int(finops_raw, "max_trace_bytes", lo=1024, hi=104_857_600),
+        pricing_per_mtok=_require_pricing_table(finops_raw, "pricing_per_mtok"),
+    )
 
 
 def load_config(
@@ -218,4 +267,5 @@ def load_config(
             lead_bg_poll_interval_sec=_require_float(pulse_raw, "lead_bg_poll_interval_sec", lo=1.0, hi=60.0),
             lead_bg_tail_lines=_require_int(pulse_raw, "lead_bg_tail_lines", lo=5, hi=100),
         ),
+        finops=_parse_finops_config(raw),
     )
