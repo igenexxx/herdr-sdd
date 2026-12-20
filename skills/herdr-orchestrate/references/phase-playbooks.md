@@ -120,7 +120,7 @@ In: <ownedPaths / modules / screens> | Out: <untouched areas & parallel unit own
 - Non-human questions: take the reversible default, log under "Open questions", continue; stop only for §7 human gates.
 
 ## Report
-Write `.orchestrator/report-<unit>-<role>.md` in `<dir>` with: verdict, changed/audited files, checks run + summaries, browser summary + `.orchestrator/screenshots/` paths (if applicable), commits, findings by severity, decisions, open questions, risks. Reply one line: `REPORT .orchestrator/report-<unit>-<role>.md`.
+Write `.orchestrator/report-<unit>-<role>.md` strictly inside `<dir>` (your own worktree, using a relative path — never write into the main checkout's `.orchestrator/reports/`) with: verdict, changed/audited files, checks run + summaries, browser summary + `.orchestrator/screenshots/` paths (if applicable), commits, findings by severity, decisions, open questions, risks. Reply one line: `REPORT .orchestrator/report-<unit>-<role>.md`.
 ```
 
 ## 7. Truthfulness Sweep, Circuit Breaker & Episodic Lead Shift Rotation

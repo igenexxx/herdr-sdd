@@ -142,7 +142,7 @@ Prompt stays 1 line; all scoped context lives in `.orchestrator/briefs/<unit>-<r
 2. Mandate, `PASS`/`FAIL`/`DONE` verdict format, `verifyCmds`, and Browser Gate scenarios (if applicable).
 3. Strict `In`/`Out` scope (`ownedPaths`), `readRoute` docs, decisions taken, and warm-session delta.
 4. Rules: `write` commits on `<branch>` only with user as sole author (no `Co-Authored-By`/agent names; never push/merge/touch `<base-branch>`); `readonly` never edits tracked files or commits; deploys require `DEPLOY <env>` -> `GO`; non-human questions take reversible default and log under Open Questions; stop only for §7 human gates.
-5. Deliverable: write `.orchestrator/report-<unit>-<role>.md` and reply `REPORT .orchestrator/report-<unit>-<role>.md`.
+5. Deliverable: write `.orchestrator/report-<unit>-<role>.md` (strictly relative inside the worker's own worktree, never the main checkout; `.orchestrator/reports/*.md` inside the worktree is also permitted) and reply `REPORT .orchestrator/report-<unit>-<role>.md`.
 
 ---
 

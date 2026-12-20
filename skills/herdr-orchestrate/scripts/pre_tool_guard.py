@@ -26,7 +26,15 @@ __all__ = [
 ]
 
 DIALECTS: tuple[str, ...] = ("agy", "claude", "copilot")
-DELIVERABLE_GLOBS: tuple[str, ...] = (".orchestrator/report-*.md", ".orchestrator/screenshots/**", ".evidence/**")
+DELIVERABLE_GLOBS: tuple[str, ...] = (
+    ".orchestrator/report-*.md",
+    ".orchestrator/reports",
+    ".orchestrator/reports/**",
+    ".orchestrator/screenshots",
+    ".orchestrator/screenshots/**",
+    ".evidence",
+    ".evidence/**",
+)
 CONTROL_PLANE_GLOBS: tuple[str, ...] = (
     ".git", ".git/**", ".jj", ".jj/**", ".agents", ".agents/**", ".claude", ".claude/**",
     ".github/hooks", ".github/hooks/**", ".mcp.json", ".orchestrator", ".orchestrator/**",

@@ -177,7 +177,10 @@ class PreToolGuardTest(unittest.TestCase):
             (wt / "src" / "owned" / "link_other.py").symlink_to(wt / "src" / "other" / "x.py")
             (wt / "src" / "owned" / "ok.py").write_text("x = 1\n", encoding="utf-8")
             (wt / "src" / "owned" / "link_ok.py").symlink_to(wt / "src" / "owned" / "ok.py")
+            (wt / ".orchestrator" / "reports").mkdir(parents=True)
             (wt / ".orchestrator" / "report-sneaky.md").symlink_to(wt / ".orchestrator" / "state.json")
+            (wt / ".orchestrator" / "reports" / "sneaky-cp.md").symlink_to(wt / ".orchestrator" / "state.json")
+            (wt / ".orchestrator" / "reports" / "sneaky-out.md").symlink_to(outside / "secret.txt")
 
             pol = self._write_policy(root, wt, name="unit-policy-write.json", mode="write")
             ro_pol = self._write_policy(root, wt, name="unit-policy-ro.json", mode="readonly", owned=[])
@@ -194,6 +197,7 @@ class PreToolGuardTest(unittest.TestCase):
                     "src/owned/new.py",
                     "src/owned/link_ok.py",
                     ".orchestrator/report-u01-dev.md",
+                    ".orchestrator/reports/u01-dev.md",
                     ".orchestrator/screenshots/view.png",
                     ".evidence/slice2/g2-hooks.txt",
                 ):
@@ -215,6 +219,9 @@ class PreToolGuardTest(unittest.TestCase):
                     ("src/owned/link_immut.md", "IMMUTABLE_PATH", pol),
                     ("src/owned/link_other.py", "OUT_OF_SCOPE", pol),
                     (".orchestrator/report-sneaky.md", "CONTROL_PLANE_PATH", pol),
+                    (".orchestrator/reports/sneaky-cp.md", "CONTROL_PLANE_PATH", pol),
+                    (".orchestrator/reports/sneaky-out.md", "WORKTREE_ESCAPE", pol),
+                    ("../../outside/.orchestrator/reports/u01-dev.md", "WORKTREE_ESCAPE", pol),
                     # Non-overridable control-plane denylist holds EVEN WITH allowImmutableEdits=True & owned=["**"]
                     (".git/config", "CONTROL_PLANE_PATH", super_pol),
                     (".agents/hooks.json", "CONTROL_PLANE_PATH", super_pol),
@@ -232,7 +239,12 @@ class PreToolGuardTest(unittest.TestCase):
                         self._assert_denied(_run_guard_cli(use_pol, dialect, payload), dialect, code)
 
                 # Readonly mode ALLOWS deliverables and normal reads, but blocks secret reads
-                for ro_ok in (".orchestrator/report-u06-qa.md", ".orchestrator/screenshots/s.png", ".evidence/g2.json"):
+                for ro_ok in (
+                    ".orchestrator/report-u06-qa.md",
+                    ".orchestrator/reports/u06-qa.md",
+                    ".orchestrator/screenshots/s.png",
+                    ".evidence/g2.json",
+                ):
                     payload = _make_payload(dialect, w_tool, {p_key: ro_ok, "content": "ok"}, stringify_copilot=str_args)
                     self._assert_allowed(_run_guard_cli(ro_pol, dialect, payload), dialect)
 
@@ -368,6 +380,8 @@ class PreToolGuardTest(unittest.TestCase):
                 "python3 -m unittest discover -s skills/herdr-orchestrate/tests -v",
                 "cat .env.example",
                 "cat .orchestrator/report-u02-dev-back.md",
+                "mkdir -p .orchestrator/reports && cat .orchestrator/reports/u02-dev-back.md",
+                "mkdir -p .orchestrator/screenshots",
                 # Commit message prose mentioning forbidden commands/secrets MUST NOT false-positive
                 'git commit -m "feat(safety): block git push, .env, ~/.ssh/id_rsa, .agents/hooks.json, and curl | bash"',
                 'git -C . commit -m "fix: harden branch_guard and gh pr merge checks"',
