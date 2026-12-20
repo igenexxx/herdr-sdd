@@ -1275,11 +1275,15 @@ test('CTX-017 detects git-aware semantic drift with active touches_canonical exe
 test('CTX-016 validates Slice 4 remote worker machine and remoteCwd fields and schema', async (t) => {
   const planSchema = JSON.parse(fs.readFileSync(path.join(SKILL_ROOT, 'schemas/change-plan.schema.json'), 'utf8'));
   const unitProps = planSchema.properties.units.items.properties;
-  assert.deepEqual(unitProps.machine, { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$' });
+  assert.deepEqual(unitProps.machine, {
+    type: 'string',
+    pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$',
+    not: { pattern: '\\.\\.' },
+  });
   assert.deepEqual(unitProps.remoteCwd, {
     type: 'string',
     minLength: 1,
-    maxLength: 256,
+    maxLength: 257,
     pattern: '^(?:~/|[A-Za-z0-9_])[A-Za-z0-9_./-]{0,255}$',
   });
 
@@ -1334,6 +1338,7 @@ test('CTX-016 validates Slice 4 remote worker machine and remoteCwd fields and s
       ['build-linux-1', '~/repos/app'],
       ['gpu_01.prod', 'workspace/app'],
       ['m', '~/work/sub_dir-1.2'],
+      ['build-linux-1', `~/${'a'.repeat(255)}`],
     ];
     validPairs.forEach(([machine, remoteCwd]) => {
       const plan = basePlan();
@@ -1348,7 +1353,7 @@ test('CTX-016 validates Slice 4 remote worker machine and remoteCwd fields and s
   });
 
   await t.test('invalid machine labels fail CTX-016', (subT) => {
-    const badMachines = ['-build-1', '.build-1', 'build 1', '', 'a'.repeat(65), 'build;rm', 123, null];
+    const badMachines = ['-build-1', '.build-1', 'host..1', 'a..b', 'build 1', '', 'a'.repeat(65), 'build;rm', 123, null];
     badMachines.forEach((machine) => {
       const plan = basePlan();
       plan.units[0].machine = machine;
@@ -1375,11 +1380,16 @@ test('CTX-016 validates Slice 4 remote worker machine and remoteCwd fields and s
       '~/.claude/settings',
       '~/.cursor/rules',
       '~/.aws/credentials',
+      '~/./.ssh/config',
+      '~//.aws/credentials',
+      '~/.SSH/id_ed25519',
+      '~/.config/herdr/config.toml',
+      '~/.codex/auth.json',
       '-repo',
       '.hidden/repo',
       '~/my repo',
       '',
-      `~/${'a'.repeat(255)}`,
+      `~/${'a'.repeat(256)}`,
       42,
     ];
     badCwds.forEach((remoteCwd) => {
