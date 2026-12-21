@@ -2,7 +2,7 @@
 id: "changes/2026-12-21-worker-lifecycle-and-oom-guard/spec"
 title: "Spec: Worker Lifecycle Control, Slot Pool & OOM Guard"
 kind: change
-status: active
+status: completed
 code_refs:
   - skills/herdr-orchestrate/scripts/orch-guard.py
   - skills/herdr-orchestrate/scripts/event_log.py
@@ -155,7 +155,7 @@ updated_at: "2026-12-21"
 - **Schema & Doctor (`u03`):** `skills/repo-context/schemas/change-plan.schema.json`, `validator-rules.json`, `scripts/lib/rules-plan.mjs`, `validate-context.test.mjs`, new `plugin/resource_audit.py`, minimal wiring in `plugin/doctor.py`, `tests/test_plugin_and_doctor.py`.
 
 ## 3. Security & Guardrail Impact
-Verify against [guardrails-and-nfr.md](../../architecture/guardrails-and-nfr.md):
+Verify against [guardrails-and-nfr.md](../../../architecture/guardrails-and-nfr.md):
 - **Secrets / PII Hygiene:** `resource_guard.py` runs strictly `ps -eo pid,ppid,rss,comm` (never `args`/`cmd`) so MCP command-line API keys/tokens can never leak into `state.json`, `snapshot.json`, alerts, or logs.
 - **Blast Radius Containment:** Watchdog reaper enforces all 6 predicates fail-closed — it never touches Lead, HUD, watchdog, OTLP, unmapped user panes, `working`/`blocked` agents, or `busy` slots, never issues `kill -9`, and never removes worktrees.
 - **Auditability:** `--skip-capacity-check` logs `CAPACITY_OVERRIDE` to `decisions.md` and `capacity.override` to `events.jsonl` under `flock`.

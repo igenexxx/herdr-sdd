@@ -15,6 +15,7 @@ code_refs:
   - mcp_server/__init__.py
   - mcp_server/herdr-sdd-mcp
   - plugin/doctor.py
+  - plugin/resource_audit.py
   - plugin/toml_subset.py
   - .claude-plugin/plugin.json
   - .claude-plugin/marketplace.json
@@ -27,8 +28,8 @@ code_refs:
   - tests/test_skill_frontmatter.py
   - tests/test_plugin_and_doctor.py
   - tests/test_mcp_server.py
-updated_at: "2026-12-20"
-verified_commit: "258d2a4"
+updated_at: "2026-12-21"
+verified_commit: "fff6eb3"
 ---
 
 # Repository Conventions, Testing & Packaging
@@ -69,7 +70,8 @@ herdr-sdd/
 - **Zero External Runtime Dependencies & Python `3.10` Compatibility:** Python modules use only the standard library (`3.10+`) and must pass `ruff check --isolated --target-version py310` (no Python `3.12+` f-string backslashes; no bare `import tomllib` — use `plugin/toml_subset.py` fallback). Node modules use only `node:*` built-ins (`>=20.0.0` `engines`). Dev/CI linters (`ruff`, `shellcheck`) run out-of-band in CI only.
 - **Clean Architecture & DI:** External process/socket/filesystem boundaries sit behind narrow protocols/ports (e.g., `HerdrPort`, `ProbeRunnerFn`, `VcsAdapter`) so unit tests run deterministically without live Herdr or network access.
 - **Fail-Closed Config:** All external JSON configs (`defaults.json`, `model-routing.json`, `validator-rules.json`) must validate schema and ranges on load and raise typed configuration errors on missing/invalid keys.
-- **Cross-Platform Hygiene:** `.gitattributes` enforces `LF` line endings across all scripts; WSL paths under `/mnt/<drive>/...` are rejected when resolving native binaries; config paths honor `$XDG_CONFIG_HOME/herdr/config.toml`.
+- **Cross-Platform Hygiene:** `.gitattributes` enforces `LF` line endings across all scripts; WSL paths under `/mnt/<drive>/...` are rejected when resolving native binaries; config paths honor `$XDG_CONFIG_HOME/herdr/config.toml`; memory probes across orchestrator, HUD, and doctor standardize `source` tags to `"proc_meminfo"` (Linux/WSL), `"vm_stat"` (macOS), or `"unavailable"`.
+- **Reusable Worker Slot Naming:** Bounded worker pools name reusable worktree/pane slots `slot-dev-<N>` (write/implementation slots) and `slot-gate-<N>` (readonly review/QA/security slots) under `state.json["slots"]`.
 
 ## 3. Agent Skills (`agentskills.io`) & Plugin Standards
 
@@ -99,8 +101,10 @@ skills/herdr-hud/bin/herdr-hud otlp --help >/dev/null
 python3 skills/herdr-orchestrate/scripts/orch-guard.py vcs-rollback --help >/dev/null
 python3 skills/herdr-orchestrate/scripts/orch-guard.py probe-machines --help >/dev/null
 python3 skills/herdr-orchestrate/scripts/orch-guard.py remote-plan --help >/dev/null
+python3 skills/herdr-orchestrate/scripts/orch-guard.py check-capacity --help >/dev/null
+skills/herdr-hud/bin/herdr-hud watch --help >/dev/null
 node skills/repo-context/scripts/validate-context.mjs --repo . --mode active --strict
 ```
 - **Semantic Drift Workflow (`CTX-017`):** Canonical docs listed in an active change pack's `touches_canonical` are automatically exempted from `CTX-017` while the change is in-flight; when folding and archiving a slice, refresh `verified_commit` on all canonical docs so `--strict` passes without `--no-git-drift`. Use `--no-git-drift` only for temporary offline/shallow-clone runs.
 - **Adversarial Testing:** Cover boundary values, malformed JSON/YAML, non-ASCII/CJK ANSI widths, broken CLI shims, symlinked skill roots, concurrent lock contention, shell/hook/OTLP/`jj`/MCP/remote bypass vectors, and every CLI `<subcommand> --help` invocation.
-- **CI (Active):** `.github/workflows/ci.yml` runs on `ubuntu-latest` and `macos-latest` with Python `3.10` + `3.13`, Node `20` + `22`, `bash -n`, `shellcheck`, `ruff check --isolated --target-version py310` (incl. `mcp_server/`), `G4-loc` ceiling check, all 6 test suites (`271` automated tests), CLI `--help` (`herdr-sdd-mcp`, `layout-guide`, `otlp`, `vcs-rollback`, `probe-machines`, `remote-plan`) + `doctor.py --json` smoke tests, starter guide validation, and `validate-context --strict`.
+- **CI (Active):** `.github/workflows/ci.yml` runs on `ubuntu-latest` and `macos-latest` with Python `3.10` + `3.13`, Node `20` + `22`, `bash -n`, `shellcheck`, `ruff check --isolated --target-version py310` (incl. `mcp_server/`), `G4-loc` ceiling check, all 6 test suites (`323` automated tests), CLI `--help` (`herdr-sdd-mcp`, `layout-guide`, `otlp`, `vcs-rollback`, `probe-machines`, `remote-plan`, `check-capacity`, `watch`) + `doctor.py --json` smoke tests, starter guide validation, and `validate-context --strict`.

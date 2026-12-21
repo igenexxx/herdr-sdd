@@ -18,8 +18,8 @@ code_refs:
   - skills/repo-context/scripts/validate-context.mjs
   - skills/interactive-architecture-guide/scripts/validate-guide.mjs
   - skills/interactive-architecture-guide/scripts/layout-guide.mjs
-updated_at: "2026-12-20"
-verified_commit: "1ab5429"
+updated_at: "2026-12-21"
+verified_commit: "fff6eb3"
 ---
 
 # Herdr SDD Stack — Four-Slice Strategic Roadmap
@@ -36,6 +36,7 @@ verified_commit: "1ab5429"
 | **Slice 2** | **P1** | Herdr Native Plugin, Socket Subscriptions & Safety 2.0 | `herdr-plugin.toml` native plugin, direct `herdr.sock` Protocol 22 event client, `herdr worktree create --trust-repository`, `PreToolUse` hooks + `shell_guard` + OS sandboxing, `events.jsonl` + `flock`, `herdr-sdd-doctor` & 24-harness integrations, `< 24 KB` `SKILL.md` split | **Completed (Archived)** ([README](../changes/archive/2026-12-20-slice-2-herdr-native-plugin-and-safety/README.md)) |
 | **Slice 3** | **P2** | OTel FinOps, Multi-Provider Resilience & VCS/SDD Expansion | Local zero-dep `127.0.0.1` OTLP/HTTP JSON collector (`$` cost, cache-hit, budget breaker), cross-provider `429` failover (`agy <-> claude <-> codex`), Jujutsu (`jj`) `VcsAdapter`, Spec Kit / Kiro / Beads interop + `CTX-017` git drift | **Completed (Archived)** ([README](../changes/archive/2026-12-20-slice-3-otel-finops-failover-and-vcs-interop/README.md)) |
 | **Slice 4** | **P3** | MCP Platform, MCP Apps & Visual 2.0 | Thin local MCP server (`mcp_server/` — Tasks, §7 Elicitation, offline MCP Apps), Visual 2.0 compile-time D2/LikeC4/JSON + `ELK.js` LCA layout, `herdr --machine` remote planner & HUD `@<machine>` badges, atomic `v2.0.0` release across 13 sources | **Completed (Archived)** ([README](../changes/archive/2026-12-20-slice-4-mcp-platform-apps-and-visual-2/README.md)) |
+| **Post-v2.0.0** | **Tier M** | Worker Lifecycle Control, Slot Pool & OOM Guard | Deterministic capacity admission (`check-capacity`, `init-worktree` gate), reusable slot pool (`claim-slot`/`release-slot`), `herdr-hud watch` 6-predicate OOM/zombie auto-reaper & secret-safe RSS probe, `CTX-016` capacity/profile schema, `doctor` `.resources` diagnostics, Spike `T6` | **Completed (Archived)** ([README](../changes/archive/2026-12-21-worker-lifecycle-and-oom-guard/README.md)) |
 
 ---
 

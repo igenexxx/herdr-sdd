@@ -20,11 +20,13 @@ code_refs:
   - plugin/herdr_sdd_plugin.py
   - plugin/doctor.py
   - plugin/harness_audit.py
+  - plugin/resource_audit.py
   - plugin/toml_subset.py
   - skills/herdr-hud/src/herdr_hud/lifecycle.py
   - skills/herdr-hud/src/herdr_hud/runner.py
   - skills/herdr-hud/src/herdr_hud/watchdog.py
   - skills/herdr-hud/src/herdr_hud/watchdog_filters.py
+  - skills/herdr-hud/src/herdr_hud/resource_guard.py
   - skills/herdr-hud/src/herdr_hud/herdr_client.py
   - skills/herdr-hud/src/herdr_hud/socket_client.py
   - skills/herdr-hud/src/herdr_hud/event_stream.py
@@ -35,6 +37,9 @@ code_refs:
   - skills/herdr-hud/src/herdr_hud/sdd.py
   - skills/herdr-orchestrate/scripts/orch-guard.py
   - skills/herdr-orchestrate/scripts/branch_guard.py
+  - skills/herdr-orchestrate/scripts/capacity_guard.py
+  - skills/herdr-orchestrate/scripts/capacity_probes.py
+  - skills/herdr-orchestrate/scripts/capacity_slots.py
   - skills/herdr-orchestrate/scripts/event_log.py
   - skills/herdr-orchestrate/scripts/failover_router.py
   - skills/herdr-orchestrate/scripts/remote_machine.py
@@ -54,8 +59,8 @@ code_refs:
   - skills/interactive-architecture-guide/scripts/lib/layout-engine.mjs
   - skills/interactive-architecture-guide/scripts/lib/elk-adapter.mjs
   - skills/interactive-architecture-guide/scripts/lib/path-extractor.mjs
-updated_at: "2026-12-20"
-verified_commit: "258d2a4"
+updated_at: "2026-12-21"
+verified_commit: "fff6eb3"
 ---
 
 # System Architecture & Component Topology
@@ -68,7 +73,7 @@ verified_commit: "258d2a4"
 +-----------------------------------------------------------------------------+
 | Native Herdr Plugin (herdr-plugin.toml + plugin/) & MCP Platform (mcp_server)|
 |   herdr_sdd_plugin.py (5 actions, 2 panes, 2 link_handlers, _safe_id)       |
-|   doctor.py + harness_audit.py (24 harnesses, jj, OTLP, mcp & machines)     |
+|   doctor.py + harness_audit.py + resource_audit.py (24 harnesses, RAM/swap) |
 |   herdr-sdd-mcp (stdio + 127.0.0.1 HTTP, Tasks, §7 Elicitation, 2 MCP Apps) |
 +--------------------------------------+--------------------------------------+
                                        | invokes HUD, orch-guard, validators & UI
@@ -83,6 +88,7 @@ verified_commit: "258d2a4"
 +-----------------------------------------------------------------------------+
 | Layer 2: SDLC Orchestrator (skills/herdr-orchestrate/, Python 3.10+)        |
 |   orch-guard.py + branch_guard.py + event_log.py (flock .state.lock)        |
+|   capacity_guard.py + capacity_probes.py + capacity_slots.py (WIP/RAM/slots)|
 |   failover_router.py (429 fallbackKinds) + vcs_adapter.py (git & jj)        |
 |   remote_machine.py (herdr --machine allowlist, probe-machines, remote-plan)|
 |   pre_tool_guard.py + shell_guard.py + safety_hooks.py (.git/.jj Safety 2.0)|
@@ -96,7 +102,7 @@ verified_commit: "258d2a4"
 |   cli.py (--transport, otlp, otlp-env) -> socket_client + event_stream      |
 |   otlp_collector + otlp_accumulator + telemetry -> finops.json + otlp.json  |
 |   lifecycle.py -> sidebar.py | runner.py -> pulse + canvas + sdd (@machine) |
-|   watchdog.py + watchdog_filters.py (3-state diff, budget & 429 failover)   |
+|   watchdog.py + watchdog_filters.py + resource_guard.py (6-pred OOM reaper) |
 +--------------------------------------+--------------------------------------+
                                        | post-delivery codebase verification
                                        v
@@ -131,6 +137,8 @@ verified_commit: "258d2a4"
    `herdr-hud start` auto-starts an embedded `127.0.0.1:0` `OtlpCollectorServer` inside `HudRunner` (`--no-otlp` opt-out; standalone `herdr-hud otlp` for `sidebar-only`), writing `<session_dir>/otlp.json` -> workers inherit unified OTLP env vars via `herdr-hud otlp-env --unit <uid> --slice <slug> --format shell` -> collector aggregates `/v1/metrics` & `/v1/traces` across Claude/Gemini/Codex/GenAI into single-writer `<session_dir>/finops.json` (`total_tokens`, `by_unit`, `by_slice`) and PII-redacted `0o600` `<session_dir>/otel-traces.jsonl` -> `telemetry.py` & `finops_view.py` render aggregated session/slice/unit tokens, frozen completed timers, and `⚠ BUDGET` / `↻ FAILOVER` badges while `watchdog.py` pauses new waves on `budgetUsd` breach (resumable via `budget_override_usd`).
 5. **Thin Local MCP Platform & Visual 2.0 Pipeline (Implemented — Slice 4):**
    `mcp_server/herdr-sdd-mcp` wraps existing CLI validators/guards and read-only HUD/guide artifacts over stdio or `127.0.0.1` Streamable HTTP, managing durable async tasks (`TaskManager`), §7 human approvals (`sdd_request_approval` Elicitation), and offline `ui://` MCP Apps (`ui_hud.py`, `ui_guide.py`). `layout-guide.mjs` compiles D2/LikeC4/JSON models through `layout-engine.mjs` (`builtin`) or optional `elk-adapter.mjs` (recursive container + true LCA edge translation) into single-file offline HTML validated by `validate-guide.mjs --strict`.
+6. **Worker Lifecycle Control, Reusable Slot Pool & OOM Guard (Implemented — 2026-12-21):**
+   `capacity_guard.py` + `capacity_probes.py` + `capacity_slots.py` enforce fail-closed memory (`proc_meminfo` / `vm_stat`) and live-agent WIP caps (`check-capacity`, gated inside `init-worktree`), manage a bounded `flock`-synchronized reusable slot pool (`claim-slot` / `release-slot` with transitive role independence), and emit terminal `cleanupHint` payloads from `record-event`. `herdr_hud/resource_guard.py` runs inside `MarathonWatchdog.step()` to monitor host RAM/swap and secret-safe process-tree RSS, auto-reap idle terminal panes via `herdr.close_pane()` under 6 safety predicates, and surface `⚠ MEM` / `⚠ WIP` / `♻ N reaped` badges in `sdd.py`; `plugin/resource_audit.py` exposes host RAM/swap and `recommendedMaxWorkers` in `doctor.py --json`.
 
 ## 4. Component Boundaries & Dependency Direction
 

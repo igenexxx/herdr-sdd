@@ -13,7 +13,7 @@
 2. **Architecture & Contracts:** [context/architecture/architecture.md](context/architecture/architecture.md), [context/architecture/data-contracts.md](context/architecture/data-contracts.md)
 3. **Production Guardrails:** [context/architecture/guardrails-and-nfr.md](context/architecture/guardrails-and-nfr.md)
 4. **Open Decisions & Spikes:** [context/discussion/open-questions.md](context/discussion/open-questions.md)
-5. **Roadmap & Archived Slices:** [context/plan/roadmap.md](context/plan/roadmap.md), [Slice 1](context/changes/archive/2026-12-20-slice-1-stabilization-and-ci/README.md), [Slice 2](context/changes/archive/2026-12-20-slice-2-herdr-native-plugin-and-safety/README.md), [Slice 3](context/changes/archive/2026-12-20-slice-3-otel-finops-failover-and-vcs-interop/README.md), [Slice 4](context/changes/archive/2026-12-20-slice-4-mcp-platform-apps-and-visual-2/README.md)
+5. **Roadmap & Archived Slices:** [context/plan/roadmap.md](context/plan/roadmap.md), [Slice 1](context/changes/archive/2026-12-20-slice-1-stabilization-and-ci/README.md), [Slice 2](context/changes/archive/2026-12-20-slice-2-herdr-native-plugin-and-safety/README.md), [Slice 3](context/changes/archive/2026-12-20-slice-3-otel-finops-failover-and-vcs-interop/README.md), [Slice 4](context/changes/archive/2026-12-20-slice-4-mcp-platform-apps-and-visual-2/README.md), [Worker Lifecycle & OOM Guard](context/changes/archive/2026-12-21-worker-lifecycle-and-oom-guard/README.md)
 
 ## 3. Active Engineering Skills / Playbooks
 - Load applicable skills: `repo-context`, `herdr-orchestrate`, `herdr-hud`, `interactive-architecture-guide`, `herdr`.

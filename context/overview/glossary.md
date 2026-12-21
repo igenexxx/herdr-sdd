@@ -13,8 +13,8 @@ code_refs:
   - skills/herdr-orchestrate/SKILL.md
   - skills/repo-context/SKILL.md
   - skills/herdr-hud/SKILL.md
-updated_at: "2026-12-20"
-verified_commit: "1ab5429"
+updated_at: "2026-12-21"
+verified_commit: "fff6eb3"
 ---
 
 # Ubiquitous Glossary

@@ -16,8 +16,8 @@ code_refs:
   - skills/repo-context/scripts/validate-context.mjs
   - skills/interactive-architecture-guide/scripts/validate-guide.mjs
   - skills/interactive-architecture-guide/scripts/layout-guide.mjs
-updated_at: "2026-12-20"
-verified_commit: "1ab5429"
+updated_at: "2026-12-21"
+verified_commit: "fff6eb3"
 ---
 
 # Stack Decision Record

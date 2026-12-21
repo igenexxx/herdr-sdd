@@ -2,7 +2,7 @@
 id: "changes/2026-12-21-worker-lifecycle-and-oom-guard/README"
 title: "Change: Worker Lifecycle Control, Slot Pool & OOM Guard"
 kind: change
-status: active
+status: completed
 touches_canonical:
   - architecture/architecture
   - architecture/data-contracts
@@ -28,11 +28,12 @@ code_refs:
   - skills/repo-context/config/validator-rules.json
   - plugin/doctor.py
 updated_at: "2026-12-21"
+verified_commit: "fff6eb3"
 ---
 
 # Change: Worker Lifecycle Control, Slot Pool & OOM Guard
 
-[<- Context Index](../../index.md) · [Spec](spec.md) · [Gates](gates.md) · [Executable Plan](plan.json)
+[<- Context Index](../../../index.md) · [Spec](spec.md) · [Gates](gates.md) · [Report](report.md) · [Executable Plan](plan.json)
 
 ## 1. Goal & Scope
 

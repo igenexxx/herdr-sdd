@@ -16,15 +16,15 @@ code_refs:
   - mcp_config.json
   - install.sh
   - rules/AGENTS.md
-updated_at: "2026-12-20"
-verified_commit: "1ab5429"
+updated_at: "2026-12-21"
+verified_commit: "fff6eb3"
 ---
 
 # Herdr SDD Stack — Context Index
 
 > Canonical map of `herdr-sdd`. Start here, then follow the reading route for your task.
 
-**Status:** `active` | **Last updated:** 2026-12-20 | **Verified commit:** `1ab5429`
+**Status:** `active` | **Last updated:** 2026-12-21 | **Verified commit:** `fff6eb3`
 
 ## 1. What We Are Building (One Paragraph)
 
@@ -41,12 +41,13 @@ verified_commit: "1ab5429"
 | Architecture | [architecture/data-contracts.md](architecture/data-contracts.md) | Schemas for `plan.json`, `.orchestrator/`, HUD snapshots, `herdr-plugin.toml`, OTLP, guide JSON |
 | Architecture | [architecture/guardrails-and-nfr.md](architecture/guardrails-and-nfr.md) | AuthN/AuthZ isolation, PII/residency, secrets, edge/HTML security, state concurrency, FinOps |
 | Architecture | [architecture/conventions.md](architecture/conventions.md) | Repo layout, `<= 350` LOC rule, `agentskills.io` frontmatter, test & CI commands |
-| Discussion | [discussion/open-questions.md](discussion/open-questions.md) | Product defaults Q1..Q5 and Stage 0 technical spikes T1..T5 |
+| Discussion | [discussion/open-questions.md](discussion/open-questions.md) | Product defaults Q1..Q5 and Stage 0 technical spikes T1..T6 |
 | Plan | [plan/roadmap.md](plan/roadmap.md) | Four-slice strategic roadmap (Slices 1–4, December 2026 -> 2027) |
 | Archived Change | [changes/archive/2026-12-20-slice-1-stabilization-and-ci/README.md](changes/archive/2026-12-20-slice-1-stabilization-and-ci/README.md) | Completed Slice 1 (P0) stabilization, bugfixes, CI matrix, and dogfooding |
 | Archived Change | [changes/archive/2026-12-20-slice-2-herdr-native-plugin-and-safety/README.md](changes/archive/2026-12-20-slice-2-herdr-native-plugin-and-safety/README.md) | Completed Slice 2 (P1) native Herdr plugin, Protocol 22 socket transport, Safety 2.0 & doctor |
 | Archived Change | [changes/archive/2026-12-20-slice-3-otel-finops-failover-and-vcs-interop/README.md](changes/archive/2026-12-20-slice-3-otel-finops-failover-and-vcs-interop/README.md) | Completed Slice 3 (P2) local OTLP FinOps collector, `429` failover, `git`/`jj` VcsAdapter & SDD interop/drift |
 | Archived Change | [changes/archive/2026-12-20-slice-4-mcp-platform-apps-and-visual-2/README.md](changes/archive/2026-12-20-slice-4-mcp-platform-apps-and-visual-2/README.md) | Completed Slice 4 (P3) `v2.0.0` thin local MCP server + Tasks/Elicitation/Apps, Visual 2.0 layout & `herdr --machine` |
+| Archived Change | [changes/archive/2026-12-21-worker-lifecycle-and-oom-guard/README.md](changes/archive/2026-12-21-worker-lifecycle-and-oom-guard/README.md) | Completed Tier M worker lifecycle admission control, reusable slot pool, 6-predicate OOM auto-reaper & doctor resource audit |
 
 ## 3. Reading Routes (Progressive Disclosure)
 
@@ -69,4 +70,4 @@ verified_commit: "1ab5429"
 | Target host runtime | Herdr `0.9.5+` (Unix socket Protocol 22, native plugin v1, 24 agent kinds, 18 integrations, `--machine` remote API) |
 | Supported OS / shells | macOS, WSL2 (native Linux distros on ext4), native Linux |
 | Data residency / telemetry | 100% local-first; zero outbound telemetry; OTLP collector & MCP HTTP bind strictly to `127.0.0.1` |
-| Current test baseline | 271 automated tests passing (`test_install`, `test_skill_frontmatter`, `test_plugin_and_doctor`, `test_mcp_server`, `herdr-hud`, `orch-guard`/`remote_machine`, `validate-context`, `validate-guide`, `layout-guide`) |
+| Current test baseline | 323 automated tests passing (`test_install`, `test_skill_frontmatter`, `test_plugin_and_doctor`, `test_mcp_server`, `herdr-hud`, `orch-guard`/`capacity_guard`/`remote_machine`, `validate-context`, `validate-guide`, `layout-guide`) |
