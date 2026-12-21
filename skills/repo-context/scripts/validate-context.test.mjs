@@ -411,7 +411,7 @@ test('missing or corrupt config fails closed with ContextConfigError', (t) => {
     assert.throws(() => loadValidatorConfig(path.join(dir, 'bad.json')), ContextConfigError);
   });
   const baseCfg = JSON.parse(fs.readFileSync(path.join(SKILL_ROOT, 'config/validator-rules.json'), 'utf8'));
-  ['changesArchiveSubdir', 'openspecDir', 'planFileName', 'validChangeBackends', 'validPlanTiers', 'validUnitModes', 'validModelTiers', 'validEffortLevels', 'deltaSectionPattern'].forEach((field) => {
+  ['changesArchiveSubdir', 'openspecDir', 'planFileName', 'validChangeBackends', 'validPlanTiers', 'validUnitModes', 'validModelTiers', 'validEffortLevels', 'validWorkerMcpProfiles', 'deltaSectionPattern'].forEach((field) => {
     const broken = { ...baseCfg };
     delete broken[field];
     withTempRepo(t, { [`missing-${field}.json`]: JSON.stringify(broken) }, (dir) => {
@@ -1400,6 +1400,147 @@ test('CTX-016 validates Slice 4 remote worker machine and remoteCwd fields and s
         assert.ok(
           report.issues.some((i) => i.ruleId === 'CTX-016' && i.message.includes('"remoteCwd"')),
           `Expected remoteCwd error for ${JSON.stringify(remoteCwd)}: ${JSON.stringify(report.issues)}`,
+        );
+      });
+    });
+  });
+});
+
+test('CTX-016 validates capacity limits, workerMcpProfile, and slotWeight fields and schema', async (t) => {
+  const planSchema = JSON.parse(fs.readFileSync(path.join(SKILL_ROOT, 'schemas/change-plan.schema.json'), 'utf8'));
+  const cfgSchema = JSON.parse(fs.readFileSync(path.join(SKILL_ROOT, 'schemas/validator-config.schema.json'), 'utf8'));
+  assert.deepEqual(planSchema.properties.maxLiveWorkers, { type: 'integer', minimum: 1, maximum: 32 });
+  assert.deepEqual(planSchema.properties.maxGlobalAgents, { type: 'integer', minimum: 1, maximum: 64 });
+  assert.deepEqual(planSchema.properties.minAvailableMemMb, { type: 'integer', minimum: 128, maximum: 65536 });
+  assert.deepEqual(planSchema.properties.reapMergedAfterSec, { type: 'integer', minimum: 10, maximum: 3600 });
+  assert.deepEqual(planSchema.properties.workerMcpProfile, { type: 'string', enum: ['full', 'minimal'] });
+  const unitProps = planSchema.properties.units.items.properties;
+  assert.deepEqual(unitProps.workerMcpProfile, { type: 'string', enum: ['full', 'minimal'] });
+  assert.deepEqual(unitProps.slotWeight, { type: 'integer', minimum: 1, maximum: 4 });
+  assert.ok(cfgSchema.required.includes('validWorkerMcpProfiles'));
+  assert.ok(Boolean(cfgSchema.properties.validWorkerMcpProfiles));
+
+  const slug = '2026-12-21-capacity';
+  const makePack = (planObj) => {
+    const files = makeCleanFiles('active');
+    files[`context/changes/${slug}/README.md`] = [
+      '---',
+      `id: changes/${slug}/README`,
+      'kind: change',
+      'status: active',
+      'touches_canonical: [architecture/guardrails-and-nfr]',
+      'updated_at: "2026-12-21"',
+      '---',
+      '# Capacity Pack',
+    ].join('\n');
+    files[`context/changes/${slug}/spec.md`] = [
+      '---',
+      `id: changes/${slug}/spec`,
+      'kind: change',
+      'status: active',
+      'updated_at: "2026-12-21"',
+      '---',
+      '### ADDED\n- Capacity guard.',
+    ].join('\n');
+    files[`context/changes/${slug}/plan.json`] = JSON.stringify(planObj, null, 2);
+    return files;
+  };
+
+  const basePlan = () => ({
+    schemaVersion: '1.0',
+    changeSlug: slug,
+    tier: 'M',
+    baseBranch: 'main',
+    immutablePaths: [`context/changes/${slug}/spec.md`],
+    units: [
+      {
+        id: 'u01',
+        title: 'Capacity unit',
+        role: 'dev-back',
+        mode: 'write',
+        dependsOn: [],
+        ownedPaths: ['src/**'],
+        readRoute: ['context/index.md'],
+        verifyCmds: ['npm test'],
+      },
+    ],
+  });
+
+  await t.test('valid boundary capacity, workerMcpProfile, and slotWeight values pass cleanly', (subT) => {
+    const cases = [
+      { maxLiveWorkers: 1, maxGlobalAgents: 1, minAvailableMemMb: 128, reapMergedAfterSec: 10, workerMcpProfile: 'minimal', unitProfile: 'full', slotWeight: 1 },
+      { maxLiveWorkers: 32, maxGlobalAgents: 64, minAvailableMemMb: 65536, reapMergedAfterSec: 3600, workerMcpProfile: 'full', unitProfile: 'minimal', slotWeight: 4 },
+    ];
+    cases.forEach((c) => {
+      const plan = basePlan();
+      plan.maxLiveWorkers = c.maxLiveWorkers;
+      plan.maxGlobalAgents = c.maxGlobalAgents;
+      plan.minAvailableMemMb = c.minAvailableMemMb;
+      plan.reapMergedAfterSec = c.reapMergedAfterSec;
+      plan.workerMcpProfile = c.workerMcpProfile;
+      plan.units[0].workerMcpProfile = c.unitProfile;
+      plan.units[0].slotWeight = c.slotWeight;
+      withTempRepo(subT, makePack(plan), (dir) => {
+        const report = validateRepo(dir, { mode: 'active' });
+        assert.equal(report.errors, 0, JSON.stringify(report.issues));
+        assert.equal(report.warnings, 0, JSON.stringify(report.issues));
+      });
+    });
+  });
+
+  await t.test('adversarial invalid root integer capacity fields fail CTX-016', (subT) => {
+    const badByField = {
+      maxLiveWorkers: [true, false, 1.5, '3', 0, -1, 33, null],
+      maxGlobalAgents: [true, 2.2, '6', 0, -5, 65, null],
+      minAvailableMemMb: [false, 512.5, '1200', 0, -128, 127, 65537, null],
+      reapMergedAfterSec: [true, 60.5, '60', 0, -10, 9, 3601, null],
+    };
+    Object.entries(badByField).forEach(([field, vals]) => {
+      vals.forEach((badVal) => {
+        const plan = basePlan();
+        plan[field] = badVal;
+        withTempRepo(subT, makePack(plan), (dir) => {
+          const report = validateRepo(dir, { mode: 'active' });
+          assert.ok(
+            report.issues.some((i) => i.ruleId === 'CTX-016' && i.message.includes(`"${field}"`)),
+            `Expected CTX-016 error for root ${field}=${JSON.stringify(badVal)}: ${JSON.stringify(report.issues)}`,
+          );
+        });
+      });
+    });
+  });
+
+  await t.test('adversarial invalid workerMcpProfile and slotWeight fail CTX-016', (subT) => {
+    ['lean', '', 'FULL', true, 1, null].forEach((badProfile) => {
+      const pRoot = basePlan();
+      pRoot.workerMcpProfile = badProfile;
+      withTempRepo(subT, makePack(pRoot), (dir) => {
+        const report = validateRepo(dir, { mode: 'active' });
+        assert.ok(
+          report.issues.some((i) => i.ruleId === 'CTX-016' && i.message.includes('workerMcpProfile')),
+          `Expected root workerMcpProfile error for ${JSON.stringify(badProfile)}`,
+        );
+      });
+
+      const pUnit = basePlan();
+      pUnit.units[0].workerMcpProfile = badProfile;
+      withTempRepo(subT, makePack(pUnit), (dir) => {
+        const report = validateRepo(dir, { mode: 'active' });
+        assert.ok(
+          report.issues.some((i) => i.ruleId === 'CTX-016' && i.message.includes('workerMcpProfile')),
+          `Expected unit workerMcpProfile error for ${JSON.stringify(badProfile)}`,
+        );
+      });
+    });
+
+    [true, false, 1.5, '2', 0, -1, 5, null].forEach((badWeight) => {
+      const plan = basePlan();
+      plan.units[0].slotWeight = badWeight;
+      withTempRepo(subT, makePack(plan), (dir) => {
+        const report = validateRepo(dir, { mode: 'active' });
+        assert.ok(
+          report.issues.some((i) => i.ruleId === 'CTX-016' && i.message.includes('"slotWeight"')),
+          `Expected slotWeight error for ${JSON.stringify(badWeight)}: ${JSON.stringify(report.issues)}`,
         );
       });
     });

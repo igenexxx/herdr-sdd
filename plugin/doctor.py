@@ -41,6 +41,7 @@ def _load_sibling(module_name: str) -> Any:
 
 _TOML = _load_sibling("toml_subset")
 _HARNESS = _load_sibling("harness_audit")
+_RESOURCES = _load_sibling("resource_audit")
 
 load_toml_file = _TOML.load_toml_file
 parse_toml_subset = _TOML.parse_toml_subset
@@ -278,6 +279,7 @@ def run_doctor(deps: DoctorDeps | None = None, *, fix_integrations: bool = False
     prereqs = _audit_prereqs(ctx, warnings)
     herdr_bin = prereqs["herdr"].get("path")
     prereqs["mcp"], machines = _HARNESS.audit_mcp_and_machines(ctx.repo_root, herdr_available=bool(herdr_bin), herdr_bin=herdr_bin, run_cmd=ctx.run_cmd)
+    resources = _RESOURCES.probe_system_resources(platform_name=ctx.platform_name, run_cmd=ctx.run_cmd)
     sandbox = _audit_sandbox(ctx, warnings)
     plugin = _audit_plugin(ctx, herdr_bin, warnings)
     int_map = _HARNESS.query_integrations(ctx.run_cmd, herdr_bin)
@@ -295,7 +297,7 @@ def run_doctor(deps: DoctorDeps | None = None, *, fix_integrations: bool = False
     outdated = [t for t, meta in targets.items() if meta["status"] == "outdated"]
     ok = bool(all(prereqs[k]["ok"] for k in ("python3", "node", "git", "herdr")) and plugin["manifestValid"] and not plugin["warnings"] and all(a["ok"] for a in actions))
     return {
-        "ok": ok, "platform": ctx.platform_name, "prereqs": prereqs, "machines": machines, "sandbox": sandbox, "plugin": plugin, "harnesses": harnesses,
+        "ok": ok, "platform": ctx.platform_name, "prereqs": prereqs, "resources": resources, "machines": machines, "sandbox": sandbox, "plugin": plugin, "harnesses": harnesses,
         "integrations": {"totalTargets": len(INTEGRATION_TARGETS), "targets": targets, "outdated": outdated, "actions": actions}, "warnings": warnings,
     }
 
@@ -304,7 +306,9 @@ def format_doctor_text(report: Mapping[str, Any]) -> str:
     """Format doctor report as a concise English terminal summary."""
     lines = [f"Herdr SDD Doctor — platform: {report['platform']} | status: {'OK' if report['ok'] else 'WARN'}", "", "Prereqs:"]
     lines.extend(_HARNESS.format_prereq_line(name, info) for name, info in report["prereqs"].items())
-    sb, pl, mc = report["sandbox"], report["plugin"], report.get("machines") or {}
+    sb, pl, mc, res = report["sandbox"], report["plugin"], report.get("machines") or {}, report.get("resources") or {}
+    if res.get("memAvailableMb") is not None:
+        lines.append(f"Resources: {res['memAvailableMb']}MB available (recommended max workers: {res.get('recommendedMaxWorkers')})")
     lines.append(f"Machines: {mc.get('reachableCount', 0)}/{mc.get('savedCount', 0)} reachable")
     lines.append(f"Sandbox: {'✓' if sb['available'] else '✗'} {sb['backend']} ({sb['detail']})")
     lines.append(f"Plugin:  herdr-sdd linked={pl['linked']} enabled={pl['enabled']} warnings={len(pl['warnings'])}")

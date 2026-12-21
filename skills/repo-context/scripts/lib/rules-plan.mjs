@@ -7,9 +7,16 @@ const UNIT_ID_RE = /^[a-z][a-z0-9_-]{0,31}$/;
 const MACHINE_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const REMOTE_CWD_RE = /^(?:~\/|[A-Za-z0-9_])[A-Za-z0-9_./-]{0,255}$/;
 const BOOLEAN_ROOT_FIELDS = ['allowTestSkips', 'allowLintSuppressions', 'allowTestDeletions'];
+const INT_ROOT_RANGES = [
+  ['maxLiveWorkers', 1, 32],
+  ['maxGlobalAgents', 1, 64],
+  ['minAvailableMemMb', 128, 65536],
+  ['reapMergedAfterSec', 10, 3600],
+];
 
 const isNonEmptyStr = (v) => typeof v === 'string' && v.trim().length > 0;
 const isPositiveNum = (v) => typeof v === 'number' && Number.isFinite(v) && v > 0;
+const isIntInRange = (v, lo, hi) => Number.isInteger(v) && v >= lo && v <= hi;
 const isStrArray = (v) => Array.isArray(v) && v.every(isNonEmptyStr);
 const isNonEmptyStrArray = (v) => Array.isArray(v) && v.length > 0 && v.every(isNonEmptyStr);
 const isStringMap = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v) && Object.values(v).every(isNonEmptyStr);
@@ -67,6 +74,12 @@ const validateRootFields = (ctx, plan, expectedSlug) => [
   ...BOOLEAN_ROOT_FIELDS.filter((key) => plan[key] !== undefined && typeof plan[key] !== 'boolean').map(
     (key) => `plan.json "${key}" must be a boolean`,
   ),
+  ...INT_ROOT_RANGES.filter(([key, lo, hi]) => plan[key] !== undefined && !isIntInRange(plan[key], lo, hi)).map(
+    ([key, lo, hi]) => `plan.json "${key}" must be an integer in [${lo}, ${hi}]`,
+  ),
+  ...(plan.workerMcpProfile !== undefined && !ctx.config.validWorkerMcpProfiles.includes(plan.workerMcpProfile)
+    ? [`Invalid plan workerMcpProfile "${plan.workerMcpProfile}" (expected ${ctx.config.validWorkerMcpProfiles.join('|')})`]
+    : []),
 ];
 
 const validateSingleUnit = (ctx, unit, index) => {
@@ -122,6 +135,12 @@ const validateSingleUnit = (ctx, unit, index) => {
       : []),
     ...(unit.remoteCwd !== undefined && !isValidRemoteCwd(unit.remoteCwd)
       ? [`${label} "remoteCwd" must be a safe ~/ or relative path without ".." or dot-config prefixes`]
+      : []),
+    ...(unit.workerMcpProfile !== undefined && !ctx.config.validWorkerMcpProfiles.includes(unit.workerMcpProfile)
+      ? [`${label} invalid workerMcpProfile "${unit.workerMcpProfile}" (expected ${ctx.config.validWorkerMcpProfiles.join('|')})`]
+      : []),
+    ...(unit.slotWeight !== undefined && !isIntInRange(unit.slotWeight, 1, 4)
+      ? [`${label} "slotWeight" must be an integer in [1, 4]`]
       : []),
   ];
 };

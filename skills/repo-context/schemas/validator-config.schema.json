@@ -26,6 +26,7 @@
     "validUnitModes",
     "validModelTiers",
     "validEffortLevels",
+    "validWorkerMcpProfiles",
     "requiredFrontmatterFields",
     "datePattern",
     "deltaSectionPattern",
@@ -116,6 +117,11 @@
       "items": { "type": "string", "minLength": 1 }
     },
     "validEffortLevels": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "validWorkerMcpProfiles": {
       "type": "array",
       "minItems": 1,
       "items": { "type": "string", "minLength": 1 }

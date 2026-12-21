@@ -14,7 +14,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from plugin import doctor, harness_audit, herdr_sdd_plugin, toml_subset
+from plugin import doctor, harness_audit, herdr_sdd_plugin, resource_audit, toml_subset
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 MANIFEST_PATH = REPO_ROOT / "herdr-plugin.toml"
@@ -595,7 +595,7 @@ class DoctorDiagnosticsTests(unittest.TestCase):
             (deps.home / ".gemini" / "config" / "plugins" / "egm").mkdir(parents=True)
 
             rep = doctor.run_doctor(deps)
-            self.assertEqual(set(rep.keys()), {"ok", "platform", "prereqs", "machines", "sandbox", "plugin", "harnesses", "integrations", "warnings"})
+            self.assertEqual(set(rep.keys()), {"ok", "platform", "prereqs", "resources", "machines", "sandbox", "plugin", "harnesses", "integrations", "warnings"})
             self.assertTrue(rep["ok"])
             self.assertEqual(tuple(rep["harnesses"].keys()), EXPECTED_24_HARNESSES)
             self.assertEqual(len(rep["harnesses"]), 24)
@@ -872,6 +872,115 @@ class DoctorDiagnosticsTests(unittest.TestCase):
                     rep_bad = doctor.run_doctor(deps_bad)
                     self.assertTrue(rep_bad["ok"])
                     self.assertEqual(rep_bad["machines"], {"savedCount": 0, "reachableCount": 0, "items": []})
+
+    def test_resource_audit_linux_macos_unavailable_and_doctor_json_resources(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_str:
+            tmp = Path(tmp_str)
+            # 1. Linux /proc/meminfo parsing + swapUsedMb + recommendedMaxWorkers clamping (1..4)
+            cases = (
+                # (avail_kb, total_kb, swap_total_kb, swap_free_kb, exp_avail, exp_total, exp_swap_used, exp_swap_total, exp_rec)
+                (512_000, 4_194_304, 2_097_152, 1_048_576, 500, 4096, 1024, 2048, 1),
+                (1_228_800, 8_388_608, 4_194_304, 4_194_304, 1200, 8192, 0, 4096, 1),
+                (2_621_440, 8_388_608, 4_194_304, 3_145_728, 2560, 8192, 1024, 4096, 2),
+                (3_891_200, 16_777_216, 4_194_304, 2_097_152, 3800, 16384, 2048, 4096, 3),
+                (16_384_000, 33_554_432, 8_388_608, 8_388_608, 16000, 32768, 0, 8192, 4),
+            )
+            for idx, (av_kb, tot_kb, st_kb, sf_kb, e_av, e_tot, e_su, e_st, e_rec) in enumerate(cases):
+                with self.subTest(linux_case=idx):
+                    mf = tmp / f"meminfo_{idx}"
+                    mf.write_text(
+                        f"MemTotal:       {tot_kb} kB\n"
+                        f"MemAvailable:   {av_kb} kB\n"
+                        "GarbageLineNoColon\n"
+                        "BadVal:         NaN kB\n"
+                        f"SwapTotal:      {st_kb} kB\n"
+                        f"SwapFree:       {sf_kb} kB\n",
+                        encoding="utf-8",
+                    )
+                    res = resource_audit.probe_system_resources(platform_name="wsl", proc_meminfo=mf)
+                    self.assertEqual(
+                        res,
+                        {
+                            "memAvailableMb": e_av,
+                            "memTotalMb": e_tot,
+                            "swapUsedMb": e_su,
+                            "swapTotalMb": e_st,
+                            "source": "proc_meminfo",
+                            "recommendedMaxWorkers": e_rec,
+                        },
+                    )
+
+            # 2. Missing MemAvailable or missing file -> fail-soft unavailable
+            bad_mf = tmp / "meminfo_missing_avail"
+            bad_mf.write_text("MemTotal: 8388608 kB\n", encoding="utf-8")
+            for p_bad in (bad_mf, tmp / "nonexistent_meminfo"):
+                res_bad = resource_audit.probe_system_resources(platform_name="linux", proc_meminfo=p_bad)
+                self.assertEqual(res_bad["source"], "unavailable")
+                self.assertIsNone(res_bad["memAvailableMb"])
+                self.assertIsNone(res_bad["recommendedMaxWorkers"])
+
+            # 3. macOS vm_stat + sysctl -n hw.memsize
+            vm_out = (
+                "Mach Virtual Memory Statistics: (page size of 16384 bytes)\n"
+                "Pages free:                              81920.\n"
+                "Pages inactive:                          81920.\n"
+                "Pages purgeable:                         32768.\n"
+            )
+            mac_cmds: list[list[str]] = []
+
+            def mac_runner(cmd: Sequence[str], _timeout: float) -> tuple[int, str, str]:
+                mac_cmds.append(list(cmd))
+                if cmd[0] == "vm_stat":
+                    return (0, vm_out, "")
+                if cmd[0] == "sysctl":
+                    return (0, "34359738368\n", "")
+                return (1, "", "err")
+
+            res_mac = resource_audit.probe_system_resources(platform_name="macos", run_cmd=mac_runner)
+            # (81920 + 81920 + 32768) * 16384 // 1048576 = 3072 MB -> 3072 // 1200 = 2
+            self.assertEqual(
+                res_mac,
+                {
+                    "memAvailableMb": 3072,
+                    "memTotalMb": 32768,
+                    "swapUsedMb": None,
+                    "swapTotalMb": None,
+                    "source": "vm_stat",
+                    "recommendedMaxWorkers": 2,
+                },
+            )
+            self.assertEqual(mac_cmds, [["vm_stat"], ["sysctl", "-n", "hw.memsize"]])
+
+            # macOS vm_stat failure & unsupported OS fail soft to unavailable
+            res_mac_fail = resource_audit.probe_system_resources(
+                platform_name="macos", run_cmd=lambda _c, _t: (1, "", "failed"),
+            )
+            self.assertEqual(res_mac_fail["source"], "unavailable")
+            self.assertIsNone(res_mac_fail["recommendedMaxWorkers"])
+            res_win = resource_audit.probe_system_resources(platform_name="win32")
+            self.assertEqual(res_win["source"], "unavailable")
+            self.assertIsNone(res_win["memAvailableMb"])
+
+            # 4. doctor.run_doctor includes .resources and preserves ok=True even when unavailable
+            case_unavail = tmp / "doc_unavail"
+            case_unavail.mkdir()
+            deps_u, _ = self._build_env_and_runner(case_unavail, platform_name="macos", macos_seatbelt=True)
+            rep_u = doctor.run_doctor(deps_u)
+            self.assertTrue(rep_u["ok"])
+            self.assertIn("resources", rep_u)
+            self.assertEqual(rep_u["resources"]["source"], "unavailable")
+            self.assertIsNone(rep_u["resources"]["memAvailableMb"])
+
+            # 5. Live `doctor.py --json` CLI exposes `.resources` with expected schema keys
+            proc = subprocess.run(
+                [sys.executable, str(REPO_ROOT / "plugin" / "doctor.py"), "--json"],
+                capture_output=True, text=True, timeout=15, check=False,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            live_payload = json.loads(proc.stdout)
+            self.assertIn("resources", live_payload)
+            for key in ("memAvailableMb", "memTotalMb", "swapUsedMb", "swapTotalMb", "source", "recommendedMaxWorkers"):
+                self.assertIn(key, live_payload["resources"])
 
 
 if __name__ == "__main__":

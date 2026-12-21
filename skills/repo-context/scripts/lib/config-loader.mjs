@@ -33,6 +33,7 @@ const ARRAY_FIELDS = [
   'validUnitModes',
   'validModelTiers',
   'validEffortLevels',
+  'validWorkerMcpProfiles',
   'requiredFrontmatterFields',
   'localPathPatterns',
   'zombiePlanningPhrases',
