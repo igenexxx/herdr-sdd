@@ -25,6 +25,14 @@ from herdr_hud.sdd import (
 from herdr_hud.watchdog import MarathonWatchdog, lead_is_wakeable
 from herdr_hud.watchdog_filters import default_git_fingerprint, filter_non_diff_lines
 
+_HEALTHY_MEM: Mapping[str, Any] = {
+    "available_mb": 4096,
+    "total_mb": 8192,
+    "swap_free_mb": 4096,
+    "swap_total_mb": 8192,
+    "source": "stub",
+}
+
 
 class FakeWatchHerdr:
     def __init__(self) -> None:
@@ -267,7 +275,7 @@ class SddAndWatchdogTest(unittest.TestCase):
             fake = FakeWatchHerdr()
             fake.pane_tails["w9:p2"] = "Error: HTTP 429 Too Many Requests - rate limit reached"
             now = [1000.0]
-            dog = MarathonWatchdog(cfg=self.cfg, herdr=fake, session_dir=session_dir, clock=lambda: now[0], git_fingerprint_fn=lambda _: "abc")
+            dog = MarathonWatchdog(cfg=self.cfg, herdr=fake, session_dir=session_dir, clock=lambda: now[0], git_fingerprint_fn=lambda _: "abc", mem_probe_fn=lambda: _HEALTHY_MEM)
 
             r1 = dog.step()
             self.assertEqual(r1["action"], "quota_cooldown")
@@ -306,7 +314,7 @@ class SddAndWatchdogTest(unittest.TestCase):
             )
             fake = FakeWatchHerdr()
             now = [2000.0]
-            dog = MarathonWatchdog(cfg=self.cfg, herdr=fake, session_dir=session_dir, clock=lambda: now[0], git_fingerprint_fn=lambda _: "same")
+            dog = MarathonWatchdog(cfg=self.cfg, herdr=fake, session_dir=session_dir, clock=lambda: now[0], git_fingerprint_fn=lambda _: "same", mem_probe_fn=lambda: _HEALTHY_MEM)
 
             self.assertEqual(dog.step()["action"], "watching")
             now[0] += self.cfg.watchdog.stall_timeout_sec + 5
@@ -439,6 +447,7 @@ class SddAndWatchdogTest(unittest.TestCase):
             session_dir=session_dir,
             clock=lambda: clock_box[0],
             git_fingerprint_fn=lambda _: "fp",
+            mem_probe_fn=lambda: _HEALTHY_MEM,
         )
 
     def test_watchdog_blocks_wakeup_and_idle_timer_when_bg_shells_or_subagents_active(self) -> None:
@@ -1106,6 +1115,7 @@ class SddAndWatchdogTest(unittest.TestCase):
                 session_dir=session_dir,
                 clock=lambda: now[0],
                 git_fingerprint_fn=default_git_fingerprint,
+                mem_probe_fn=lambda: _HEALTHY_MEM,
             )
 
             # Worker actively streams beyond stall_sec * 2 while VCS fingerprint is "" -> no false stall
@@ -1140,6 +1150,7 @@ class SddAndWatchdogTest(unittest.TestCase):
                 session_dir=session_dir,
                 clock=lambda: now[0],
                 git_fingerprint_fn=default_git_fingerprint,
+                mem_probe_fn=lambda: _HEALTHY_MEM,
             )
             with mock.patch("herdr_hud.watchdog_filters.subprocess.run", side_effect=FileNotFoundError("jj")):
                 self.assertEqual(dog.step()["action"], "watching")
@@ -1276,6 +1287,33 @@ class SddAndWatchdogTest(unittest.TestCase):
             self.assertIn("stale 3d", strip_ansi(lines_old[0]))
             old_u01 = next(strip_ansi(ln) for ln in lines_old[1:] if "u01" in strip_ansi(ln))
             self.assertIn("DEV◌ stale", old_u01)
+
+    def test_sdd_dashboard_renders_resource_guard_badges_in_header(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            orch_dir = root / ".orchestrator"
+            orch_dir.mkdir()
+            (orch_dir / "state.json").write_text(
+                json.dumps({"changeSlug": "2026-12-21-oom", "units": [{"id": "u01", "role": "dev", "status": "running", "title": "Task"}]}),
+                encoding="utf-8",
+            )
+            mem_hdr = strip_ansi(render_sdd_dashboard(
+                str(root), {"watchdog": {"status": "low_memory", "available_mb": 640}}, cols=140, max_rows=4, now=1000.0,
+            )[0])
+            self.assertIn("⚠ MEM 640M", mem_hdr)
+
+            wip_hdr = strip_ansi(render_sdd_dashboard(
+                str(root),
+                {"watchdog": {"status": "worker_limit_exceeded", "live_workers": 4, "max_live_workers": 3}},
+                cols=140, max_rows=4, now=1000.0,
+            )[0])
+            self.assertIn("⚠ WIP 4/3", wip_hdr)
+
+            reap_hdr = strip_ansi(render_sdd_dashboard(
+                str(root), {"watchdog": {"status": "watching", "reaped_count": 2}}, cols=140, max_rows=4, now=1000.0,
+            )[0])
+            self.assertIn("🛡 Watchdog", reap_hdr)
+            self.assertIn("♻ 2 reaped", reap_hdr)
 
 
 if __name__ == "__main__":

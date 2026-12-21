@@ -94,6 +94,16 @@ class FinOpsConfig:
 
 
 @dataclass(frozen=True)
+class ResourcesConfig:
+    max_live_workers: int
+    max_global_agents: int
+    min_available_mem_mb: int
+    auto_reap_merged: bool
+    reap_merged_after_sec: int
+    ps_probe_timeout_sec: float
+
+
+@dataclass(frozen=True)
 class AppConfig:
     hud: HudDisplayConfig
     herdr: HerdrClientConfig
@@ -103,6 +113,7 @@ class AppConfig:
     sdd: SddConfig
     pulse: PulseConfig
     finops: FinOpsConfig
+    resources: ResourcesConfig
 
 
 def default_config_path() -> Path:
@@ -132,6 +143,13 @@ def _require_int(section: Mapping[str, Any], key: str, *, lo: int, hi: int) -> i
         raise HudConfigurationError("CONFIG_INVALID_TYPE", f"Expected int for '{key}'")
     if not (lo <= value <= hi):
         raise HudConfigurationError("CONFIG_OUT_OF_RANGE", f"'{key}'={value} outside [{lo}, {hi}]")
+    return value
+
+
+def _require_bool(section: Mapping[str, Any], key: str) -> bool:
+    value = section.get(key)
+    if not isinstance(value, bool):
+        raise HudConfigurationError("CONFIG_INVALID_TYPE", f"Expected bool for '{key}'")
     return value
 
 
@@ -183,6 +201,18 @@ def _parse_finops_config(raw: Mapping[str, Any]) -> FinOpsConfig:
         trace_filename=_require_filename(finops_raw, "trace_filename"),
         max_trace_bytes=_require_int(finops_raw, "max_trace_bytes", lo=1024, hi=104_857_600),
         pricing_per_mtok=_require_pricing_table(finops_raw, "pricing_per_mtok"),
+    )
+
+
+def _parse_resources_config(raw: Mapping[str, Any]) -> ResourcesConfig:
+    res_raw = _require_section(raw, "resources")
+    return ResourcesConfig(
+        max_live_workers=_require_int(res_raw, "max_live_workers", lo=1, hi=32),
+        max_global_agents=_require_int(res_raw, "max_global_agents", lo=1, hi=64),
+        min_available_mem_mb=_require_int(res_raw, "min_available_mem_mb", lo=128, hi=65536),
+        auto_reap_merged=_require_bool(res_raw, "auto_reap_merged"),
+        reap_merged_after_sec=_require_int(res_raw, "reap_merged_after_sec", lo=10, hi=3600),
+        ps_probe_timeout_sec=_require_float(res_raw, "ps_probe_timeout_sec", lo=0.2, hi=5.0),
     )
 
 
@@ -268,4 +298,5 @@ def load_config(
             lead_bg_tail_lines=_require_int(pulse_raw, "lead_bg_tail_lines", lo=5, hi=100),
         ),
         finops=_parse_finops_config(raw),
+        resources=_parse_resources_config(raw),
     )

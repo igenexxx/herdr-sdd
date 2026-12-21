@@ -36,10 +36,13 @@ herdr-hud otlp --port 0 --session-dir "$SESSION_DIR" --plan context/changes/<slu
 # To unpause after ⚠ BUDGET without editing immutable plan.json:
 herdr-hud update --state-json '{"budget_override_usd": 25.0}'
 
-# 5. Drop any custom live renderer into the printed session_dir/render.py
+# 5. Run Zero-LLM Marathon Watchdog (optional: tune/disable settled-worker auto-reaper):
+herdr-hud watch --session-dir "$SESSION_DIR" [--no-reap] [--reap-merged-after-sec 60]
+
+# 6. Drop any custom live renderer into the printed session_dir/render.py
 #    (hot-reloaded every 1s automatically!)
 
-# 6. Clean up when done (closes HUD pane + clears sidebar tokens)
+# 7. Clean up when done (closes HUD pane + clears sidebar tokens)
 herdr-hud stop
 ```
 
@@ -47,7 +50,7 @@ herdr-hud stop
 
 | Module | Responsibility |
 |---|---|
-| [config/defaults.json](config/defaults.json) | Externalized defaults (ratio, min rows, intervals, timeouts, sidebar tokens, watchdog patterns, `finops` bind/limits/pricing table) |
+| [config/defaults.json](config/defaults.json) | Externalized defaults (ratio, min rows, intervals, timeouts, sidebar tokens, watchdog patterns, `finops` bind/limits/pricing table, `resources` memory/WIP/reaper caps) |
 | [src/herdr_hud/ansi.py](src/herdr_hud/ansi.py) | ANSI-aware + East-Asian/Unicode display-width clipping & viewport fitting |
 | [src/herdr_hud/herdr_client.py](src/herdr_hud/herdr_client.py) | DI-friendly Herdr CLI/API port & subprocess adapter |
 | [src/herdr_hud/socket_client.py](src/herdr_hud/socket_client.py) | Direct Protocol 22 `herdr.sock` `AF_UNIX` client + `AdaptiveHerdrClient` backoff fallback |
@@ -58,8 +61,9 @@ herdr-hud stop
 | [src/herdr_hud/otlp_accumulator.py](src/herdr_hud/otlp_accumulator.py) | Thread-safe single-writer `finops.json` aggregator (`total_tokens`, `by_unit`, `by_slice`), multi-harness ingestion, and `0o600` PII-redacted rotating `otel-traces.jsonl` |
 | [src/herdr_hud/telemetry.py](src/herdr_hud/telemetry.py) | Loopback OTLP metadata (`otlp.json`), `ExecutionClockTracker` frozen-on-done clocks, `compute_unit_duration_sec`, `summarize_finops_usage`, and shell env formatting |
 | [src/herdr_hud/finops_view.py](src/herdr_hud/finops_view.py) | `build_otlp_env`, `evaluate_budget` (`budget_override_usd`), `$X.XX/$Y.YY` / `⚠ BUDGET` / `↻ FAILOVER` header badges, `format_machine_badge`, failover selector |
-| [src/herdr_hud/sdd.py](src/herdr_hud/sdd.py) | Zero-LLM SDD dashboard renderer (`plan.json` + `.orchestrator/state.json` + `finops.json` + worktree diffs + remote `@<machine>` non-stale handling) |
-| [src/herdr_hud/watchdog.py](src/herdr_hud/watchdog.py) | Zero-LLM Marathon Watchdog (`herdr-hud watch`: budget circuit breaker, worker `429` `quota_failover` busy-Lead retry, quota cooldown, stall & orphan-idle wakeups) |
+| [src/herdr_hud/sdd.py](src/herdr_hud/sdd.py) | Zero-LLM SDD dashboard renderer (`plan.json` + `.orchestrator/state.json` + `finops.json` + resource badges `⚠ MEM`/`⚠ WIP`/`♻ reaped` + worktree diffs + remote `@<machine>` non-stale handling) |
+| [src/herdr_hud/resource_guard.py](src/herdr_hud/resource_guard.py) | Pure-stdlib OS memory probe, secret-safe `ps -eo pid,ppid,rss,comm` RSS summary, 6-predicate merged-worker auto-reaper, WIP/OOM evaluator, and HUD badge renderer |
+| [src/herdr_hud/watchdog.py](src/herdr_hud/watchdog.py) | Zero-LLM Marathon Watchdog (`herdr-hud watch`: budget circuit breaker, worker `429` `quota_failover` busy-Lead retry, quota cooldown, OOM/WIP alerts & safe reaper, stall & orphan-idle wakeups) |
 | [src/herdr_hud/watchdog_filters.py](src/herdr_hud/watchdog_filters.py) | 3-state diff filter (`OUTSIDE`/`HEADER`/`HUNK`) & cooldown duration parser |
 | [src/herdr_hud/runner.py](src/herdr_hud/runner.py) | Flicker-free alt-screen TUI loop (`SIGWINCH`, DEC sync output, `1-4`/`Tab`/`h`/`j`/`k`/`q`/`r` keys) |
 | [src/herdr_hud/sidebar.py](src/herdr_hud/sidebar.py) | Native Herdr sidebar metadata pusher & safe `config.toml` setup with `herdr config check` |

@@ -90,10 +90,17 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     p_setup.add_argument("--dry-run", action="store_true", help="Preview changes without modifying config.toml.")
 
-    p_watch = sub.add_parser("watch", help="Run Zero-LLM Marathon Watchdog (quota cooldown, stall, idle wakeup).")
+    p_watch = sub.add_parser("watch", help="Run Zero-LLM Marathon Watchdog (quota cooldown, stall, idle wakeup, OOM/reaper).")
     p_watch.add_argument("--session-dir", default=None, help="Explicit session directory path.")
     p_watch.add_argument("--interval", type=float, default=None, help="Polling interval in seconds.")
     p_watch.add_argument("--once", action="store_true", help="Run a single watchdog evaluation tick and exit.")
+    p_watch.add_argument("--no-reap", action="store_true", help="Disable automated reaping of settled idle merged worker panes.")
+    p_watch.add_argument(
+        "--reap-merged-after-sec",
+        type=int,
+        default=None,
+        help="Grace period in seconds (10..3600) before auto-reaping settled idle merged worker panes.",
+    )
 
     p_otlp = sub.add_parser("otlp", help="Run loopback-only 127.0.0.1 OTLP/HTTP JSON FinOps collector.")
     p_otlp.add_argument("--port", type=int, default=0, help="Loopback TCP port (default: 0 for ephemeral).")
@@ -186,6 +193,8 @@ def _cmd_setup_sidebar(args: argparse.Namespace, cfg: AppConfig, _service: HudLi
 
 
 def _cmd_watch(args: argparse.Namespace, cfg: AppConfig, _service: HudLifecycleService) -> int:
+    if args.reap_merged_after_sec is not None and not (10 <= args.reap_merged_after_sec <= 3600):
+        raise ValueError("--reap-merged-after-sec must be between 10 and 3600")
     caller = read_caller_context()
     session_dir = resolve_session_dir(
         cfg.session,
@@ -194,7 +203,14 @@ def _cmd_watch(args: argparse.Namespace, cfg: AppConfig, _service: HudLifecycleS
         explicit_dir=args.session_dir,
     )
     herdr = create_herdr_client(cfg.herdr, transport=getattr(args, "transport", None))
-    dog = MarathonWatchdog(cfg=cfg, herdr=herdr, session_dir=session_dir, interval_sec=args.interval)
+    dog = MarathonWatchdog(
+        cfg=cfg,
+        herdr=herdr,
+        session_dir=session_dir,
+        interval_sec=args.interval,
+        auto_reap_override=(False if args.no_reap else None),
+        reap_after_override=args.reap_merged_after_sec,
+    )
     return dog.run_forever(once=args.once)
 
 

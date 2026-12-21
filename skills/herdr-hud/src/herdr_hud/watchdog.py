@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from . import finops_view
+from . import finops_view, resource_guard
 from .config import AppConfig
 from .event_stream import HerdrEventStream
 from .herdr_client import HerdrCommandError, HerdrPort
@@ -78,6 +78,9 @@ class MarathonWatchdog:
         sleep_fn: Callable[[float], None] = time.sleep,
         git_fingerprint_fn: Callable[[str], str] = default_git_fingerprint,
         event_stream: HerdrEventStream | None = None,
+        auto_reap_override: bool | None = None, reap_after_override: int | None = None,
+        mem_probe_fn: Callable[..., Mapping[str, Any]] | None = None,
+        rss_probe_fn: Callable[..., list[dict[str, Any]]] | None = None,
     ) -> None:
         self._cfg, self._herdr, self._session_dir = cfg, herdr, session_dir
         self._interval = interval_sec if interval_sec is not None else cfg.watchdog.poll_interval_sec
@@ -86,9 +89,13 @@ class MarathonWatchdog:
         self._unit_progress: dict[str, UnitProgress] = {}
         self._seen_quota_sigs: set[str] = set()
         self._lead_idle_since: float | None = None
+        self._resources = resource_guard.ResourceMonitor(
+            cfg.resources, auto_reap_override=auto_reap_override, reap_after_override=reap_after_override,
+            mem_probe_fn=mem_probe_fn, rss_probe_fn=rss_probe_fn,
+        )
 
     def _save_watchdog_state(self, hud_state: dict[str, Any], payload: Mapping[str, Any]) -> None:
-        hud_state["watchdog"] = dict(payload)
+        hud_state["watchdog"] = self._resources.attach_reap_history(payload, hud_state.get("watchdog"))
         write_json_atomic(self._session_dir / self._cfg.session.state_filename, hud_state)
 
     def _maybe_wake_lead(self, snapshot: Mapping[str, Any], lead_pane_id: str, message: str, now: float) -> bool:
@@ -277,6 +284,15 @@ class MarathonWatchdog:
                 {"status": "quota_cooldown", "target": hit_pane, "reason": hit_line, "resume_at": now + cooldown_sec, "updated_at": now},
             )
             return {"done": False, "action": "quota_cooldown"}
+
+        res_status, res_payload = self._resources.step(
+            herdr=self._herdr, snapshot=snapshot, orch_state=orch_state, plan=plan, hud_state=hud_state,
+            workspace_id=workspace_id, lead_pane_id=lead_pane_id, hud_pane_id=self._hud_pane_id, now=now,
+        )
+        if res_status:
+            woke = self._maybe_wake_lead(snapshot, lead_pane_id, resource_guard.build_resource_prompt(res_status, res_payload), now)
+            self._save_watchdog_state(hud_state, {"status": res_status, **res_payload, "woke": woke, "updated_at": now})
+            return {"done": False, "action": res_status}
 
         stalled_uid, stalled_pane = self._detect_stalled_unit(snapshot, units, now)
         if stalled_uid:

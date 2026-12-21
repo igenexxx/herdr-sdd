@@ -63,11 +63,16 @@ class CliHelpSmokeTest(unittest.TestCase):
                 self.assertIn("usage:", out.getvalue())
                 if argv[0] == "update":
                     self.assertIn("14/20 70%", out.getvalue())
+                if argv[0] == "watch":
+                    self.assertIn("--no-reap", out.getvalue())
+                    self.assertIn("--reap-merged-after-sec", out.getvalue())
 
     def test_bin_entrypoint_help_and_version_subprocess(self) -> None:
         for argv, expected in (
             (["--help"], "usage: herdr-hud"),
             (["update", "--help"], "14/20 70%"),
+            (["watch", "--help"], "--no-reap"),
+            (["watch", "--help"], "--reap-merged-after-sec"),
             (["otlp", "--help"], "--budget-usd"),
             (["otlp-env", "--help"], "--format"),
             (["--version"], "herdr-hud 2.0.0"),

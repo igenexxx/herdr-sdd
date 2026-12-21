@@ -17,6 +17,7 @@ from .finops_view import (
     resolve_finops_data,
 )
 from .pulse import format_duration
+from .resource_guard import render_resource_badge
 from .state import read_json_file
 from .telemetry import compute_unit_duration_sec, format_unit_finops_badge
 
@@ -295,6 +296,7 @@ def _build_header_line(
             style(f"Shift #{shift}", fg="gray") if shift else "",
             stale_badge,
             *render_header_status_badges(finops, plan, hud_state, ts, active_slice=slug),
+            render_resource_badge(hud_state),
         )
         if p
     ]
