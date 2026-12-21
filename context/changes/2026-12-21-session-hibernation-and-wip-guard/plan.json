@@ -1,0 +1,144 @@
+{
+  "schemaVersion": "1.0",
+  "changeSlug": "2026-12-21-session-hibernation-and-wip-guard",
+  "tier": "M",
+  "baseBranch": "main",
+  "immutablePaths": [
+    "context/architecture/guardrails-and-nfr.md",
+    "context/changes/2026-12-21-session-hibernation-and-wip-guard/README.md",
+    "context/changes/2026-12-21-session-hibernation-and-wip-guard/spec.md",
+    "context/changes/2026-12-21-session-hibernation-and-wip-guard/gates.md",
+    "context/changes/2026-12-21-session-hibernation-and-wip-guard/plan.json",
+    "install.sh",
+    "herdr-plugin.toml"
+  ],
+  "globalVerifyCmds": [
+    "ruff check --isolated --target-version py310 mcp_server mcp_server/herdr-sdd-mcp plugin plugin/herdr-sdd-doctor skills/herdr-hud/src skills/herdr-hud/tests skills/herdr-orchestrate/scripts skills/herdr-orchestrate/tests tests",
+    "node skills/repo-context/scripts/validate-context.mjs --repo . --mode active"
+  ],
+  "allowTestSkips": false,
+  "allowLintSuppressions": false,
+  "allowTestDeletions": false,
+  "units": [
+    {
+      "id": "u01",
+      "title": "Session-ID hibernation, resume-plan, REAPABLE_PANES_PRESENT override guard & orchestrate docs",
+      "role": "dev-back",
+      "mode": "write",
+      "modelTier": "paired",
+      "dependsOn": [],
+      "ownedPaths": [
+        "skills/herdr-orchestrate/**"
+      ],
+      "readRoute": [
+        "AGENTS.md",
+        "context/architecture/data-contracts.md",
+        "context/architecture/guardrails-and-nfr.md",
+        "context/changes/2026-12-21-session-hibernation-and-wip-guard/spec.md",
+        "skills/herdr-orchestrate/scripts/orch-guard.py",
+        "skills/herdr-orchestrate/scripts/capacity_guard.py",
+        "skills/herdr-orchestrate/scripts/capacity_probes.py",
+        "skills/herdr-orchestrate/scripts/capacity_slots.py",
+        "skills/herdr-orchestrate/scripts/harness_probe.py",
+        "skills/herdr-orchestrate/config/model-routing.json",
+        "skills/herdr-orchestrate/SKILL.md"
+      ],
+      "verifyCmds": [
+        "ruff check --isolated --target-version py310 skills/herdr-orchestrate/scripts skills/herdr-orchestrate/tests",
+        "python3 -m unittest discover -s skills/herdr-orchestrate/tests -v",
+        "python3 skills/herdr-orchestrate/scripts/orch-guard.py hibernate-slot --help >/dev/null",
+        "python3 skills/herdr-orchestrate/scripts/orch-guard.py resume-plan --help >/dev/null"
+      ],
+      "requiredGates": ["qa", "rev"],
+      "browserGate": false
+    },
+    {
+      "id": "u02",
+      "title": "Watchdog-independent Tier-M live WIP & hibernated badges in herdr-hud",
+      "role": "dev-back",
+      "mode": "write",
+      "modelTier": "paired",
+      "dependsOn": [],
+      "ownedPaths": [
+        "skills/herdr-hud/**"
+      ],
+      "readRoute": [
+        "AGENTS.md",
+        "context/architecture/data-contracts.md",
+        "context/architecture/guardrails-and-nfr.md",
+        "context/changes/2026-12-21-session-hibernation-and-wip-guard/spec.md",
+        "skills/herdr-hud/src/herdr_hud/resource_guard.py",
+        "skills/herdr-hud/src/herdr_hud/sdd.py",
+        "skills/herdr-hud/src/herdr_hud/canvas.py",
+        "skills/herdr-hud/src/herdr_hud/runner.py",
+        "skills/herdr-hud/SKILL.md"
+      ],
+      "verifyCmds": [
+        "ruff check --isolated --target-version py310 skills/herdr-hud/src skills/herdr-hud/tests",
+        "(cd skills/herdr-hud && PYTHONPATH=src python3 -m unittest discover -s tests -v)"
+      ],
+      "requiredGates": ["qa", "rev"],
+      "browserGate": false
+    },
+    {
+      "id": "u03",
+      "title": "Full QA matrix, LOC/byte guardrails & live G6 hibernation/WIP HUD gates",
+      "role": "qa",
+      "mode": "readonly",
+      "modelTier": "balanced",
+      "dependsOn": ["u01", "u02"],
+      "readRoute": [
+        "context/changes/2026-12-21-session-hibernation-and-wip-guard/spec.md",
+        "context/changes/2026-12-21-session-hibernation-and-wip-guard/gates.md"
+      ],
+      "verifyCmds": [
+        "python3 -m unittest discover -s tests -v",
+        "(cd skills/herdr-hud && PYTHONPATH=src python3 -m unittest discover -s tests -v)",
+        "python3 -m unittest discover -s skills/herdr-orchestrate/tests -v",
+        "node --test skills/repo-context/scripts/validate-context.test.mjs"
+      ],
+      "browserGate": false
+    },
+    {
+      "id": "u04",
+      "title": "Independent security, session-ID injection, prefix-preservation & LOC/contract diff review",
+      "role": "rev",
+      "mode": "readonly",
+      "modelTier": "frontier",
+      "dependsOn": ["u01", "u02"],
+      "readRoute": [
+        "context/architecture/guardrails-and-nfr.md",
+        "context/architecture/data-contracts.md",
+        "context/architecture/conventions.md",
+        "context/changes/2026-12-21-session-hibernation-and-wip-guard/spec.md"
+      ],
+      "verifyCmds": [
+        "ruff check --isolated --target-version py310 skills/herdr-hud/src skills/herdr-hud/tests skills/herdr-orchestrate/scripts skills/herdr-orchestrate/tests tests"
+      ],
+      "browserGate": false
+    },
+    {
+      "id": "u05",
+      "title": "Fold verified deltas into canonical docs & archive change pack",
+      "role": "docs",
+      "mode": "write",
+      "modelTier": "balanced",
+      "allowImmutableEdits": true,
+      "dependsOn": ["u03", "u04"],
+      "ownedPaths": [
+        "context/**",
+        "AGENTS.md"
+      ],
+      "readRoute": [
+        "context/index.md",
+        "context/changes/2026-12-21-session-hibernation-and-wip-guard/README.md",
+        "context/changes/2026-12-21-session-hibernation-and-wip-guard/spec.md",
+        "context/changes/2026-12-21-session-hibernation-and-wip-guard/gates.md"
+      ],
+      "verifyCmds": [
+        "node skills/repo-context/scripts/validate-context.mjs --repo . --mode active --strict"
+      ],
+      "browserGate": false
+    }
+  ]
+}
