@@ -1,0 +1,170 @@
+{
+  "schemaVersion": "1.0",
+  "changeSlug": "2026-12-21-worker-lifecycle-and-oom-guard",
+  "tier": "M",
+  "baseBranch": "main",
+  "immutablePaths": [
+    "context/architecture/guardrails-and-nfr.md",
+    "context/changes/2026-12-21-worker-lifecycle-and-oom-guard/README.md",
+    "context/changes/2026-12-21-worker-lifecycle-and-oom-guard/spec.md",
+    "context/changes/2026-12-21-worker-lifecycle-and-oom-guard/gates.md",
+    "context/changes/2026-12-21-worker-lifecycle-and-oom-guard/plan.json",
+    "install.sh",
+    "herdr-plugin.toml"
+  ],
+  "globalVerifyCmds": [
+    "ruff check --isolated --target-version py310 mcp_server mcp_server/herdr-sdd-mcp plugin plugin/herdr-sdd-doctor skills/herdr-hud/src skills/herdr-hud/tests skills/herdr-orchestrate/scripts skills/herdr-orchestrate/tests tests",
+    "node skills/repo-context/scripts/validate-context.mjs --repo . --mode active"
+  ],
+  "allowTestSkips": false,
+  "allowLintSuppressions": false,
+  "allowTestDeletions": false,
+  "units": [
+    {
+      "id": "u01",
+      "title": "Admission control, fixed reusable slot pool & cleanup hints in herdr-orchestrate",
+      "role": "dev-back",
+      "mode": "write",
+      "modelTier": "paired",
+      "dependsOn": [],
+      "ownedPaths": [
+        "skills/herdr-orchestrate/**"
+      ],
+      "readRoute": [
+        "AGENTS.md",
+        "context/architecture/data-contracts.md",
+        "context/architecture/guardrails-and-nfr.md",
+        "context/changes/2026-12-21-worker-lifecycle-and-oom-guard/spec.md",
+        "skills/herdr-orchestrate/scripts/orch-guard.py",
+        "skills/herdr-orchestrate/scripts/event_log.py",
+        "skills/herdr-orchestrate/config/model-routing.json",
+        "skills/herdr-orchestrate/SKILL.md"
+      ],
+      "verifyCmds": [
+        "ruff check --isolated --target-version py310 skills/herdr-orchestrate/scripts skills/herdr-orchestrate/tests",
+        "python3 -m unittest discover -s skills/herdr-orchestrate/tests -v"
+      ],
+      "requiredGates": ["qa", "rev"],
+      "browserGate": false
+    },
+    {
+      "id": "u02",
+      "title": "Watchdog memory/WIP alerts, secret-safe RSS probe & 6-predicate auto-reaper in herdr-hud",
+      "role": "dev-back",
+      "mode": "write",
+      "modelTier": "paired",
+      "dependsOn": [],
+      "ownedPaths": [
+        "skills/herdr-hud/**"
+      ],
+      "readRoute": [
+        "AGENTS.md",
+        "context/architecture/data-contracts.md",
+        "context/architecture/guardrails-and-nfr.md",
+        "context/changes/2026-12-21-worker-lifecycle-and-oom-guard/spec.md",
+        "skills/herdr-hud/src/herdr_hud/watchdog.py",
+        "skills/herdr-hud/src/herdr_hud/config.py",
+        "skills/herdr-hud/src/herdr_hud/cli.py",
+        "skills/herdr-hud/src/herdr_hud/sdd.py",
+        "skills/herdr-hud/config/defaults.json",
+        "skills/herdr-hud/SKILL.md"
+      ],
+      "verifyCmds": [
+        "ruff check --isolated --target-version py310 skills/herdr-hud/src skills/herdr-hud/tests",
+        "(cd skills/herdr-hud && PYTHONPATH=src python3 -m unittest discover -s tests -v)"
+      ],
+      "requiredGates": ["qa", "rev"],
+      "browserGate": false
+    },
+    {
+      "id": "u03",
+      "title": "CTX-016 capacity/profile plan schema & doctor resource diagnostics",
+      "role": "dev-back",
+      "mode": "write",
+      "modelTier": "balanced",
+      "dependsOn": [],
+      "ownedPaths": [
+        "skills/repo-context/**",
+        "plugin/**",
+        "tests/test_plugin_and_doctor.py"
+      ],
+      "readRoute": [
+        "AGENTS.md",
+        "context/architecture/data-contracts.md",
+        "context/architecture/conventions.md",
+        "context/changes/2026-12-21-worker-lifecycle-and-oom-guard/spec.md",
+        "skills/repo-context/schemas/change-plan.schema.json",
+        "skills/repo-context/config/validator-rules.json",
+        "skills/repo-context/scripts/lib/rules-plan.mjs",
+        "plugin/doctor.py"
+      ],
+      "verifyCmds": [
+        "ruff check --isolated --target-version py310 plugin plugin/herdr-sdd-doctor tests/test_plugin_and_doctor.py",
+        "python3 -m unittest tests/test_plugin_and_doctor.py -v",
+        "node --test skills/repo-context/scripts/validate-context.test.mjs"
+      ],
+      "requiredGates": ["qa", "rev"],
+      "browserGate": false
+    },
+    {
+      "id": "u04",
+      "title": "Full QA matrix & live G5 capacity/reaper/doctor/spike verification",
+      "role": "qa",
+      "mode": "readonly",
+      "modelTier": "balanced",
+      "dependsOn": ["u01", "u02", "u03"],
+      "readRoute": [
+        "context/changes/2026-12-21-worker-lifecycle-and-oom-guard/spec.md",
+        "context/changes/2026-12-21-worker-lifecycle-and-oom-guard/gates.md"
+      ],
+      "verifyCmds": [
+        "python3 -m unittest discover -s tests",
+        "(cd skills/herdr-hud && PYTHONPATH=src python3 -m unittest discover -s tests)",
+        "python3 -m unittest discover -s skills/herdr-orchestrate/tests",
+        "node --test skills/repo-context/scripts/validate-context.test.mjs"
+      ],
+      "browserGate": false
+    },
+    {
+      "id": "u05",
+      "title": "Independent security, reaper-safety & LOC/contract diff review",
+      "role": "rev",
+      "mode": "readonly",
+      "modelTier": "frontier",
+      "dependsOn": ["u01", "u02", "u03"],
+      "readRoute": [
+        "context/architecture/guardrails-and-nfr.md",
+        "context/architecture/data-contracts.md",
+        "context/architecture/conventions.md",
+        "context/changes/2026-12-21-worker-lifecycle-and-oom-guard/spec.md"
+      ],
+      "verifyCmds": [
+        "ruff check --isolated --target-version py310 plugin plugin/herdr-sdd-doctor skills/herdr-hud/src skills/herdr-hud/tests skills/herdr-orchestrate/scripts skills/herdr-orchestrate/tests tests"
+      ],
+      "browserGate": false
+    },
+    {
+      "id": "u06",
+      "title": "Fold verified deltas into canonical docs & archive change pack",
+      "role": "docs",
+      "mode": "write",
+      "modelTier": "balanced",
+      "allowImmutableEdits": true,
+      "dependsOn": ["u04", "u05"],
+      "ownedPaths": [
+        "context/**",
+        "AGENTS.md"
+      ],
+      "readRoute": [
+        "context/index.md",
+        "context/changes/2026-12-21-worker-lifecycle-and-oom-guard/README.md",
+        "context/changes/2026-12-21-worker-lifecycle-and-oom-guard/spec.md",
+        "context/changes/2026-12-21-worker-lifecycle-and-oom-guard/gates.md"
+      ],
+      "verifyCmds": [
+        "node skills/repo-context/scripts/validate-context.mjs --repo . --mode active --strict"
+      ],
+      "browserGate": false
+    }
+  ]
+}
