@@ -15,38 +15,19 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any, TextIO
 
+from . import herdr_insights, pulse, telemetry
 from .ansi import RESET, fit_lines_to_viewport
 from .canvas import CanvasContext, is_full_frame_renderer, render_canvas
 from .config import AppConfig
 from .event_stream import HerdrEventStream
 from .herdr_client import HerdrCommandError, HerdrPort
-from .herdr_insights import (
-    empty_detection,
-    extract_workspace_tabs,
-    merge_detections,
-    parse_pane_detection,
-)
 from .otlp_collector import start_embedded_otlp
-from .pulse import (
-    STATUS_PRIORITY,
-    StatusClockTracker,
-    WorkerBadgeData,
-    build_utility_workers,
-    extract_workspace_workers,
-    related_workspace_ids,
-    render_pulse_bar,
-    select_utility_candidates,
-)
+from .pulse import WorkerBadgeData
+from .resource_view import compute_live_resource_summary
+from .sdd import load_sdd_state_and_plan
 from .sidebar import sync_sidebar_metadata
 from .socket_client import AdaptiveHerdrClient, SocketHerdrClient
 from .state import read_json_file, write_json_atomic
-from .telemetry import (
-    compute_session_elapsed_sec,
-    format_pulse_usage_label,
-    read_otlp_endpoint,
-    resolve_active_slice,
-    summarize_finops_usage,
-)
 
 ALT_SCREEN_ENTER = "\x1b[?1049h\x1b[?25l\x1b[?7l"
 ALT_SCREEN_LEAVE = "\x1b[?7h\x1b[?25h\x1b[?1049l"
@@ -65,15 +46,17 @@ def build_snapshot_payload(
     workers: list[WorkerBadgeData], lead_bg_shells: int = 0, tabs: Sequence[Mapping[str, Any]] = (),
     detection: Mapping[str, Any] | None = None, ui: Mapping[str, Any] | None = None,
     otlp_endpoint: str = "", usage_summary: Mapping[str, Any] | None = None,
+    live_resources: Mapping[str, Any] | None = None,
     now: float, tick: int, cols: int, canvas_rows: int,
 ) -> dict[str, Any]:
     """Build the unified JSON payload saved to snapshot.json and piped to render scripts."""
     return {
-        "now": now, "tick": tick, "elapsed_sec": compute_session_elapsed_sec(session, state, now),
+        "now": now, "tick": tick, "elapsed_sec": telemetry.compute_session_elapsed_sec(session, state, now),
         "lead_bg_shells": lead_bg_shells,
         "otlp_endpoint": otlp_endpoint or None,
-        "usage_summary": dict(usage_summary) if usage_summary is not None else summarize_finops_usage(None, otlp_endpoint=otlp_endpoint),
-        "detection": dict(detection) if detection is not None else empty_detection(),
+        "usage_summary": dict(usage_summary) if usage_summary is not None else telemetry.summarize_finops_usage(None, otlp_endpoint=otlp_endpoint),
+        "live_resources": dict(live_resources) if live_resources is not None else None,
+        "detection": dict(detection) if detection is not None else herdr_insights.empty_detection(),
         "tabs": [dict(t) for t in tabs],
         "ui": dict(ui) if ui is not None else {"view": 1, "hide_done": False, "scroll": 0},
         "viewport": {"cols": cols, "canvas_rows": canvas_rows, "total_rows": canvas_rows + 1},
@@ -97,10 +80,10 @@ class HudRunner:
         self._interval = interval_sec if interval_sec is not None else cfg.hud.refresh_interval_sec
         self._out, self._enable_otlp = out or sys.stdout, enable_otlp
         self._clock, self._size_fn, self._events = clock, size_fn or self._terminal_size, event_stream
-        self._hud_pane_id, self._tracker, self._stop, self._dirty = "", StatusClockTracker(), False, True
+        self._hud_pane_id, self._tracker, self._stop, self._dirty = "", pulse.StatusClockTracker(), False, True
         self._last_sidebar_sync = self._last_utility_poll = self._last_bg_poll = 0.0
         self._active_utility_ids: frozenset[str] = frozenset()
-        self._detection: dict[str, Any] = empty_detection()
+        self._detection: dict[str, Any] = herdr_insights.empty_detection()
         self._view, self._hide_done, self._scroll = 1, False, 0
 
     def _probe_active_utilities(self, candidates: list[Mapping[str, Any]], now: float) -> frozenset[str]:
@@ -130,10 +113,10 @@ class HudRunner:
         if (now - self._last_bg_poll) < self._cfg.pulse.lead_bg_poll_interval_sec:
             return self._detection
         lines = max(20, self._cfg.pulse.lead_bg_tail_lines)
-        lead_det = parse_pane_detection(self._herdr.pane_read_detection(lead_pane_id, lines=lines)) if lead_pane_id else empty_detection()
+        lead_det = herdr_insights.parse_pane_detection(self._herdr.pane_read_detection(lead_pane_id, lines=lines)) if lead_pane_id else herdr_insights.empty_detection()
         active = [w for w in agent_workers if not w.is_lead and not w.is_utility and w.status == "working"][:2]
-        worker_dets = [(w.label, parse_pane_detection(self._herdr.pane_read_detection(w.pane_id, lines=lines))) for w in active]
-        self._detection = merge_detections(lead_det, worker_dets)
+        worker_dets = [(w.label, herdr_insights.parse_pane_detection(self._herdr.pane_read_detection(w.pane_id, lines=lines))) for w in active]
+        self._detection = herdr_insights.merge_detections(lead_det, worker_dets)
         self._last_bg_poll = now
         return self._detection
 
@@ -160,7 +143,7 @@ class HudRunner:
         project_dir = str(session.get("project_dir") or os.getcwd())
         sdd_enabled = bool(session.get("sdd_enabled", False))
         plan_path = str(session.get("plan_path", ""))
-        elapsed_sec = compute_session_elapsed_sec(session, state, now)
+        elapsed_sec = telemetry.compute_session_elapsed_sec(session, state, now)
 
         snapshot: Mapping[str, Any] = {}
         snapshot_error = ""
@@ -170,42 +153,50 @@ class HudRunner:
             snapshot_error = str(exc)
 
         tracked_tabs = frozenset(str(t) for t in session.get("worker_tabs", []) if t)
-        agent_workers = extract_workspace_workers(
+        agent_workers = pulse.extract_workspace_workers(
             snapshot, workspace_id=workspace_id, lead_pane_id=lead_pane_id, hud_pane_id=hud_pane_id,
             state=state, tracker=self._tracker, now=now, tracked_tabs=tracked_tabs,
         )
         custom_workers = state.get("workers") if isinstance(state.get("workers"), Mapping) else {}
         tracked_panes = frozenset(str(k) for k in custom_workers)
         util_workers: list[WorkerBadgeData] = []
-        detection = empty_detection()
+        detection = herdr_insights.empty_detection()
         tabs: list[dict[str, Any]] = []
+        live_resources: dict[str, Any] | None = None
         if not snapshot_error:
-            candidates = select_utility_candidates(
+            candidates = pulse.select_utility_candidates(
                 snapshot, workspace_id=workspace_id, hud_pane_id=hud_pane_id,
                 agent_pane_ids=frozenset(w.pane_id for w in agent_workers),
                 tracked_panes=tracked_panes, tracked_tabs=tracked_tabs,
                 label_prefixes=self._cfg.pulse.utility_label_prefixes, max_panes=self._cfg.pulse.max_utility_panes,
             )
             active_utils = self._probe_active_utilities(candidates, now)
-            util_workers = build_utility_workers(
+            util_workers = pulse.build_utility_workers(
                 snapshot, candidates, active_utils,
                 workspace_id=workspace_id, state=state, tracker=self._tracker, now=now,
             )
             detection = self._probe_pane_detections(lead_pane_id, agent_workers, now)
-            tabs = extract_workspace_tabs(snapshot, related_workspace_ids(snapshot, workspace_id))
+            tabs = herdr_insights.extract_workspace_tabs(snapshot, pulse.related_workspace_ids(snapshot, workspace_id))
+            orch_state, plan = load_sdd_state_and_plan(project_dir, plan_path=plan_path, state_max_age_sec=self._cfg.sdd.state_max_age_sec, now=now)[:2] if (sdd_enabled and project_dir) else ({}, {})
+            live_resources = compute_live_resource_summary(
+                snapshot, orch_state, plan=plan, workspace_id=workspace_id,
+                lead_pane_id=lead_pane_id, hud_pane_id=hud_pane_id,
+                max_live_workers=self._cfg.resources.max_live_workers,
+                max_global_agents=self._cfg.resources.max_global_agents,
+            )
         lead_bg_shells = int(detection.get("bg_shells", 0))
-        workers = sorted([*agent_workers, *util_workers], key=lambda w: (w.is_lead, STATUS_PRIORITY.get(w.status, 9), w.label))
+        workers = sorted([*agent_workers, *util_workers], key=lambda w: (w.is_lead, pulse.STATUS_PRIORITY.get(w.status, 9), w.label))
 
         snapshot_path = self._session_dir / self._cfg.session.snapshot_filename
         finops = read_json_file(self._session_dir / self._cfg.finops.finops_filename)
-        otlp_endpoint = read_otlp_endpoint(self._session_dir, session)
-        active_slice = resolve_active_slice(state, project_dir=project_dir, plan_path=plan_path)
-        usage_summary = summarize_finops_usage(finops, active_slice=active_slice, otlp_endpoint=otlp_endpoint)
+        otlp_endpoint = telemetry.read_otlp_endpoint(self._session_dir, session)
+        active_slice = telemetry.resolve_active_slice(state, project_dir=project_dir, plan_path=plan_path)
+        usage_summary = telemetry.summarize_finops_usage(finops, active_slice=active_slice, otlp_endpoint=otlp_endpoint)
         payload = build_snapshot_payload(
             snapshot=snapshot, session=session, state=state, workers=workers,
             lead_bg_shells=lead_bg_shells, tabs=tabs, detection=detection,
             ui={"view": self._view, "hide_done": self._hide_done, "scroll": self._scroll},
-            otlp_endpoint=otlp_endpoint, usage_summary=usage_summary,
+            otlp_endpoint=otlp_endpoint, usage_summary=usage_summary, live_resources=live_resources,
             now=now, tick=tick, cols=cols, canvas_rows=effective_rows,
         )
         if finops:
@@ -216,11 +207,11 @@ class HudRunner:
             sync_sidebar_metadata(self._herdr, self._cfg, workspace_id=workspace_id, state=state)
             self._last_sidebar_sync = now
 
-        pulse = render_pulse_bar(
+        pulse_bar = pulse.render_pulse_bar(
             cols=cols, tick=tick, elapsed_sec=elapsed_sec,
             goal=str(state.get("goal", "")), workers=workers, snapshot_error=snapshot_error,
             lead_bg_shells=lead_bg_shells, lead_subagents=int(detection.get("subagent_count", 0)),
-            tokens_text=format_pulse_usage_label(usage_summary),
+            tokens_text=telemetry.format_pulse_usage_label(usage_summary),
         )
         live_pane_ids = (
             frozenset(str(p["pane_id"]) for p in snapshot.get("panes", []) if isinstance(p, Mapping) and p.get("pane_id"))
@@ -236,13 +227,13 @@ class HudRunner:
             state=state, workers=workers, payload=payload, timeout_sec=self._cfg.hud.renderer_timeout_sec,
             max_error_preview_chars=self._cfg.hud.max_error_preview_chars, project_dir=project_dir,
             sdd_enabled=sdd_enabled, plan_path=plan_path, sdd_state_max_age_sec=self._cfg.sdd.state_max_age_sec,
-            live_pane_ids=live_pane_ids, live_tab_ids=live_tab_ids,
+            live_pane_ids=live_pane_ids, live_tab_ids=live_tab_ids, live_resources=live_resources,
         )
         raw_canvas = render_canvas(canvas_ctx)
         if full_frame:
             return build_frame(fit_lines_to_viewport(raw_canvas, total_rows, cols))
         fitted_canvas = fit_lines_to_viewport(raw_canvas, canvas_rows, cols)
-        return build_frame([pulse, *fitted_canvas])
+        return build_frame([pulse_bar, *fitted_canvas])
 
     def _install_signals(self) -> None:
         def _handle_stop(_signum: int, _frame: Any) -> None:

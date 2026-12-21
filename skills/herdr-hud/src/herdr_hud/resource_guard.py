@@ -139,6 +139,10 @@ def _index_slot_panes(orch_state: Mapping[str, Any]) -> dict[str, str] | None:
         if last_units is not None and not isinstance(last_units, list):
             return None
         status = str(slot.get("status", "")).strip().lower() or "busy"
+        if status == "hibernated":
+            if direct := str(slot.get("paneId") or slot.get("pane_id") or "").strip():
+                by_pane.setdefault(direct, "hibernated")
+            continue
         pids: list[str] = []
         if direct := str(slot.get("paneId") or slot.get("pane_id") or "").strip():
             pids.append(direct)
@@ -146,7 +150,8 @@ def _index_slot_panes(orch_state: Mapping[str, Any]) -> dict[str, str] | None:
             if isinstance(ref, str) and (mapped := unit_panes.get(ref.strip())):
                 pids.extend(mapped)
         for pid in pids:
-            if by_pane.get(pid) is None or (by_pane[pid] == "free" and status != "free"):
+            prev = by_pane.get(pid)
+            if prev is None or prev == "hibernated" or (prev == "free" and status != "free"):
                 by_pane[pid] = status
     return by_pane
 

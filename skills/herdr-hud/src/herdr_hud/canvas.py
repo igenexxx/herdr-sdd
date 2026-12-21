@@ -43,6 +43,7 @@ class CanvasContext:
     sdd_state_max_age_sec: int | None = None
     live_pane_ids: frozenset[str] | None = None
     live_tab_ids: frozenset[str] | None = None
+    live_resources: Mapping[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -281,6 +282,7 @@ def render_fallback_canvas(ctx: CanvasContext) -> list[str]:
                 plan_path=ctx.plan_path, live_pane_ids=ctx.live_pane_ids,
                 live_tab_ids=ctx.live_tab_ids, state_max_age_sec=ctx.sdd_state_max_age_sec,
                 session_dir=ctx.session_dir, finops=ctx.payload.get("finops"),
+                live_resources=ctx.live_resources,
             ))
         if view == 1:
             if not lines:

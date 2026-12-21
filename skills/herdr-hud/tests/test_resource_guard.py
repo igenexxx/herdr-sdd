@@ -19,6 +19,7 @@ from herdr_hud.cli import main as cli_main
 from herdr_hud.config import HudConfigurationError, default_config_path, load_config
 from herdr_hud.herdr_client import HerdrCommandError, PaneRect
 from herdr_hud.resource_guard import (
+    _index_slot_panes,
     attach_reap_history,
     evaluate_resources,
     find_reapable_panes,
@@ -26,6 +27,11 @@ from herdr_hud.resource_guard import (
     probe_process_rss_summary,
     reap_merged_panes,
     render_resource_badge,
+)
+from herdr_hud.resource_view import (
+    compute_live_resource_summary,
+    count_hibernated_sessions,
+    render_live_resource_badges,
 )
 from herdr_hud.watchdog import MarathonWatchdog
 
@@ -989,6 +995,170 @@ class SixPredicateReaperAndWatchdogTest(unittest.TestCase):
                 lead_pane_id="w9:lead", hud_pane_id="", available_mb=4000, min_available_mem_mb=1200, workspace_id="w9",
             )
         self.assertEqual([c["pane_id"] for c in cands_bad_hud], ["w9:ok"])
+
+    def test_hibernated_slot_excluded_from_reaping_never_crashes_and_never_blocks_other_panes(self) -> None:
+        snapshot = {
+            "workspaces": [{"workspace_id": "w9"}],
+            "agents": [
+                {"pane_id": "w9:lead", "workspace_id": "w9", "agent_status": "idle"},
+                {"pane_id": "w9:p-hib-direct", "workspace_id": "w9", "agent_status": "idle"},
+                {"pane_id": "w9:p-reused-free", "workspace_id": "w9", "agent_status": "idle"},
+                {"pane_id": "w9:p-other-merged", "workspace_id": "w9", "agent_status": "done"},
+            ],
+        }
+        orch_state = {
+            "units": [
+                {"id": "u-hib-closed", "status": "merged", "paneId": "w9:p-reused-free"},
+                {"id": "u-hib-direct", "status": "merged", "paneId": "w9:p-hib-direct"},
+                {"id": "u-free", "status": "merged", "paneId": "w9:p-reused-free"},
+                {"id": "u-other", "status": "merged", "paneId": "w9:p-other-merged"},
+            ],
+            "slots": {
+                # Closed hibernated slot (paneId=None, tabId=None) whose old unit shared w9:p-reused-free
+                "slot-hib-closed": {
+                    "slotId": "slot-hib-closed", "paneId": None, "tabId": None,
+                    "status": "hibernated", "lastUnits": ["u-hib-closed"],
+                },
+                # Adversarial hibernated slot still carrying a direct paneId
+                "slot-hib-direct": {
+                    "slotId": "slot-hib-direct", "paneId": "w9:p-hib-direct", "tabId": None,
+                    "status": "hibernated", "lastUnits": ["u-hib-direct"],
+                },
+                # Active free slot reusing w9:p-reused-free: hibernated slot must NOT block its low-mem reaping
+                "slot-free-reused": {
+                    "slotId": "slot-free-reused", "paneId": "w9:p-reused-free", "status": "free", "lastUnits": ["u-free"],
+                },
+            },
+        }
+        indexed = _index_slot_panes(orch_state)
+        self.assertIsNotNone(indexed)
+        assert indexed is not None
+        self.assertEqual(indexed.get("w9:p-hib-direct"), "hibernated")
+        self.assertEqual(indexed.get("w9:p-reused-free"), "free")
+
+        # Healthy memory: only unslotted merged pane is reapable (hibernated & free slots excluded)
+        healthy = find_reapable_panes(
+            snapshot, orch_state, lead_pane_id="w9:lead", hud_pane_id="w9:hud",
+            available_mb=4000, min_available_mem_mb=1200, workspace_id="w9",
+        )
+        self.assertEqual([c["pane_id"] for c in healthy], ["w9:p-other-merged"])
+
+        # Low memory: free slot on w9:p-reused-free IS reapable (not blocked by hibernated slot!), while w9:p-hib-direct stays excluded
+        low_mem = find_reapable_panes(
+            snapshot, orch_state, lead_pane_id="w9:lead", hud_pane_id="w9:hud",
+            available_mb=600, min_available_mem_mb=1200, workspace_id="w9",
+        )
+        self.assertEqual([c["pane_id"] for c in low_mem], ["w9:p-reused-free", "w9:p-other-merged"])
+
+    def test_live_resource_summary_and_badges_zero_subprocess_overrides_global_and_precedence(self) -> None:
+        snapshot = {
+            "workspaces": [
+                {"workspace_id": "w9", "worktree": {"repo_root": "/repo/main"}},
+                {"workspace_id": "w9-wt", "worktree": {"repo_root": "/repo/main"}},
+                {"workspace_id": "w-ext", "worktree": {"repo_root": "/repo/other"}},
+            ],
+            "agents": [
+                {"pane_id": "w9:lead", "workspace_id": "w9", "agent_status": "idle"},
+                {"pane_id": "w9:hud", "workspace_id": "w9", "agent_status": "idle"},
+                {"pane_id": "w9:wd", "workspace_id": "w9", "agent_status": "idle"},
+                {"pane_id": "w9:otlp", "workspace_id": "w9", "agent_status": "idle"},
+                {"pane_id": "w9:w1", "workspace_id": "w9", "agent_status": "working"},
+                {"pane_id": "w9:w2", "workspace_id": "w9", "agent_status": "working"},
+                {"pane_id": "w9-wt:w3", "workspace_id": "w9-wt", "agent_status": "working"},
+                {"pane_id": "w9:w4", "workspace_id": "w9", "agent_status": "idle"},
+                {"pane_id": "w9-wt:w5", "workspace_id": "w9-wt", "agent_status": "done"},
+            ],
+        }
+        orch_state = {
+            "hud": {"hudPaneId": "w9:hud"},
+            "watchdogPaneId": "w9:wd",
+            "otlpPaneId": "w9:otlp",
+            "units": [
+                {"id": "u01", "status": "running", "paneId": "w9:w1"},
+                {"id": "u02", "status": "running", "paneId": "w9:w2"},
+                {"id": "u03", "status": "running", "paneId": "w9-wt:w3"},
+                {"id": "u04", "status": "merged", "paneId": "w9:w4"},
+                {"id": "u05", "status": "done", "paneId": "w9-wt:w5"},
+            ],
+            "slots": {
+                "slot-hib-1": {"slotId": "slot-hib-1", "paneId": None, "status": "hibernated", "lastUnits": ["u-h1"]},
+                "slot-hib-2": {"slotId": "slot-hib-2", "paneId": None, "status": "hibernated", "lastUnits": ["u-h2"]},
+            },
+            "hibernatedSessions": {"u-h1": {"sessionId": "sess-1"}, "u-h2": {"sessionId": "sess-2"}},
+        }
+        with (
+            mock.patch.dict(os.environ, {"HERDR_PANE_ID": ""}),
+            mock.patch("subprocess.run", side_effect=AssertionError("subprocess.run forbidden in live HUD path")) as no_sub,
+        ):
+            summary = compute_live_resource_summary(
+                snapshot, orch_state, workspace_id="w9", lead_pane_id="w9:lead", hud_pane_id="",
+            )
+            self.assertEqual(summary, {
+                "live_workers": 5, "max_live_workers": 3, "global_agents": 9, "max_global_agents": 6,
+                "reapable_count": 2, "hibernated_count": 2, "wip_exceeded": True,
+            })
+            badges = render_live_resource_badges({}, summary)
+            plain = [strip_ansi(b) for b in badges]
+            self.assertEqual(plain, ["⚠ WIP 5/3·2 idle", "💤 2 hib"])
+            # 5 >= 3 + 2 -> bold red; hibernated -> dim gray
+            self.assertIn("\x1b[1m", badges[0])
+            self.assertIn("203m", badges[0])
+            self.assertIn("\x1b[2m", badges[1])
+
+            # Plan / orch_state overrides for maxLiveWorkers and maxGlobalAgents (invalid/bool ignored)
+            summary_ov = compute_live_resource_summary(
+                snapshot, {**orch_state, "maxLiveWorkers": True},
+                plan={"maxLiveWorkers": 5, "maxGlobalAgents": 10},
+                workspace_id="w9", lead_pane_id="w9:lead",
+            )
+            self.assertEqual(summary_ov["max_live_workers"], 5)
+            self.assertEqual(summary_ov["max_global_agents"], 10)
+            self.assertFalse(summary_ov["wip_exceeded"])
+
+            # Global agent overflow while workspace workers <= max_live_workers -> ⚠ WIP 7/6
+            global_snap = {
+                "workspaces": [{"workspace_id": "w9"}, {"workspace_id": "w-ext"}],
+                "agents": [
+                    {"pane_id": "w9:lead", "workspace_id": "w9", "agent_status": "idle"},
+                    {"pane_id": "w9:w1", "workspace_id": "w9", "agent_status": "working"},
+                    *[
+                        {"pane_id": f"w-ext:a{i}", "workspace_id": "w-ext", "agent_status": "working"}
+                        for i in range(5)
+                    ],
+                ],
+            }
+            global_summary = compute_live_resource_summary(
+                global_snap, {}, workspace_id="w9", lead_pane_id="w9:lead",
+            )
+            self.assertEqual(global_summary["live_workers"], 1)
+            self.assertEqual(global_summary["global_agents"], 7)
+            self.assertTrue(global_summary["wip_exceeded"])
+            global_badges = render_live_resource_badges({}, global_summary)
+            self.assertEqual([strip_ansi(b) for b in global_badges], ["⚠ WIP 7/6"])
+            self.assertIn("221m", global_badges[0])
+
+            # Watchdog alert precedence: low_memory / worker_limit_exceeded win cleanly without duplicate ⚠ WIP
+            mem_badges = render_live_resource_badges({"watchdog": {"status": "low_memory", "available_mb": 512}}, summary)
+            self.assertEqual([strip_ansi(b) for b in mem_badges], ["⚠ MEM 512M", "💤 2 hib"])
+            wd_wip_badges = render_live_resource_badges(
+                {"watchdog": {"status": "worker_limit_exceeded", "live_workers": 4, "max_live_workers": 3}}, summary,
+            )
+            self.assertEqual([strip_ansi(b) for b in wd_wip_badges], ["⚠ WIP 4/3", "💤 2 hib"])
+
+            # Healthy watching with reaped_count keeps ♻ N reaped + 💤 N hib; WIP overflow overrides ♻ N reaped
+            healthy_badges = render_live_resource_badges(
+                {"watchdog": {"status": "watching", "reaped_count": 3}}, summary_ov,
+            )
+            self.assertEqual([strip_ansi(b) for b in healthy_badges], ["♻ 3 reaped", "💤 2 hib"])
+            override_badges = render_live_resource_badges(
+                {"watchdog": {"status": "watching", "reaped_count": 3}}, summary,
+            )
+            self.assertEqual([strip_ansi(b) for b in override_badges], ["⚠ WIP 5/3·2 idle", "💤 2 hib"])
+
+            # Fallback hibernated_count from slots when hibernatedSessions absent
+            self.assertEqual(count_hibernated_sessions({"slots": orch_state["slots"]}), 2)
+            self.assertEqual(count_hibernated_sessions({"hibernatedSessions": {}, "slots": orch_state["slots"]}), 0)
+            no_sub.assert_not_called()
 
 
 if __name__ == "__main__":

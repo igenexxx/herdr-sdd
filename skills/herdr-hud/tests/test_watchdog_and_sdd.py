@@ -16,6 +16,8 @@ from herdr_hud.ansi import strip_ansi
 from herdr_hud.config import HudConfigurationError, default_config_path, load_config
 from herdr_hud.finops_view import build_failover_prompt, format_machine_badge
 from herdr_hud.herdr_client import HerdrCommandError, PaneRect
+from herdr_hud.resource_view import compute_live_resource_summary
+from herdr_hud.runner import HudRunner
 from herdr_hud.sdd import (
     _format_unit_row,
     _render_gate_pills,
@@ -1314,6 +1316,127 @@ class SddAndWatchdogTest(unittest.TestCase):
             )[0])
             self.assertIn("🛡 Watchdog", reap_hdr)
             self.assertIn("♻ 2 reaped", reap_hdr)
+
+    def test_tier_m_hud_runner_and_sdd_dashboard_render_live_wip_and_hibernated_without_watchdog_or_subprocesses(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            sdir = root / "session"
+            sdir.mkdir()
+            change_dir = root / "context" / "changes" / "2026-12-21-hib"
+            change_dir.mkdir(parents=True)
+            (change_dir / "plan.json").write_text(
+                json.dumps({
+                    "changeSlug": "2026-12-21-hib",
+                    "tier": "M",
+                    "units": [
+                        {"id": "u01", "title": "Back 1", "role": "dev-back"},
+                        {"id": "u02", "title": "Back 2", "role": "dev-back"},
+                        {"id": "u03", "title": "Back 3", "role": "dev-back"},
+                        {"id": "u04", "title": "Idle merged 1", "role": "dev-back"},
+                        {"id": "u05", "title": "Idle merged 2", "role": "dev-back"},
+                    ],
+                }),
+                encoding="utf-8",
+            )
+            orch_dir = root / ".orchestrator"
+            orch_dir.mkdir()
+            orch_state = {
+                "changeSlug": "2026-12-21-hib",
+                "tier": "M",
+                "units": [
+                    {"id": "u01", "status": "running", "paneId": "w9:p2"},
+                    {"id": "u02", "status": "running", "paneId": "w9:p3"},
+                    {"id": "u03", "status": "running", "paneId": "w9:p4"},
+                    {"id": "u04", "status": "merged", "paneId": "w9:p5"},
+                    {"id": "u05", "status": "merged", "paneId": "w9:p6"},
+                ],
+                "hibernatedSessions": {
+                    "u06": {"unitId": "u06", "sessionId": "sess-06"},
+                    "u07": {"unitId": "u07", "sessionId": "sess-07"},
+                },
+            }
+            (orch_dir / "state.json").write_text(json.dumps(orch_state), encoding="utf-8")
+            (sdir / "session.json").write_text(
+                json.dumps({
+                    "workspace_id": "w9", "tab_id": "w9:t1", "lead_pane_id": "w9:p1", "hud_pane_id": "w9:hud",
+                    "project_dir": str(root), "sdd_enabled": True, "started_at": 1000.0,
+                }),
+                encoding="utf-8",
+            )
+            # Empty watchdog entry (Tier M without herdr-hud watch!)
+            (sdir / "state.json").write_text(json.dumps({"goal": "Tier M Live WIP"}), encoding="utf-8")
+
+            snap_payload = {
+                "workspaces": [{"workspace_id": "w9"}],
+                "tabs": [{"tab_id": "w9:t1", "workspace_id": "w9", "label": "lead"}],
+                "panes": [
+                    {"pane_id": pid, "workspace_id": "w9", "tab_id": "w9:t1"}
+                    for pid in ("w9:p1", "w9:hud", "w9:p2", "w9:p3", "w9:p4", "w9:p5", "w9:p6")
+                ],
+                "agents": [
+                    {"pane_id": "w9:p1", "workspace_id": "w9", "agent": "agy", "agent_status": "working"},
+                    {"pane_id": "w9:p2", "workspace_id": "w9", "agent": "agy", "agent_status": "working"},
+                    {"pane_id": "w9:p3", "workspace_id": "w9", "agent": "agy", "agent_status": "working"},
+                    {"pane_id": "w9:p4", "workspace_id": "w9", "agent": "agy", "agent_status": "working"},
+                    {"pane_id": "w9:p5", "workspace_id": "w9", "agent": "agy", "agent_status": "idle"},
+                    {"pane_id": "w9:p6", "workspace_id": "w9", "agent": "agy", "agent_status": "done"},
+                ],
+            }
+
+            class _TierMHerdr(FakeWatchHerdr):
+                def snapshot(self) -> Mapping[str, Any]:
+                    return snap_payload
+
+            runner = HudRunner(
+                cfg=self.cfg, herdr=_TierMHerdr(), session_dir=sdir,
+                clock=lambda: 1005.0, size_fn=lambda: (160, 8),
+            )
+            with (
+                mock.patch.dict(os.environ, {"HERDR_PANE_ID": ""}),
+                mock.patch("subprocess.run", side_effect=AssertionError("subprocess.run must not run in 1 Hz HUD")) as no_sub,
+            ):
+                frame = runner.render_once(tick=1)
+                plain_frame = strip_ansi(frame)
+                self.assertIn("⚠ WIP 5/3·2 idle", plain_frame)
+                self.assertIn("💤 2 hib", plain_frame)
+
+                written_snap = json.loads((sdir / "snapshot.json").read_text(encoding="utf-8"))
+                self.assertEqual(written_snap["live_resources"], {
+                    "live_workers": 5, "max_live_workers": 3, "global_agents": 6, "max_global_agents": 6,
+                    "reapable_count": 2, "hibernated_count": 2, "wip_exceeded": True,
+                })
+
+                # Direct render_sdd_dashboard() with live_resources=None still surfaces fallback 💤 2 hib from state.json
+                fallback_hdr = strip_ansi(render_sdd_dashboard(str(root), {}, cols=160, max_rows=5, now=1005.0)[0])
+                self.assertIn("💤 2 hib", fallback_hdr)
+                self.assertNotIn("⚠ WIP", fallback_hdr)
+
+                # Direct render_sdd_dashboard() with explicit live_resources renders both badges; watchdog takes precedence
+                live_res = compute_live_resource_summary(
+                    snap_payload, orch_state, workspace_id="w9", lead_pane_id="w9:p1", hud_pane_id="w9:hud",
+                )
+                wd_hdr = strip_ansi(render_sdd_dashboard(
+                    str(root), {"watchdog": {"status": "low_memory", "available_mb": 420}},
+                    cols=160, max_rows=5, now=1005.0, live_resources=live_res,
+                )[0])
+                self.assertIn("⚠ MEM 420M", wd_hdr)
+                self.assertIn("💤 2 hib", wd_hdr)
+                self.assertNotIn("⚠ WIP", wd_hdr)
+
+                # Non-SDD session exposes live_resources from snapshot without leaking .orchestrator hibernatedSessions
+                (sdir / "session.json").write_text(
+                    json.dumps({
+                        "workspace_id": "w9", "tab_id": "w9:t1", "lead_pane_id": "w9:p1", "hud_pane_id": "w9:hud",
+                        "project_dir": str(root), "sdd_enabled": False, "started_at": 1000.0,
+                    }),
+                    encoding="utf-8",
+                )
+                runner.render_once(tick=2)
+                non_sdd_snap = json.loads((sdir / "snapshot.json").read_text(encoding="utf-8"))
+                self.assertEqual(non_sdd_snap["live_resources"]["hibernated_count"], 0)
+                self.assertEqual(non_sdd_snap["live_resources"]["reapable_count"], 0)
+                self.assertEqual(non_sdd_snap["live_resources"]["live_workers"], 5)
+                no_sub.assert_not_called()
 
 
 if __name__ == "__main__":

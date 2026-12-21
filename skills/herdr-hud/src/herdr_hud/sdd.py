@@ -17,51 +17,29 @@ from .finops_view import (
     resolve_finops_data,
 )
 from .pulse import format_duration
-from .resource_guard import render_resource_badge
+from .resource_view import count_hibernated_sessions, render_live_resource_badges
 from .state import read_json_file
 from .telemetry import compute_unit_duration_sec, format_unit_finops_badge
 
-__all__ = ["_render_watchdog_badge", "discover_active_plan", "render_sdd_dashboard"]
+__all__ = ["_render_watchdog_badge", "discover_active_plan", "load_sdd_state_and_plan", "render_sdd_dashboard"]
 
 _ACTIVE_STATUSES: frozenset[str] = frozenset({"running", "briefed", "review"})
 
 _UNIT_STATUS_STYLE: Mapping[str, tuple[str, str]] = {
-    "merged": ("✓", "green"),
-    "done": ("✓", "green"),
-    "running": ("▸", "cyan"),
-    "briefed": ("▸", "cyan"),
-    "review": ("▸", "yellow"),
-    "blocked": ("⚠", "red"),
-    "failed": ("✗", "red"),
-    "stale": ("◌", "gray"),
-    "skipped": ("–", "gray"),
-    "pending": ("○", "gray"),
+    "merged": ("✓", "green"), "done": ("✓", "green"), "running": ("▸", "cyan"),
+    "briefed": ("▸", "cyan"), "review": ("▸", "yellow"), "blocked": ("⚠", "red"),
+    "failed": ("✗", "red"), "stale": ("◌", "gray"), "skipped": ("–", "gray"), "pending": ("○", "gray"),
 }
 
 _UNIT_PRIORITY: Mapping[str, int] = {
-    "blocked": 0,
-    "failed": 1,
-    "running": 2,
-    "review": 3,
-    "briefed": 4,
-    "stale": 5,
-    "pending": 6,
-    "merged": 7,
-    "done": 8,
-    "skipped": 9,
+    "blocked": 0, "failed": 1, "running": 2, "review": 3, "briefed": 4,
+    "stale": 5, "pending": 6, "merged": 7, "done": 8, "skipped": 9,
 }
 
 _GATE_GLYPH: Mapping[str, tuple[str, str]] = {
-    "pass": ("✓", "green"),
-    "done": ("✓", "green"),
-    "merged": ("✓", "green"),
-    "running": ("⠋", "cyan"),
-    "fail": ("✗", "red"),
-    "failed": ("✗", "red"),
-    "blocked": ("⚠", "red"),
-    "stale": ("◌", "gray"),
-    "skipped": ("–", "gray"),
-    "pending": ("○", "gray"),
+    "pass": ("✓", "green"), "done": ("✓", "green"), "merged": ("✓", "green"),
+    "running": ("⠋", "cyan"), "fail": ("✗", "red"), "failed": ("✗", "red"),
+    "blocked": ("⚠", "red"), "stale": ("◌", "gray"), "skipped": ("–", "gray"), "pending": ("○", "gray"),
 }
 
 _DIFF_INS_RE = re.compile(r"(\d+)\s+insertion")
@@ -275,10 +253,24 @@ def _format_unit_row(
     )
 
 
+def load_sdd_state_and_plan(
+    project_dir: str, *, plan_path: str = "", state_max_age_sec: int | None = None, now: float | None = None,
+) -> tuple[Mapping[str, Any], Mapping[str, Any], bool, int | None]:
+    """Load effective orchestrator state and active plan.json with staleness metadata."""
+    root = Path(project_dir)
+    ts = time.time() if now is None else now
+    state_file = root / ".orchestrator" / "state.json"
+    orch_state = read_json_file(state_file)
+    is_stale, state_age_sec = _state_freshness(state_file, ts, state_max_age_sec)
+    plan = _resolve_plan(root, plan_path, orch_state, is_stale=is_stale)
+    effective_state = orch_state if _state_matches_plan(orch_state, plan) else {}
+    return effective_state, plan, is_stale, state_age_sec
+
+
 def _build_header_line(
     effective_state: Mapping[str, Any], plan: Mapping[str, Any], units: list[dict[str, Any]],
     hud_state: Mapping[str, Any], *, ts: float, is_stale: bool, state_age_sec: int | None,
-    finops: Mapping[str, Any] | None = None,
+    finops: Mapping[str, Any] | None = None, live_resources: Mapping[str, Any] | None = None,
 ) -> str:
     slug = str(effective_state.get("changeSlug") or plan.get("changeSlug") or "")
     tier = str(effective_state.get("tier") or plan.get("tier") or "")
@@ -296,7 +288,7 @@ def _build_header_line(
             style(f"Shift #{shift}", fg="gray") if shift else "",
             stale_badge,
             *render_header_status_badges(finops, plan, hud_state, ts, active_slice=slug),
-            render_resource_badge(hud_state),
+            *render_live_resource_badges(hud_state, live_resources),
         )
         if p
     ]
@@ -308,17 +300,15 @@ def render_sdd_dashboard(
     now: float | None = None, plan_path: str = "", live_pane_ids: frozenset[str] | None = None,
     live_tab_ids: frozenset[str] | None = None, state_max_age_sec: int | None = None,
     session_dir: Path | str | None = None, finops: Mapping[str, Any] | None = None,
+    live_resources: Mapping[str, Any] | None = None,
 ) -> list[str]:
     """Render compact SDD header + prioritized unit/gate/diff rows for Layer 2 HUD."""
     if not project_dir or max_rows <= 0:
         return []
-    root = Path(project_dir)
     ts = time.time() if now is None else now
-    state_file = root / ".orchestrator" / "state.json"
-    orch_state = read_json_file(state_file)
-    is_stale, state_age_sec = _state_freshness(state_file, ts, state_max_age_sec)
-    plan = _resolve_plan(root, plan_path, orch_state, is_stale=is_stale)
-    effective_state = orch_state if _state_matches_plan(orch_state, plan) else {}
+    effective_state, plan, is_stale, state_age_sec = load_sdd_state_and_plan(
+        project_dir, plan_path=plan_path, state_max_age_sec=state_max_age_sec, now=ts,
+    )
     raw_units = _merge_units(effective_state, plan)
     if not raw_units:
         return []
@@ -327,9 +317,12 @@ def render_sdd_dashboard(
         for u in raw_units
     ]
     finops_data = resolve_finops_data(finops, hud_state, session_dir)
+    effective_resources = live_resources if live_resources is not None else (
+        {"hibernated_count": hib} if (hib := count_hibernated_sessions(effective_state)) > 0 else None
+    )
     header = _build_header_line(
         effective_state, plan, units, hud_state, ts=ts, is_stale=is_stale,
-        state_age_sec=state_age_sec, finops=finops_data,
+        state_age_sec=state_age_sec, finops=finops_data, live_resources=effective_resources,
     )
     ordered = sorted(units, key=lambda u: (_UNIT_PRIORITY.get(str(u.get("status", "pending")), 10), str(u.get("id", ""))))
     diff_budget = 3
