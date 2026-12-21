@@ -8,7 +8,7 @@ import os
 import re
 import subprocess
 import sys
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -34,7 +34,7 @@ __all__ = [
     "DEFAULT_CAPACITY", "GATE_ROLES", "TERMINAL_UNIT_STATUSES", "CapacityRunnerFn",
     "check_capacity", "check_int", "enforce_init_worktree_capacity", "find_unit",
     "load_capacity_defaults", "pick_limit", "probe_live_agents", "probe_memory_mb",
-    "record_capacity_override", "terminal_cleanup_hint", "utc_now",
+    "reapable_panes_rejection", "record_capacity_override", "terminal_cleanup_hint", "utc_now",
 ]
 
 _ACTIVE_UNIT_STATUSES: frozenset[str] = frozenset({"running", "briefed", "review"})
@@ -133,17 +133,54 @@ def _pane_unit_index(state: Mapping[str, Any]) -> tuple[dict[str, Mapping[str, A
     return (by_pane, busy, tracked)
 
 
+def _hibernated_index(state: Mapping[str, Any]) -> tuple[set[str], set[str]]:
+    hib_units: set[str] = set()
+    hib_panes: set[str] = set()
+    raw_hib = state.get("hibernatedSessions")
+    if isinstance(raw_hib, Mapping):
+        for uid, rec in raw_hib.items():
+            if not isinstance(rec, Mapping):
+                continue
+            if u := str(rec.get("unitId") or uid or "").strip():
+                hib_units.add(u)
+            if cp := str(rec.get("closedPaneId") or "").strip():
+                hib_panes.add(cp)
+    for s in (state.get("slots") if isinstance(state.get("slots"), Mapping) else {}).values():
+        if isinstance(s, Mapping) and s.get("status") == "hibernated":
+            if u := str(s.get("unitId") or "").strip():
+                hib_units.add(u)
+            if sp := str(s.get("paneId") or "").strip():
+                hib_panes.add(sp)
+    return (hib_units, hib_panes)
+
+
+def reapable_panes_rejection(reapable: Sequence[Mapping[str, Any]], *, queued: bool = False) -> dict[str, Any]:
+    return {
+        "ok": False,
+        "code": "REAPABLE_PANES_PRESENT",
+        "reason": (
+            "Hibernate or close settled terminal worker panes first "
+            "(orch-guard.py hibernate-slot + herdr pane close), or pass --force-override."
+        ),
+        "reapableMergedPanes": list(reapable),
+        "warnings": [],
+        **({"queued": True} if queued else {}),
+    }
+
+
 def _offline_agent_census(
-    st: Mapping[str, Any], eff_ws: str, excluded: set[str], unit_by_pane: Mapping[str, Mapping[str, Any]], busy_panes: set[str],
+    st: Mapping[str, Any], eff_ws: str, excluded: set[str], unit_by_pane: Mapping[str, Mapping[str, Any]],
+    busy_panes: set[str], hib_units: set[str], hib_panes: set[str],
 ) -> dict[str, Any]:
     live_keys: set[str] = set()
     reapable: list[dict[str, Any]] = []
     umap = units_by_id(st)
     for u in (st.get("units") or ()):
         if isinstance(u, Mapping) and str(u.get("status") or "") in _ACTIVE_UNIT_STATUSES:
+            uid = str(u.get("id") or "").strip()
             pid = str(u.get("paneId") or "").strip()
-            if pid not in excluded:
-                live_keys.add(pid or f"unit:{u.get('id')}")
+            if uid not in hib_units and pid not in excluded and pid not in hib_panes:
+                live_keys.add(pid or f"unit:{uid}")
     for sid, s in (st.get("slots") if isinstance(st.get("slots"), Mapping) else {}).items():
         if isinstance(s, Mapping):
             sp = slot_panes(s, umap)
@@ -155,10 +192,12 @@ def _offline_agent_census(
                 live_keys.add(pid)
     for pid in (st.get("ownedPanes") or ()):
         p = str(pid or "").strip()
-        if p and p not in excluded and p not in busy_panes and p in unit_by_pane and str(unit_by_pane[p].get("status") or "") in TERMINAL_UNIT_STATUSES:
-            live_keys.add(p)
+        if p and p not in excluded and p not in busy_panes and p not in hib_panes and p in unit_by_pane:
             u = unit_by_pane[p]
-            reapable.append({"paneId": p, "tabId": u.get("tabId"), "unitId": str(u.get("id") or ""), "unitStatus": str(u.get("status")), "agentStatus": "idle"})
+            uid = str(u.get("id") or "")
+            if str(u.get("status") or "") in TERMINAL_UNIT_STATUSES and uid not in hib_units:
+                live_keys.add(p)
+                reapable.append({"paneId": p, "tabId": u.get("tabId"), "unitId": uid, "unitStatus": str(u.get("status")), "agentStatus": "idle"})
     return {"ok": True, "code": "OK", "offline": True, "workspace": eff_ws, "globalLiveAgents": len(live_keys), "workspaceLiveWorkers": len(live_keys), "reapableMergedPanes": reapable, "agents": []}
 
 
@@ -173,8 +212,9 @@ def probe_live_agents(
     eff_ws = (workspace or str(st.get("workspaceId") or "").strip() or (eff_lead.split(":", 1)[0] if ":" in eff_lead else "") or str(env_map.get("HERDR_WORKSPACE_ID") or "").strip())
     excluded = {str(p).strip() for p in (eff_lead, hud.get("hudPaneId"), st.get("watchdogPaneId"), st.get("otlpPaneId")) if isinstance(p, str) and p.strip()}
     unit_by_pane, busy_panes, tracked_panes = _pane_unit_index(st)
+    hib_units, hib_panes = _hibernated_index(st)
     if offline:
-        return _offline_agent_census(st, eff_ws, excluded, unit_by_pane, busy_panes)
+        return _offline_agent_census(st, eff_ws, excluded, unit_by_pane, busy_panes, hib_units, hib_panes)
     rc, out, err = _exec_cmd(["herdr", "agent", "list"], timeout=4.0, runner=runner)
     if rc != 0:
         return {"ok": False, "code": "AGENT_PROBE_FAILED", "reason": f"herdr agent list failed (rc={rc}): {(err or out).strip() or f'exit {rc}'}", "globalLiveAgents": 0, "workspaceLiveWorkers": 0, "reapableMergedPanes": [], "agents": []}
@@ -195,9 +235,11 @@ def probe_live_agents(
         agents.append({"paneId": pid, "workspaceId": ws, "tabId": tid, "status": status, "kind": str(item.get("agent") or item.get("kind") or "").strip()})
         if (not eff_ws or ws == eff_ws or (pid and pid in tracked_panes)) and pid not in excluded:
             ws_workers += 1
-            if status in {"idle", "done"} and pid in unit_by_pane and pid not in busy_panes and str(unit_by_pane[pid].get("status") or "") in TERMINAL_UNIT_STATUSES:
+            if status in {"idle", "done"} and pid in unit_by_pane and pid not in busy_panes and pid not in hib_panes:
                 u = unit_by_pane[pid]
-                reapable.append({"paneId": pid, "tabId": tid or u.get("tabId"), "unitId": str(u.get("id") or ""), "unitStatus": str(u.get("status")), "agentStatus": status})
+                uid = str(u.get("id") or "")
+                if str(u.get("status") or "") in TERMINAL_UNIT_STATUSES and uid not in hib_units:
+                    reapable.append({"paneId": pid, "tabId": tid or u.get("tabId"), "unitId": uid, "unitStatus": str(u.get("status")), "agentStatus": status})
     return {"ok": True, "code": "OK", "offline": False, "workspace": eff_ws, "globalLiveAgents": len(agents), "workspaceLiveWorkers": ws_workers, "reapableMergedPanes": reapable, "agents": agents}
 
 
@@ -242,7 +284,7 @@ def check_capacity(
     return {"ok": True, "code": "OK", "reason": None, "metrics": metrics, "reapableMergedPanes": agents["reapableMergedPanes"], "warnings": warnings}
 
 
-def enforce_init_worktree_capacity(args: argparse.Namespace) -> dict[str, Any]:
+def enforce_init_worktree_capacity(args: argparse.Namespace, *, agent_runner: CapacityRunnerFn | None = None) -> dict[str, Any]:
     """Run admission check for orch-guard init-worktree (verify retarget/slot reuse; audit overrides)."""
     wt, plan_path = Path(args.worktree), Path(args.plan)
     try:
@@ -269,13 +311,25 @@ def enforce_init_worktree_capacity(args: argparse.Namespace) -> dict[str, Any]:
     if wt_exists or audited_unit_slot:
         return {"ok": True, "skipped": True, "warnings": []}
     if bool(getattr(args, "skip_capacity_check", False)):
+        is_offline = bool(getattr(args, "offline", False))
+        force_override = bool(getattr(args, "force_override", False))
+        reapable: list[dict[str, Any]] = []
+        if not is_offline:
+            live = probe_live_agents(state=st, offline=False, runner=agent_runner)
+            if live.get("ok"):
+                reapable = list(live.get("reapableMergedPanes") or [])
+        if reapable and not force_override:
+            return reapable_panes_rejection(reapable)
+        metrics: dict[str, Any] = {"branch": args.branch, "worktree": str(wt)}
+        if force_override:
+            metrics.update({"forceOverride": True, "reapableCount": len(reapable)})
         record_capacity_override(
             state_path, decisions_path, actor="lead", unit_id=args.unit,
-            reason="init-worktree --skip-capacity-check",
-            metrics={"branch": args.branch, "worktree": str(wt)},
+            reason="init-worktree --skip-capacity-check", metrics=metrics,
         )
         return {"ok": True, "skipped": True, "override": True, "warnings": ["Capacity check skipped via --skip-capacity-check (logged to decisions.md and events.jsonl)."]}
     return check_capacity(
         state_path=state_path, plan_path=plan_path, unit_id=args.unit,
-        allow_unknown_mem=not bool(getattr(args, "strict_mem", False)), offline=bool(getattr(args, "offline", False)),
+        allow_unknown_mem=not bool(getattr(args, "strict_mem", False)),
+        offline=bool(getattr(args, "offline", False)), agent_runner=agent_runner,
     )

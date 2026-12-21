@@ -163,8 +163,8 @@ def _is_ide_only_help(help_text: str, detected: Mapping[str, Any], harness: Mapp
 def _unusable_result(kind: str, binary: str, cfg: Mapping[str, Any], warning: str) -> dict[str, Any]:
     return {
         "kind": kind, "binary": binary, "usable": False, "modelFlag": None, "effortFlag": None,
-        "fallbackFlag": None, "autoTierFlag": None, "settingsFlag": None, "supportedEfforts": [],
-        "autoApproveFlags": [], "modelsSubcommand": None, "discoveredModels": [],
+        "fallbackFlag": None, "autoTierFlag": None, "settingsFlag": None, "resumeFlag": None,
+        "supportedEfforts": [], "autoApproveFlags": [], "modelsSubcommand": None, "discoveredModels": [],
         "classifiedTiers": {str(t): [] for t in cfg["validModelTiers"]}, "warnings": [warning],
     }
 
@@ -261,6 +261,7 @@ def _probe_single_binary(
         "kind": kind, "binary": binary, "usable": True, "modelFlag": detected.get("modelFlag"),
         "effortFlag": detected.get("effortFlag"), "fallbackFlag": detected.get("fallbackFlag"),
         "autoTierFlag": detected.get("autoTierFlag"), "settingsFlag": detected.get("settingsFlag"),
+        "resumeFlag": detected.get("resumeFlag"),
         "supportedEfforts": detected["supportedEfforts"], "autoApproveFlags": detected["autoApproveFlags"],
         "modelsSubcommand": effective_list_cmd, "discoveredModels": discovered,
         "classifiedTiers": classify_and_rank_models(discovered, cfg=cfg, kind=kind), "warnings": warnings,
@@ -305,7 +306,7 @@ def load_or_probe_capabilities(
         known = {**known, **{k: probe_harness_capabilities(k, cfg=cfg, runner_fn=runner_fn) for k in missing}}
         if cache_path is not None:
             _write_json_atomic(cache_path, {"schemaVersion": cfg["schemaVersion"], "probedAtEpoch": ts, "harnesses": known})
-    return {k: dict(known[k]) for k in norm_kinds if k in known}
+    return {k: {"resumeFlag": None, **known[k]} for k in norm_kinds if k in known}
 
 
 def format_auto_approve_flags(

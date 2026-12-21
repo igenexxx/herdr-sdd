@@ -125,7 +125,8 @@ def backfill_slot_coords(
     """Backfill missing slot paneId/tabId/worktree from explicit flags or bound units."""
     explicit = {"paneId": pane_id, "tabId": tab_id, "worktree": worktree}
     candidates = _slot_candidate_units(slot)
-    for field in _COORD_FIELDS:
+    fields = ("worktree",) if slot.get("status") == "hibernated" else _COORD_FIELDS
+    for field in fields:
         ov = explicit[field]
         if isinstance(ov, str) and ov.strip():
             slot[field] = ov.strip()
@@ -144,6 +145,8 @@ def backfill_slot_coords(
 
 
 def slot_panes(slot: Mapping[str, Any], units_map: Mapping[str, Mapping[str, Any]]) -> set[str]:
+    if slot.get("status") == "hibernated":
+        return set()
     panes: set[str] = set()
     pid = slot.get("paneId")
     if isinstance(pid, str) and pid.strip():
@@ -271,4 +274,4 @@ def terminal_cleanup_hint(state: Mapping[str, Any] | None, unit_id: str | None, 
     if not pane_id and not tab_id:
         return None
     worktree = unit.get("worktree") if unit.get("worktree") is not None else unit_patch.get("worktree")
-    return {"action": "close_or_retarget", "unitId": uid, "paneId": pane_id, "tabId": tab_id, "worktree": worktree}
+    return {"action": "hibernate_or_close", "unitId": uid, "paneId": pane_id, "tabId": tab_id, "worktree": worktree}

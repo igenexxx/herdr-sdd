@@ -22,6 +22,7 @@ from capacity_probes import (
     pick_limit,
     probe_live_agents,
     probe_memory_mb,
+    reapable_panes_rejection,
     record_capacity_override,
     terminal_cleanup_hint,
     utc_now,
@@ -33,6 +34,7 @@ from capacity_slots import (
     units_by_id,
 )
 from event_log import locked_state_update
+from session_hibernate import hibernate_slot
 
 __all__ = [
     "DEFAULT_CAPACITY", "GATE_ROLES", "TERMINAL_UNIT_STATUSES", "CapacityRunnerFn",
@@ -83,9 +85,9 @@ def _inflight_probe_adjustment(
 def claim_slot(
     state_path: Path, *, unit_id: str, role: str, kind: str, mode: str = "write",
     plan_path: Path | None = None, config_path: Path | None = None, max_slots: int | None = None,
-    weight: int | None = None, skip_capacity_check: bool = False, workspace: str | None = None,
-    lead_pane: str | None = None, allow_unknown_mem: bool = False, offline: bool = False,
-    pane_id: str | None = None, tab_id: str | None = None, worktree: str | None = None,
+    weight: int | None = None, skip_capacity_check: bool = False, force_override: bool = False,
+    workspace: str | None = None, lead_pane: str | None = None, allow_unknown_mem: bool = False,
+    offline: bool = False, pane_id: str | None = None, tab_id: str | None = None, worktree: str | None = None,
     decisions_path: Path | None = None,
     agent_runner: CapacityRunnerFn | None = None, mem_runner: CapacityRunnerFn | None = None,
     platform_name: str | None = None, meminfo_path: Path | None = None, env: Mapping[str, str] | None = None,
@@ -98,6 +100,9 @@ def claim_slot(
     pl, defaults = (_read_json_optional(plan_path) if plan_path else {}), load_capacity_defaults(config_path)
     pre_state = _read_json_optional(state_path)
     live_probe = probe_live_agents(state=pre_state, workspace=workspace, lead_pane=lead_pane, offline=offline, runner=agent_runner, env=env)
+    reapable = list(live_probe.get("reapableMergedPanes") or []) if live_probe.get("ok") else []
+    if skip_capacity_check and not offline and reapable and not force_override:
+        return reapable_panes_rejection(reapable, queued=True)
     if not offline and not skip_capacity_check and not live_probe.get("ok"):
         return {**live_probe, "queued": True}
     live_by_pane = (
@@ -201,6 +206,8 @@ def claim_slot(
     except _SlotRejected as rej:
         return rej.result
     if skip_capacity_check and override_ctx:
+        if force_override:
+            override_ctx.update({"forceOverride": True, "reapableCount": len(reapable)})
         record_capacity_override(
             state_path, decisions_path, actor="lead", unit_id=unit_id,
             reason="claim-slot --skip-capacity-check", metrics=override_ctx,
@@ -211,10 +218,18 @@ def claim_slot(
 def release_slot(
     state_path: Path, *, unit_id: str | None = None, slot_id: str | None = None, action: str = "park",
     pane_id: str | None = None, tab_id: str | None = None, worktree: str | None = None,
+    session_id: str | None = None, reason: str = "await-gate", offline: bool = False,
+    config_path: Path | None = None, agent_runner: CapacityRunnerFn | None = None, probe_runner: Any = None,
 ) -> dict[str, Any]:
-    """Release a slot under flock, backfilling coordinates and parking or removing it."""
-    if action not in {"park", "close"}:
+    """Release a slot under flock, parking, closing, or hibernating its resumable session."""
+    if action not in {"park", "close", "hibernate"}:
         raise ValueError(f"Invalid release action: {action!r}")
+    if action == "hibernate":
+        return hibernate_slot(
+            state_path, unit_id=unit_id, slot_id=slot_id, pane_id=pane_id, tab_id=tab_id,
+            worktree=worktree, session_id=session_id, reason=reason, config_path=config_path,
+            offline=offline, agent_runner=agent_runner, probe_runner=probe_runner,
+        )
     if not unit_id and not slot_id:
         raise ValueError("release-slot requires --unit or --slot")
     released: dict[str, Any] = {}
@@ -257,8 +272,9 @@ def _cmd_claim_slot(args: argparse.Namespace) -> int:
         Path(args.state), unit_id=args.unit, role=args.role, kind=args.kind, mode=args.mode,
         plan_path=Path(args.plan) if args.plan else None, config_path=Path(args.model_config) if args.model_config else None,
         max_slots=args.max_slots, weight=args.weight, skip_capacity_check=bool(args.skip_capacity_check),
-        workspace=args.workspace, lead_pane=args.lead_pane, allow_unknown_mem=bool(args.allow_unknown_mem),
-        offline=bool(args.offline), pane_id=args.pane, tab_id=args.tab, worktree=args.worktree,
+        force_override=bool(args.force_override), workspace=args.workspace, lead_pane=args.lead_pane,
+        allow_unknown_mem=bool(args.allow_unknown_mem), offline=bool(args.offline),
+        pane_id=args.pane, tab_id=args.tab, worktree=args.worktree,
         decisions_path=Path(args.decisions) if args.decisions else None,
     ))
 
@@ -266,7 +282,9 @@ def _cmd_claim_slot(args: argparse.Namespace) -> int:
 def _cmd_release_slot(args: argparse.Namespace) -> int:
     return _emit(release_slot(
         Path(args.state), unit_id=args.unit, slot_id=args.slot, action=args.action,
-        pane_id=args.pane, tab_id=args.tab, worktree=args.worktree,
+        pane_id=args.pane, tab_id=args.tab, worktree=args.worktree, session_id=args.session_id,
+        reason=args.reason, offline=bool(args.offline),
+        config_path=Path(args.model_config) if args.model_config else None,
     ))
 
 
@@ -283,13 +301,15 @@ def register_capacity_subcommands(sub: Any) -> None:
             ("--state", {"default": ".orchestrator/state.json"}), ("--plan", {}), ("--unit", {"required": True}),
             ("--role", {"required": True}), ("--kind", {"required": True}), ("--mode", {"choices": ("write", "readonly"), "default": "write"}),
             ("--max-slots", {"type": int}), ("--weight", {"type": int}), ("--skip-capacity-check", {"action": "store_true"}),
-            ("--workspace", {}), ("--lead-pane", {}), ("--pane", {}), ("--tab", {}), ("--worktree", {}), ("--decisions", {}),
+            ("--force-override", {"action": "store_true"}), ("--workspace", {}), ("--lead-pane", {}),
+            ("--pane", {}), ("--tab", {}), ("--worktree", {}), ("--decisions", {}),
             ("--allow-unknown-mem", {"action": "store_true"}), ("--offline", {"action": "store_true"}), ("--model-config", {}),
         )),
-        ("release-slot", "Release a worker slot by parking it as free or closing/removing it.", _cmd_release_slot, (
+        ("release-slot", "Release a worker slot by parking, closing, or hibernating it.", _cmd_release_slot, (
             ("--state", {"default": ".orchestrator/state.json"}), ("--unit", {}), ("--slot", {}),
-            ("--pane", {}), ("--tab", {}), ("--worktree", {}),
-            ("--action", {"choices": ("park", "close"), "default": "park"}),
+            ("--pane", {}), ("--tab", {}), ("--worktree", {}), ("--session-id", {}),
+            ("--reason", {"default": "await-gate"}), ("--offline", {"action": "store_true"}), ("--model-config", {}),
+            ("--action", {"choices": ("park", "close", "hibernate"), "default": "park"}),
         )),
     ):
         p = sub.add_parser(name, help=help_text)

@@ -79,12 +79,19 @@ Reuse warm sessions across sequential waves/gates to save 20k–80k cold-start t
 - **`REUSE_WARM`:** same subsystem/role, `< 60%` context fill (1–2 units done) -> keep prompt cache; send a **delta-aware brief** citing merged commits and requiring file re-reads.
 - **`COMPACT_AND_REUSE`:** high affinity, heavy history (`~60%+` or `2–3+` units) -> send `/compact Keep repo rules, playbooks, architecture decisions, and <domain> model; drop raw diffs/logs`, verify `idle`, increment `compactions`, then hand off brief.
 - **`START_FRESH`:** stack jump, heavy `/swarm`/`agent-team` residue, post-compaction drift, or flag/kind change -> close pane and start clean.
-- **In-place workspace retargeting & fixed reusable slot pool (never remove a live process's `cwd`):**
-  - Manage bounded reusable slots (`slot-dev-N` / `slot-gate-N`) atomically in `state.json["slots"]` via `orch-guard.py claim-slot --unit <uid> --role <role> --kind <kind> --mode write|readonly` (reuses compatible live `"free"` slots while blocking self-review via `slot["lastModes"]`, or allocates within `maxSlots` + `check-capacity`) and `orch-guard.py release-slot --unit <uid> --action park|close`.
-  - When `orch-guard.py record-event` transitions a unit to `merged`/`done`/`failed`/`skipped`, act on its emitted `cleanupHint` (`close_or_retarget`) immediately by parking or closing the worker pane.
+- **In-place workspace retargeting, Session-ID Hibernation & fixed reusable slot pool (never remove a live process's `cwd`):**
+  - Manage bounded reusable slots (`slot-dev-N` / `slot-gate-N`) atomically in `state.json["slots"]` via `orch-guard.py claim-slot --unit <uid> --role <role> --kind <kind> --mode write|readonly` (reuses compatible live `"free"` slots while blocking self-review via `slot["lastModes"]`, or allocates within `maxSlots` + `check-capacity`) and `orch-guard.py release-slot --unit <uid> --action hibernate|park|close`.
+  - **Session-ID Hibernation (preferred over live `await-gate` parking):** once a `dev-*` worker completes a turn awaiting `qa`/`sec`/`rev` gates or settles at terminal status (`merged`/`done`/`failed`/`skipped` with `cleanupHint.action == "hibernate_or_close"`), persist its resumable `sessionId` and free live RAM/WIP immediately:
+    ```bash
+    hib_json=$(python3 "$SKILLS_DIR/herdr-orchestrate/scripts/orch-guard.py" hibernate-slot --state .orchestrator/state.json --unit "<uid>" --reason await-gate)
+    herdr pane close "<closePaneId>"
+    herdr-hud update --clear-worker "<closePaneId>"
+    ```
+    `hibernate-slot` auto-discovers `agent_session.value` from `herdr agent list` (or accepts `--session-id`), records `state.json["hibernatedSessions"][uid]`, marks the slot `status: "hibernated"` (`0` capacity weight, `paneId: null`, keeping `worktree`/`lastUnits`/`lastModes` intact for transitive role independence), and emits `session.hibernated`.
+  - **Waking a hibernated worker on rework:** only if gates require rework, call `orch-guard.py resume-plan --state .orchestrator/state.json --unit "<uid>" [--clear-on-resume]`. When `mode == "resume"`, launch `herdr agent start` with `resumeFlags` (`[resumeFlag, sessionId, *launchFlags, *autoApproveFlags, *sandboxFlags]`) to preserve the exact prompt-cache prefix; otherwise (`fallbackFresh: true`) start fresh with `launchFlags`.
   - `write` slot after squash-merge & clean status: on Git, `git -C "<worktree>" checkout -B "<new-branch>" "<base-branch>"`; on Jujutsu (`jj`), `jj -R "<worktree>" new "<base-branch>"` (then re-run `orch-guard.py init-worktree --retarget` to regenerate the new unit's policy & hook config without re-triggering new-slot admission).
   - `readonly` slot (`slot-<role>`): on Git, `git -C "<slot-dir>" checkout --detach "<next-branch>" && git -C "<slot-dir>" clean -fd -e .orchestrator`; on `jj`, `jj -R "<slot-dir>" new "<next-rev>"`.
-  - Crash recovery: resume persisted conversation in `<worktree>` (`claude --resume` / `agy --conversation`) except `claude:agent-team`.
+  - Crash recovery: resume persisted conversation in `<worktree>` via `orch-guard.py resume-plan` (`claude --resume` / `agy --conversation`) except `claude:agent-team`.
 - **macOS `caffeinate` sleep guard (`Tier M/L` or runs `> 20m`):** when `[[ "$(uname -s)" == "Darwin" ]]`, launch a timed lease sized to estimated delivery + 30m buffer (minimum `3600` s; never untimed):
   ```bash
   nohup /usr/bin/caffeinate -dims -t "<lease_sec>" </dev/null >/dev/null 2>&1 &

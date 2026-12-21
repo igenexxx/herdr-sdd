@@ -36,6 +36,7 @@ from model_router import (
 )
 from remote_machine import register_remote_subcommands, validate_unit_remote_fields
 from safety_hooks import init_worktree
+from session_hibernate import register_hibernate_subcommands
 from vcs_adapter import VALID_VCS_MODES, VcsError, vcs_rollback
 
 __all__ = [
@@ -319,9 +320,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             ("--branch", {"required": True}), ("--base", {}), ("--kind", {}),
             ("--vcs-mode", {"choices": VALID_VCS_MODES, "default": "auto"}),
             ("--use-herdr-worktree", {"action": "store_true"}), ("--no-sandbox", {"action": "store_true"}),
-            ("--retarget", {"action": "store_true"}), ("--skip-capacity-check", {"action": "store_true"}),
-            ("--strict-mem", {"action": "store_true"}), ("--offline", {"action": "store_true"}),
-            ("--decisions", {}), ("--state", {}),
+            ("--retarget", {"action": "store_true"}), ("--skip-capacity-check", {"action": "store_true"}), ("--force-override", {"action": "store_true"}),
+            ("--strict-mem", {"action": "store_true"}), ("--offline", {"action": "store_true"}), ("--decisions", {}), ("--state", {}),
         )),
         ("vcs-rollback", "Roll back a git/jj workspace to a target commit ref or global jj op ID.", (
             ("--worktree", {"required": True}), ("--target", {"required": True}),
@@ -335,6 +335,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             p.add_argument(opt, **kw)
     register_remote_subcommands(sub)
     register_capacity_subcommands(sub)
+    register_hibernate_subcommands(sub)
     args = parser.parse_args(argv)
     try:
         handler = getattr(args, "handler", None) or _HANDLERS[args.command]

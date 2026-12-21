@@ -23,7 +23,8 @@
     "effortFlag": ["--effort", "--reasoning-effort", "--thinking"],
     "fallbackFlag": ["--fallback-model"],
     "autoTierFlag": ["--auto-tier"],
-    "settingsFlag": ["--settings"]
+    "settingsFlag": ["--settings"],
+    "resumeFlag": ["--conversation", "--resume"]
   },
   "autoApproveProbeOrder": [
     ["--dangerously-skip-permissions"],

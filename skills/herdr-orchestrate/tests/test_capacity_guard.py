@@ -497,7 +497,7 @@ class CliIntegrationTest(unittest.TestCase):
             self.assertEqual(rec_merged.returncode, 0, rec_merged.stderr)
             merged_out = json.loads(rec_merged.stdout)
             self.assertEqual(merged_out["cleanupHint"], {
-                "action": "close_or_retarget", "unitId": "u01", "paneId": "w1:p2", "tabId": "w1:t2", "worktree": "/wt/u01",
+                "action": "hibernate_or_close", "unitId": "u01", "paneId": "w1:p2", "tabId": "w1:t2", "worktree": "/wt/u01",
             })
 
             # Terminal status without paneId/tabId -> NO cleanupHint
@@ -1327,6 +1327,164 @@ class ReworkRegressionTest(unittest.TestCase):
                 self.assertFalse(capacity_guard._slot_role_compatible(
                     bad_slot, unit_id="u02", role="rev", state=state, plan=plan,
                 ))
+
+    def test_reapable_panes_present_blocks_skip_capacity_check_until_force_override(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            repo = root / "repo"
+            plan_path = _init_git_repo_with_plan(repo, extra_plan={"maxLiveWorkers": 1, "minAvailableMemMb": 128})
+            state_path = repo / ".orchestrator" / "state.json"
+            decisions_path = repo / ".orchestrator" / "decisions.md"
+            event_log.locked_state_update(
+                state_path,
+                lambda _st: {
+                    "workspaceId": "wA", "leadPaneId": "wA:p1", "maxLiveWorkers": 1,
+                    "units": [
+                        {"id": "u01", "role": "dev-back", "mode": "write", "status": "merged", "paneId": "wA:p2", "tabId": "wA:t2", "worktree": str(root / "wt-old")},
+                        {"id": "u02", "role": "qa", "mode": "readonly", "dependsOn": ["u01"], "status": "pending"},
+                    ],
+                },
+                event_type="state.hydrate",
+            )
+            bin_dir = root / "bin"
+            live_reapable = [
+                {"pane_id": "wA:p1", "workspace_id": "wA", "agent_status": "idle"},
+                {"pane_id": "wA:p2", "workspace_id": "wA", "tab_id": "wA:t2", "agent_status": "idle"},
+            ]
+            _write_fake_herdr(bin_dir, live_reapable)
+            env = {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}", "HERDR_WORKSPACE_ID": "wA", "HERDR_PANE_ID": "wA:p1"}
+
+            # 1) claim-slot --skip-capacity-check without --force-override -> REAPABLE_PANES_PRESENT (exit 2)
+            cs_deny = subprocess.run(
+                [
+                    sys.executable, str(ORCH_GUARD_SCRIPT), "claim-slot",
+                    "--state", str(state_path), "--plan", str(plan_path),
+                    "--unit", "u02", "--role", "qa", "--kind", "agy", "--mode", "readonly",
+                    "--skip-capacity-check", "--decisions", str(decisions_path),
+                ],
+                env=env, capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(cs_deny.returncode, 2, cs_deny.stdout + cs_deny.stderr)
+            cs_deny_out = json.loads(cs_deny.stdout)
+            self.assertEqual(cs_deny_out["code"], "REAPABLE_PANES_PRESENT")
+            self.assertEqual([p["paneId"] for p in cs_deny_out["reapableMergedPanes"]], ["wA:p2"])
+            self.assertIn("--force-override", cs_deny_out["reason"])
+            self.assertFalse(decisions_path.exists())
+
+            # 2) init-worktree --skip-capacity-check without --force-override -> REAPABLE_PANES_PRESENT (exit 2)
+            wt_new = root / "wt-u02"
+            iw_deny = subprocess.run(
+                [
+                    sys.executable, str(ORCH_GUARD_SCRIPT), "init-worktree",
+                    "--plan", str(plan_path), "--unit", "u02", "--worktree", str(wt_new),
+                    "--branch", "feat/u02", "--no-sandbox", "--skip-capacity-check",
+                    "--state", str(state_path), "--decisions", str(decisions_path),
+                ],
+                env=env, capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(iw_deny.returncode, 2, iw_deny.stdout + iw_deny.stderr)
+            iw_deny_out = json.loads(iw_deny.stdout)
+            self.assertEqual(iw_deny_out["code"], "REAPABLE_PANES_PRESENT")
+            self.assertEqual([p["paneId"] for p in iw_deny_out["reapableMergedPanes"]], ["wA:p2"])
+            self.assertFalse(wt_new.exists())
+
+            # 3) init-worktree --skip-capacity-check --force-override succeeds and logs forceOverride + reapableCount
+            iw_force = subprocess.run(
+                [
+                    sys.executable, str(ORCH_GUARD_SCRIPT), "init-worktree",
+                    "--plan", str(plan_path), "--unit", "u02", "--worktree", str(wt_new),
+                    "--branch", "feat/u02", "--no-sandbox", "--skip-capacity-check", "--force-override",
+                    "--state", str(state_path), "--decisions", str(decisions_path),
+                ],
+                env=env, capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(iw_force.returncode, 0, iw_force.stdout + iw_force.stderr)
+            dec_text = decisions_path.read_text(encoding="utf-8")
+            self.assertIn("CAPACITY_OVERRIDE", dec_text)
+            self.assertIn('"forceOverride": true', dec_text)
+            self.assertIn('"reapableCount": 1', dec_text)
+            ov_events = [e for e in event_log.read_events(state_path.parent / "events.jsonl") if e["type"] == "capacity.override"]
+            self.assertEqual(ov_events[-1]["payload"]["forceOverride"], True)
+            self.assertEqual(ov_events[-1]["payload"]["reapableCount"], 1)
+
+            # 4) claim-slot --skip-capacity-check --force-override succeeds and logs forceOverride + reapableCount
+            cs_force = subprocess.run(
+                [
+                    sys.executable, str(ORCH_GUARD_SCRIPT), "claim-slot",
+                    "--state", str(state_path), "--plan", str(plan_path),
+                    "--unit", "u02", "--role", "qa", "--kind", "agy", "--mode", "readonly",
+                    "--skip-capacity-check", "--force-override", "--decisions", str(decisions_path),
+                ],
+                env=env, capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(cs_force.returncode, 0, cs_force.stdout + cs_force.stderr)
+            ov_events2 = [e for e in event_log.read_events(state_path.parent / "events.jsonl") if e["type"] == "capacity.override"]
+            self.assertEqual(len(ov_events2), 2)
+            self.assertEqual(ov_events2[-1]["payload"]["forceOverride"], True)
+            self.assertEqual(ov_events2[-1]["payload"]["reapableCount"], 1)
+
+    def test_hibernated_slot_zero_weight_excluded_from_reapable_and_preserves_role_independence(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            state_path = root / ".orchestrator" / "state.json"
+            mem_ok = self._mem_file(root, 2400)
+            event_log.locked_state_update(
+                state_path,
+                lambda _st: {
+                    "workspaceId": "wA", "leadPaneId": "wA:p1", "maxLiveWorkers": 1,
+                    "ownedPanes": ["wA:p2"],
+                    "units": [
+                        {"id": "u01", "role": "dev-back", "mode": "write", "status": "merged", "paneId": "wA:p2", "tabId": "wA:t2", "worktree": str(root / "wt-1")},
+                        {"id": "u02", "role": "dev-front", "mode": "write", "dependsOn": ["u01"], "status": "pending"},
+                        {"id": "u03", "role": "rev", "mode": "readonly", "dependsOn": ["u02"], "status": "pending"},
+                    ],
+                    "slots": {
+                        "slot-dev-1": {
+                            "slotId": "slot-dev-1", "paneId": None, "tabId": None, "worktree": str(root / "wt-1"),
+                            "role": "dev-back", "kind": "agy", "unitId": "u01", "status": "hibernated", "weight": 2,
+                            "sessionId": "352551f9-4463-40f5-a213-dfcd2f9e6aea",
+                            "lastUnits": ["u01"], "lastModes": {"u01": "write"}, "lastReleasedAt": "2026-12-21T16:00:00Z",
+                        },
+                    },
+                    "hibernatedSessions": {
+                        "u01": {"unitId": "u01", "slotId": "slot-dev-1", "closedPaneId": "wA:p2", "sessionId": "352551f9-4463-40f5-a213-dfcd2f9e6aea"},
+                    },
+                },
+                event_type="state.hydrate",
+            )
+            st = json.loads(state_path.read_text(encoding="utf-8"))
+            # 1) Offline and live probes exclude hibernated slot/unit from reapableMergedPanes & give 0 offline weight
+            off_probe = capacity_guard.probe_live_agents(state=st, offline=True)
+            self.assertEqual(off_probe["workspaceLiveWorkers"], 0)
+            self.assertEqual(off_probe["reapableMergedPanes"], [])
+            live_probe = capacity_guard.probe_live_agents(
+                state=st,
+                runner=lambda _c, _t: (0, json.dumps([
+                    {"pane_id": "wA:p1", "workspace_id": "wA", "agent_status": "idle"},
+                    {"pane_id": "wA:p2", "workspace_id": "wA", "agent_status": "idle"},
+                ]), ""),
+            )
+            self.assertEqual(live_probe["reapableMergedPanes"], [])
+
+            # 2) Hibernated slot has 0 active capacity weight & is NEVER claimed as live warm pane (allocates slot-dev-2!)
+            live_lead_only = [{"pane_id": "wA:p1", "workspace_id": "wA", "agent_status": "idle"}]
+            c_new = capacity_guard.claim_slot(
+                state_path, unit_id="u02", role="dev-front", kind="agy", mode="write",
+                max_slots=1, agent_runner=lambda _c, _t: (0, json.dumps(live_lead_only), ""),
+                platform_name="linux", meminfo_path=mem_ok,
+            )
+            self.assertTrue(c_new["ok"])
+            self.assertFalse(c_new["reused"])
+            self.assertEqual(c_new["slot"]["slotId"], "slot-dev-2")
+            # Hibernated slot-dev-1 still has paneId=None (not resurrected by backfill_slot_coords!)
+            st_after = json.loads(state_path.read_text(encoding="utf-8"))
+            self.assertIsNone(st_after["slots"]["slot-dev-1"]["paneId"])
+            self.assertEqual(st_after["slots"]["slot-dev-1"]["status"], "hibernated")
+
+            # 3) Transitive role independence preserved on hibernated slot-dev-1 (u01 -> u02 -> u03 rev)
+            self.assertFalse(capacity_guard._slot_role_compatible(
+                st_after["slots"]["slot-dev-1"], unit_id="u03", role="rev", state=st_after, plan={},
+            ))
 
 
 if __name__ == "__main__":

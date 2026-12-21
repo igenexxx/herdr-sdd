@@ -125,7 +125,7 @@ herdr agent prompt "<agent>" "<optional-mode-prefix>Read .orchestrator/brief-<un
 ```
 
 - **Read-back verification:** Never record `"running"` (via `orch-guard.py record-event`) until `herdr agent list` / `herdr agent read "<agent>" --lines 40` confirms active execution.
-- **Safety 2.0 & capacity admission:** Dialect rules (`agy`/`claude`/`copilot`), OS sandbox flags, `check-capacity`, `claim-slot`/`release-slot` reusable slot pool, `--retarget`/`--skip-capacity-check` (`CAPACITY_OVERRIDE` audit), and Spike `T6` `workerMcpProfile: "minimal"` advisory are in [safety-hooks-and-worktrees.md](references/safety-hooks-and-worktrees.md).
+- **Safety 2.0 & capacity admission:** Dialect rules (`agy`/`claude`/`copilot`), OS sandbox flags, `check-capacity`, `claim-slot`/`release-slot` (`park|close|hibernate`), `hibernate-slot`/`resume-plan`, `--retarget`, `--skip-capacity-check` (`REAPABLE_PANES_PRESENT` fail-closed unless `--force-override` + `CAPACITY_OVERRIDE` audit), and Spike `T6` `workerMcpProfile: "minimal"` advisory are in [safety-hooks-and-worktrees.md](references/safety-hooks-and-worktrees.md).
 - **Remote workers (`herdr --machine`):** Units declaring `machine` / `remoteCwd` in `plan.json` are hydrated into `state.json`, rendered with `@<machine>` badges in `herdr-hud` (skipping local `stale` flips), and planned via `orch-guard.py probe-machines` + `remote-plan --dry-run` (strict allowlisted remote subcommands; see [safety-hooks-and-worktrees.md](references/safety-hooks-and-worktrees.md)).
 
 ### 4.2 Routing, Parallelism, Browser Gate & Warm Reuse
@@ -153,7 +153,7 @@ Prompt stays 1 line; all scoped context lives in `.orchestrator/briefs/<unit>-<r
 - **Mandatory Truthfulness Sweep (every wake or user turn):** Reconcile `state.json` against live `herdr tab/pane/agent list`, `herdr-hud status`, report files, locks, and `sleepGuard.pid`; self-heal `herdr-hud`; renew `caffeinate` if `< 45m` remain; re-arm waits; never report status from memory.
 - **`blocked` workers:** Read the pane first (`herdr agent read`). Answer domain questions via §7; on startup trust/auth/login screens, never send blind keys — surface tab/pane/role in chat and `herdr-hud update --phase "⚠ BLOCKED: ..."`.
 - **Serialized Refinery & Anti-Reward-Hacking Gate (before EVERY local squash-merge):**
-  1. Keep `dev-*` parked (`<role>:await-gate:<unit>`) until `qa`/Browser/`sec`/`rev` pass; route rework to the same warm `dev-*` session and re-audit in the same warm gate session.
+  1. **Session-ID Hibernation (replaces live `await-gate` parking):** once `dev-*` finishes (or settles/merges), immediately hibernate it via `orch-guard.py hibernate-slot --unit "<uid>"` (or `release-slot --action hibernate`), close the live pane (`herdr pane close "<closePaneId>"`), and clear HUD (`herdr-hud update --clear-worker "<closePaneId>"`) to free RAM/WIP immediately. If `qa`/Browser/`sec`/`rev` requires rework, wake with `orch-guard.py resume-plan --unit "<uid>"` (replaying exact prompt-cache prefix via `resumeFlags`, or falling back cleanly to fresh).
   2. Rebase onto `<base-branch>` (`git -C "<worktree>" rebase "<base-branch>"` or `jj rebase`), execute `verifyCmds` from a clean utility/QA pane, and run:
      ```bash
      python3 "$SKILLS_DIR/herdr-orchestrate/scripts/orch-guard.py" verify-branch \
@@ -162,7 +162,7 @@ Prompt stays 1 line; all scoped context lives in `.orchestrator/briefs/<unit>-<r
      Block merge on any violation (`REBASE_REQUIRED`, `IMMUTABLE_MODIFIED`, `OUT_OF_SCOPE_EDIT`, `TEST_SKIP_INJECTED`, `LINT_SUPPRESSION_INJECTED`, `TEST_DELETED`, `PLAN_NOT_FOUND`, `UNKNOWN_UNIT`, `DIRTY_WORKTREE`, `READONLY_UNIT_MODIFIED`, `SYMLINK_ESCAPE`).
   3. Inspect `git diff <base-branch>...<branch>` (or `jj diff`), confirm browser screenshots & secret hygiene, then **squash-merge locally** into `<base-branch>` as sole author. **Never push.**
 - **Circuit Breaker (`<= 3` attempts) & Lead Shift Rotation:** On watchdog `STALL` or 3 gate failures, backtrack via `orch-guard.py vcs-rollback --worktree "<worktree>" --target "<green-ref>" [--vcs-mode auto|git|jj]` (workspace-isolated default; `--global-op` only for zero-sibling `jj op restore`), log `negativeConstraints`, and restart fresh; after 3 failed attempts mark `blocked` and continue independent DAG branches. After each slice, 5 merges, or `>= 50%` context, run `orch-guard.py handoff` and compact/rotate Lead.
-- **Cleanup & deploy mutex:** Act on `record-event` `cleanupHint` at terminal status (`merged|done|failed|skipped`): `release-slot --action park|close`, close unused panes/tabs (`--clear-worker`), remove unused worktrees, update `herdr-hud`, and serialize deploys with `.orchestrator/locks/deploy-<env>`.
+- **Cleanup & deploy mutex:** Act on `record-event` `cleanupHint` (`hibernate_or_close`) at terminal status (`merged|done|failed|skipped`): `hibernate-slot` or `release-slot --action hibernate|park|close`, close unused panes/tabs (`--clear-worker`), remove unused worktrees, update `herdr-hud`, and serialize deploys with `.orchestrator/locks/deploy-<env>`. `--skip-capacity-check` rejects fail-closed (`REAPABLE_PANES_PRESENT`) while reapable panes remain open unless `--force-override` is explicitly audited.
 
 ---
 
