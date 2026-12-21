@@ -1453,18 +1453,46 @@ class ReworkRegressionTest(unittest.TestCase):
                 event_type="state.hydrate",
             )
             st = json.loads(state_path.read_text(encoding="utf-8"))
-            # 1) Offline and live probes exclude hibernated slot/unit from reapableMergedPanes & give 0 offline weight
+            # 1) Offline probe excludes hibernated slot/unit from reapableMergedPanes & gives 0 offline weight.
             off_probe = capacity_guard.probe_live_agents(state=st, offline=True)
             self.assertEqual(off_probe["workspaceLiveWorkers"], 0)
             self.assertEqual(off_probe["reapableMergedPanes"], [])
-            live_probe = capacity_guard.probe_live_agents(
+            # Live probe when hibernated pane wA:p2 is genuinely closed (absent/exited) reports empty reapableMergedPanes.
+            closed_probe = capacity_guard.probe_live_agents(
                 state=st,
                 runner=lambda _c, _t: (0, json.dumps([
                     {"pane_id": "wA:p1", "workspace_id": "wA", "agent_status": "idle"},
-                    {"pane_id": "wA:p2", "workspace_id": "wA", "agent_status": "idle"},
+                    {"pane_id": "wA:p2", "workspace_id": "wA", "agent_status": "exited"},
                 ]), ""),
             )
-            self.assertEqual(live_probe["reapableMergedPanes"], [])
+            self.assertEqual(closed_probe["reapableMergedPanes"], [])
+            # [F-01] Regression: if hibernated pane wA:p2 was NEVER closed and is still alive+idle in Herdr,
+            # live probe MUST keep it in reapableMergedPanes and block unforced --skip-capacity-check!
+            unclosed_runner = lambda _c, _t: (0, json.dumps([
+                {"pane_id": "wA:p1", "workspace_id": "wA", "agent_status": "idle"},
+                {"pane_id": "wA:p2", "workspace_id": "wA", "tab_id": "wA:t2", "agent_status": "idle"},
+            ]), "")
+            unclosed_probe = capacity_guard.probe_live_agents(state=st, runner=unclosed_runner)
+            self.assertEqual([r["paneId"] for r in unclosed_probe["reapableMergedPanes"]], ["wA:p2"])
+            unclosed_claim = capacity_guard.claim_slot(
+                state_path, unit_id="u02", role="dev-front", kind="agy", mode="write",
+                max_slots=1, skip_capacity_check=True, agent_runner=unclosed_runner,
+                platform_name="linux", meminfo_path=mem_ok,
+            )
+            self.assertFalse(unclosed_claim["ok"])
+            self.assertEqual(unclosed_claim["code"], "REAPABLE_PANES_PRESENT")
+            self.assertEqual([r["paneId"] for r in unclosed_claim["reapableMergedPanes"]], ["wA:p2"])
+            unclosed_iw = capacity_guard.enforce_init_worktree_capacity(
+                argparse.Namespace(
+                    plan=str(root / "plan.json"), unit="u02", worktree=str(root / "wt-new"),
+                    branch="feat/u02", state=str(state_path), decisions=str(root / "decisions.md"),
+                    retarget=False, skip_capacity_check=True, force_override=False, strict_mem=False, offline=False,
+                ),
+                agent_runner=unclosed_runner,
+            )
+            self.assertFalse(unclosed_iw["ok"])
+            self.assertEqual(unclosed_iw["code"], "REAPABLE_PANES_PRESENT")
+            self.assertEqual([r["paneId"] for r in unclosed_iw["reapableMergedPanes"]], ["wA:p2"])
 
             # 2) Hibernated slot has 0 active capacity weight & is NEVER claimed as live warm pane (allocates slot-dev-2!)
             live_lead_only = [{"pane_id": "wA:p1", "workspace_id": "wA", "agent_status": "idle"}]

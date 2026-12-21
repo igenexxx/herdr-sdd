@@ -212,8 +212,8 @@ def probe_live_agents(
     eff_ws = (workspace or str(st.get("workspaceId") or "").strip() or (eff_lead.split(":", 1)[0] if ":" in eff_lead else "") or str(env_map.get("HERDR_WORKSPACE_ID") or "").strip())
     excluded = {str(p).strip() for p in (eff_lead, hud.get("hudPaneId"), st.get("watchdogPaneId"), st.get("otlpPaneId")) if isinstance(p, str) and p.strip()}
     unit_by_pane, busy_panes, tracked_panes = _pane_unit_index(st)
-    hib_units, hib_panes = _hibernated_index(st)
     if offline:
+        hib_units, hib_panes = _hibernated_index(st)
         return _offline_agent_census(st, eff_ws, excluded, unit_by_pane, busy_panes, hib_units, hib_panes)
     rc, out, err = _exec_cmd(["herdr", "agent", "list"], timeout=4.0, runner=runner)
     if rc != 0:
@@ -235,10 +235,10 @@ def probe_live_agents(
         agents.append({"paneId": pid, "workspaceId": ws, "tabId": tid, "status": status, "kind": str(item.get("agent") or item.get("kind") or "").strip()})
         if (not eff_ws or ws == eff_ws or (pid and pid in tracked_panes)) and pid not in excluded:
             ws_workers += 1
-            if status in {"idle", "done"} and pid in unit_by_pane and pid not in busy_panes and pid not in hib_panes:
+            if status in {"idle", "done"} and pid in unit_by_pane and pid not in busy_panes:
                 u = unit_by_pane[pid]
                 uid = str(u.get("id") or "")
-                if str(u.get("status") or "") in TERMINAL_UNIT_STATUSES and uid not in hib_units:
+                if str(u.get("status") or "") in TERMINAL_UNIT_STATUSES:
                     reapable.append({"paneId": pid, "tabId": tid or u.get("tabId"), "unitId": uid, "unitStatus": str(u.get("status")), "agentStatus": status})
     return {"ok": True, "code": "OK", "offline": False, "workspace": eff_ws, "globalLiveAgents": len(agents), "workspaceLiveWorkers": ws_workers, "reapableMergedPanes": reapable, "agents": agents}
 

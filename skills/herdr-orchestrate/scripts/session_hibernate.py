@@ -109,13 +109,12 @@ def _resolve_target(state: Mapping[str, Any], unit_id: str | None, slot_id: str 
     if slot_id:
         if slot_id not in slots:
             raise ValueError(f"No slot found for slot={slot_id!r}")
+        if unit_id and slots[slot_id].get("unitId") not in (None, "", unit_id):
+            raise ValueError(f"Slot {slot_id!r} is bound to unit {slots[slot_id].get('unitId')!r}, not {unit_id!r}")
         resolved_slot = slot_id
     elif unit_id:
         u_pane = str(find_unit(unit_id, state, {}).get("paneId") or "").strip()
-        resolved_slot = next((sid for sid, s in slots.items() if s.get("unitId") == unit_id), None) or next(
-            (sid for sid, s in slots.items() if (u_pane and str(s.get("paneId") or "").strip() == u_pane) or (isinstance(s.get("lastUnits"), list) and s["lastUnits"] and s["lastUnits"][-1] == unit_id)),
-            None,
-        )
+        resolved_slot = next((sid for sid, s in slots.items() if s.get("unitId") == unit_id), None) or next((sid for sid, s in slots.items() if s.get("status") != "busy" and s.get("unitId") in (None, "", unit_id) and (not (isinstance(s.get("lastUnits"), list) and s["lastUnits"] and s["lastUnits"][-1] != unit_id)) and ((u_pane and str(s.get("paneId") or "").strip() == u_pane) or (isinstance(s.get("lastUnits"), list) and s["lastUnits"] and s["lastUnits"][-1] == unit_id))), None)
     slot = slots.get(resolved_slot, {}) if resolved_slot else {}
     resolved_unit = (unit_id or "").strip() or str(slot.get("unitId") or "").strip() or (str(slot["lastUnits"][-1]).strip() if isinstance(slot.get("lastUnits"), list) and slot["lastUnits"] else "")
     if not resolved_unit:
@@ -124,6 +123,15 @@ def _resolve_target(state: Mapping[str, Any], unit_id: str | None, slot_id: str 
     if not unit and not resolved_slot:
         raise ValueError(f"No unit or slot found for unit={resolved_unit!r}")
     return resolved_unit, resolved_slot, unit, slot
+
+
+def _pane_owned_by_other(state: Mapping[str, Any], pane: str | None, unit_id: str, slot_id: str | None) -> bool:
+    if not pane:
+        return False
+    if any(isinstance(u, Mapping) and str(u.get("id") or "") != unit_id and str(u.get("status") or "") in {"running", "briefed", "review"} and str(u.get("paneId") or "").strip() == pane for u in (state.get("units") or ())):
+        return True
+    slots = state.get("slots") if isinstance(state.get("slots"), Mapping) else {}
+    return any(isinstance(s, Mapping) and sid != slot_id and s.get("status") in {"busy", "free"} and str(s.get("paneId") or "").strip() == pane and bool(owner := str(s.get("unitId") or (s["lastUnits"][-1] if isinstance(s.get("lastUnits"), list) and s["lastUnits"] else "") or "").strip()) and owner != unit_id for sid, s in slots.items())
 
 
 def hibernate_slot(
@@ -136,33 +144,34 @@ def hibernate_slot(
     """Persist a worker's resumable session metadata and release its live slot weight under flock."""
     if not unit_id and not slot_id:
         raise ValueError("hibernate-slot requires --unit or --slot")
-    explicit_sid = validate_session_id(session_id) if session_id is not None else None
-    pre_state = _read_json_optional(state_path)
+    explicit_sid, pre_state = (validate_session_id(session_id) if session_id is not None else None), _read_json_optional(state_path)
     if not pre_state:
         raise ValueError(f"Missing or invalid state.json at {state_path}")
     resolved_unit, resolved_slot, pre_unit, pre_slot = _resolve_target(pre_state, unit_id, slot_id)
     eff_pane = (pane_id or str(pre_unit.get("paneId") or pre_slot.get("paneId") or "")).strip() or None
     eff_tab = (tab_id or str(pre_unit.get("tabId") or pre_slot.get("tabId") or "")).strip() or None
+    if _pane_owned_by_other(pre_state, eff_pane, resolved_unit, resolved_slot):
+        eff_pane, eff_tab = None, None
     eff_wt = (worktree or str(pre_unit.get("worktree") or pre_slot.get("worktree") or "")).strip() or None
     eff_kind = str(pre_unit.get("kind") or pre_slot.get("kind") or pre_state.get("defaultKind") or "").strip()
     eff_name = str(pre_unit.get("agentName") or pre_unit.get("agent") or "").strip() or None
     eff_ws = str(pre_state.get("workspaceId") or "").strip() or (eff_pane.split(":", 1)[0] if eff_pane and ":" in eff_pane else None)
-
-    warnings: list[str] = []
-    fallback_reason: str | None = None
+    warnings, fallback_reason = [], None
     if explicit_sid is not None:
         eff_sid: str | None = explicit_sid
     else:
         probed = probe_pane_session_id(pane_id=eff_pane, agent_name=eff_name, workspace=eff_ws, offline=offline, runner=agent_runner)
-        eff_sid, eff_pane, eff_tab, eff_kind = probed["sessionId"], eff_pane or probed["paneId"], eff_tab or probed["tabId"], eff_kind or str(probed["kind"] or "")
+        if _pane_owned_by_other(pre_state, probed["paneId"], resolved_unit, resolved_slot):
+            eff_sid, fallback_reason = None, "pane re-owned by another unit"
+        else:
+            eff_sid, eff_pane, eff_tab, eff_kind = probed["sessionId"], eff_pane or probed["paneId"], eff_tab or probed["tabId"], eff_kind or str(probed["kind"] or "")
+            fallback_reason = str(probed.get("fallbackReason") or "unavailable") if eff_sid is None else None
         if eff_sid is None:
-            fallback_reason = str(probed.get("fallbackReason") or "unavailable")
             warnings.append(f"No live sessionId discovered ({fallback_reason}); rework will fall back to fresh session.")
     resume_flag = _resolve_resume_flag(eff_kind, state_path=state_path, config_path=config_path, offline=offline, refresh_harnesses=refresh_harnesses, probe_runner=probe_runner)
     resume_supported = bool(eff_sid and resume_flag)
     if eff_sid and not resume_flag:
         warnings.append(f"Harness {eff_kind or 'unknown'} has no verified resumeFlag; rework will fall back to fresh session.")
-
     result_box: dict[str, Any] = {}
 
     def _update(state: dict[str, Any]) -> dict[str, Any]:
@@ -183,7 +192,7 @@ def hibernate_slot(
         sessions = [dict(s) for s in (state.get("sessions") or []) if isinstance(s, Mapping) and str(s.get("unitId") or "") != uid]
         sessions.append({"unitId": uid, "slotId": sid, "kind": eff_kind, "sessionId": eff_sid, "status": "hibernated", "worktree": final_wt, "updatedAt": now_ts})
         if sid and sid in slots:
-            slots[sid].update({"status": "hibernated", "paneId": None, "tabId": None, "sessionId": eff_sid, "lastReleasedAt": now_ts, **({"worktree": final_wt} if final_wt else {})})
+            slots[sid].update({"status": "hibernated", "unitId": uid, "paneId": None, "tabId": None, "sessionId": eff_sid, "lastReleasedAt": now_ts, **({"worktree": final_wt} if final_wt else {})})
         result_box.update({"ok": True, "unitId": uid, "slotId": sid, "sessionId": eff_sid, "resumeSupported": resume_supported, "resumeFlag": resume_flag, "closePaneId": eff_pane, "closeTabId": eff_tab, "clearHudWorker": eff_pane, "record": record, "warnings": list(warnings)})
         out = {**state, "hibernatedSessions": hib_map, "sessions": sessions}
         return {**out, "slots": slots} if (slots or "slots" in state) else out
@@ -208,7 +217,8 @@ def build_resume_plan(
     worktree, branch, raw_sid = str(rec.get("worktree") or "").strip() or None, rec.get("branch"), rec.get("sessionId")
     all_launch = [*_str_list(rec.get("launchFlags")), *_str_list(rec.get("autoApproveFlags")), *_str_list(rec.get("sandboxFlags"))]
     warnings: list[str] = []
-    worktree_ok = bool(worktree) and Path(worktree).is_dir()
+    wt_path = (Path(worktree) if Path(worktree).is_absolute() else state_path.resolve().parent.parent / worktree) if worktree else None
+    worktree_ok = wt_path is not None and wt_path.is_dir()
     if not worktree_ok:
         warnings.append(f"Hibernated worktree does not exist on disk: {worktree!r}")
     valid_sid = str(raw_sid) if is_valid_session_id(raw_sid) else None
@@ -230,12 +240,14 @@ def build_resume_plan(
         def _clear(st: dict[str, Any]) -> dict[str, Any]:
             now_ts = utc_now()
             hm = {str(k): dict(v) for k, v in (st.get("hibernatedSessions") or {}).items() if isinstance(v, Mapping)}
-            hm.pop(unit_id, None)
+            if unit_id not in hm:
+                raise ValueError(f"No hibernated session found for unit {unit_id!r}")
+            hm.pop(unit_id)
             sessions = [{**dict(s), "status": "active", "updatedAt": now_ts} if isinstance(s, Mapping) and str(s.get("unitId") or "") == unit_id else dict(s) for s in (st.get("sessions") or []) if isinstance(s, Mapping)]
             slots = {str(k): dict(v) for k, v in (st.get("slots") or {}).items() if isinstance(v, Mapping)}
             tsid = slot_id if (slot_id and slot_id in slots) else next((k for k, v in slots.items() if v.get("status") == "hibernated" and v.get("unitId") == unit_id), None)
             if tsid and slots[tsid].get("status") == "hibernated":
-                slots[tsid].update({"status": "busy", "lastReleasedAt": None})
+                slots[tsid].update({"status": "busy", "unitId": unit_id, "lastReleasedAt": None})
             out = {**st, "hibernatedSessions": hm, "sessions": sessions}
             return {**out, "slots": slots} if (slots or "slots" in st) else out
 

@@ -301,7 +301,7 @@ def load_or_probe_capabilities(
     fresh = cached.get("schemaVersion") == cfg["schemaVersion"] and (ts - float(cached.get("probedAtEpoch", 0))) < ttl
     known = dict(cached.get("harnesses") or {}) if fresh and isinstance(cached.get("harnesses"), Mapping) else {}
     norm_kinds = list(dict.fromkeys(str(k).strip() for k in kinds if str(k).strip()))
-    missing = [k for k in norm_kinds if k not in known]
+    missing = [k for k in norm_kinds if k not in known or not isinstance(known[k], Mapping) or "resumeFlag" not in known[k]]
     if missing:
         known = {**known, **{k: probe_harness_capabilities(k, cfg=cfg, runner_fn=runner_fn) for k in missing}}
         if cache_path is not None:

@@ -11,6 +11,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 SCRIPTS_DIR = Path(__file__).resolve().parents[1] / "scripts"
 ORCH_GUARD_SCRIPT = SCRIPTS_DIR / "orch-guard.py"
@@ -59,7 +60,7 @@ class HarnessResumeFlagProbeTest(unittest.TestCase):
         self.assertFalse(broken_caps["usable"])
         self.assertIsNone(broken_caps["resumeFlag"])
 
-    def test_cached_capabilities_missing_resume_flag_remain_backward_compatible(self) -> None:
+    def test_stale_cache_missing_resume_flag_reprobes_once_and_caches_f06(self) -> None:
         cfg = model_router.load_routing_config()
         with tempfile.TemporaryDirectory() as tmp:
             cache = Path(tmp) / "harness-capabilities.json"
@@ -67,12 +68,33 @@ class HarnessResumeFlagProbeTest(unittest.TestCase):
                 "schemaVersion": cfg["schemaVersion"],
                 "probedAtEpoch": 1000.0,
                 "harnesses": {
-                    "legacy": {"kind": "legacy", "binary": "legacy", "usable": True, "modelFlag": "--model"},
+                    "agy": {"kind": "agy", "binary": "agy", "usable": True, "modelFlag": "--model"},
+                    "plain": {"kind": "plain", "binary": "plain", "usable": True, "modelFlag": "--model", "resumeFlag": None},
                 },
             }), encoding="utf-8")
-            loaded = harness_probe.load_or_probe_capabilities(["legacy"], cfg=cfg, cache_path=cache, now=1100.0)
-            self.assertIn("resumeFlag", loaded["legacy"])
-            self.assertIsNone(loaded["legacy"]["resumeFlag"])
+            calls: list[list[str]] = []
+
+            def runner(cmd: list[str], _t: float) -> tuple[int, str, str]:
+                calls.append(list(cmd))
+                return (0, "Usage: agy\nOptions:\n  --model <m>\n  --conversation <id>\n", "")
+
+            # 1) Stale cached 'agy' missing "resumeFlag" key re-probes once even within TTL and updates cache.
+            loaded = harness_probe.load_or_probe_capabilities(
+                ["agy", "plain"], cfg=cfg, cache_path=cache, runner_fn=runner, now=1100.0,
+            )
+            self.assertEqual(loaded["agy"]["resumeFlag"], "--conversation")
+            self.assertIsNone(loaded["plain"]["resumeFlag"])
+            self.assertEqual(calls, [["agy", "--help"]])
+            persisted = json.loads(cache.read_text(encoding="utf-8"))
+            self.assertEqual(persisted["harnesses"]["agy"]["resumeFlag"], "--conversation")
+
+            # 2) Second call within TTL hits cache with zero extra probes (for both agy and plain with None).
+            loaded2 = harness_probe.load_or_probe_capabilities(
+                ["agy", "plain"], cfg=cfg, cache_path=cache, runner_fn=runner, now=1200.0,
+            )
+            self.assertEqual(loaded2["agy"]["resumeFlag"], "--conversation")
+            self.assertIsNone(loaded2["plain"]["resumeFlag"])
+            self.assertEqual(calls, [["agy", "--help"]])
 
 
 class ValidationAndProbeSessionIdTest(unittest.TestCase):
@@ -420,6 +442,133 @@ class HibernateAndResumePlanTest(unittest.TestCase):
             self.assertIsNone(rel_out["slotId"])
             self.assertTrue(rel_out["resumeSupported"])
             self.assertEqual(rel_out["record"]["reason"], "merged")
+
+    def test_f02_prevents_warm_slot_hijack_preserves_unit_id_and_guards_double_resume(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            state_path = root / ".orchestrator" / "state.json"
+            wt_dir = root / "wt-slot-1"
+            wt_dir.mkdir(parents=True, exist_ok=True)
+            agy_help = "Usage: agy\nOptions:\n  --model <m>\n  --conversation <id>\n"
+
+            # (a) Busy warm-reused slot hijack prevented when u02 took over u01's slot-dev-1 & pane wA:p3
+            event_log.locked_state_update(
+                state_path,
+                lambda _st: {
+                    "workspaceId": "wA", "leadPaneId": "wA:p1", "defaultKind": "agy",
+                    "slots": {
+                        "slot-dev-1": {
+                            "slotId": "slot-dev-1", "paneId": "wA:p3", "tabId": "wA:t2", "worktree": str(wt_dir),
+                            "role": "dev-back", "kind": "agy", "unitId": "u02", "status": "busy",
+                            "lastUnits": ["u01", "u02"], "lastModes": {"u01": "write", "u02": "write"},
+                        },
+                    },
+                    "units": [
+                        {"id": "u01", "role": "dev-back", "mode": "write", "kind": "agy", "status": "merged", "paneId": "wA:p3", "tabId": "wA:t2", "worktree": str(wt_dir)},
+                        {"id": "u02", "role": "dev-back", "mode": "write", "kind": "agy", "status": "running", "paneId": "wA:p3", "tabId": "wA:t2", "worktree": str(wt_dir)},
+                    ],
+                },
+                event_type="state.hydrate",
+            )
+            # Explicit mismatched --slot + --unit raises ValueError
+            with self.assertRaises(ValueError):
+                session_hibernate.hibernate_slot(state_path, unit_id="u01", slot_id="slot-dev-1", offline=True)
+
+            # Hibernating u01 by --unit must NOT hijack busy slot-dev-1 or close/probe u02's live pane wA:p3!
+            probed_live = [{"pane_id": "wA:p3", "tab_id": "wA:t2", "workspace_id": "wA", "agent": "agy", "agent_session": {"value": "u02-live-session-1234"}}]
+            hib_u01 = session_hibernate.hibernate_slot(
+                state_path, unit_id="u01",
+                agent_runner=lambda _c, _t: (0, json.dumps(probed_live), ""),
+                probe_runner=lambda _c, _t: (0, agy_help, ""),
+            )
+            self.assertIsNone(hib_u01["slotId"])
+            self.assertIsNone(hib_u01["closePaneId"])
+            self.assertIsNone(hib_u01["closeTabId"])
+            self.assertIsNone(hib_u01["sessionId"])
+            st_hijack = json.loads(state_path.read_text(encoding="utf-8"))
+            self.assertEqual(st_hijack["slots"]["slot-dev-1"]["status"], "busy")
+            self.assertEqual(st_hijack["slots"]["slot-dev-1"]["unitId"], "u02")
+            self.assertEqual(st_hijack["slots"]["slot-dev-1"]["paneId"], "wA:p3")
+
+            # (b) park -> hibernate -> resume-plan --clear-on-resume -> release-slot --unit round-trip preserves unitId
+            state_rt = root / "rt" / ".orchestrator" / "state.json"
+            self._seed_state(state_rt, wt_dir)
+            capacity_guard.release_slot(state_rt, unit_id="u01", action="park")
+            st_parked = json.loads(state_rt.read_text(encoding="utf-8"))
+            self.assertIsNone(st_parked["slots"]["slot-dev-1"]["unitId"])
+
+            hib_rt = session_hibernate.hibernate_slot(
+                state_rt, unit_id="u01", session_id="352551f9-4463-40f5-a213-dfcd2f9e6aea",
+                probe_runner=lambda _c, _t: (0, agy_help, ""),
+            )
+            self.assertEqual(hib_rt["slotId"], "slot-dev-1")
+            st_hib = json.loads(state_rt.read_text(encoding="utf-8"))
+            self.assertEqual(st_hib["slots"]["slot-dev-1"]["unitId"], "u01")
+            self.assertEqual(st_hib["slots"]["slot-dev-1"]["status"], "hibernated")
+
+            rp_rt = session_hibernate.build_resume_plan(state_rt, unit_id="u01", clear_on_resume=True)
+            self.assertEqual(rp_rt["mode"], "resume")
+            st_res = json.loads(state_rt.read_text(encoding="utf-8"))
+            self.assertEqual(st_res["slots"]["slot-dev-1"]["status"], "busy")
+            self.assertEqual(st_res["slots"]["slot-dev-1"]["unitId"], "u01")
+            rel_done = capacity_guard.release_slot(state_rt, unit_id="u01", action="close")
+            self.assertTrue(rel_done["ok"])
+            self.assertEqual(rel_done["slotId"], "slot-dev-1")
+
+            # (c) Concurrent/TOCTOU double --clear-on-resume fails closed under flock
+            state_race = root / "race" / ".orchestrator" / "state.json"
+            self._seed_state(state_race, wt_dir)
+            session_hibernate.hibernate_slot(
+                state_race, unit_id="u01", session_id="352551f9-4463-40f5-a213-dfcd2f9e6aea",
+                probe_runner=lambda _c, _t: (0, agy_help, ""),
+            )
+            orig_locked = session_hibernate.locked_state_update
+            fired = [False]
+
+            def racing_locked_update(sp: Path, updater: Any, **kw: Any) -> Any:
+                if not fired[0]:
+                    fired[0] = True
+                    # Simulate a winning concurrent caller clearing u01 before our flock acquires
+                    orig_locked(sp, lambda s: {**s, "hibernatedSessions": {}}, event_type="session.resumed", actor="lead", unit_id="u01")
+                return orig_locked(sp, updater, **kw)
+
+            with mock.patch.object(session_hibernate, "locked_state_update", side_effect=racing_locked_update), self.assertRaises(ValueError):
+                session_hibernate.build_resume_plan(state_race, unit_id="u01", clear_on_resume=True)
+
+    def test_f03_relative_worktree_resolved_from_repo_root_outside_cwd(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            repo = root / "repo"
+            wt = root / "repo-wt" / "slot-dev-1"
+            elsewhere = root / "other-cwd"
+            repo.mkdir()
+            wt.mkdir(parents=True)
+            elsewhere.mkdir()
+            state_path = repo / ".orchestrator" / "state.json"
+            self._seed_state(state_path, wt)
+            event_log.locked_state_update(
+                state_path,
+                lambda st: {
+                    **st,
+                    "units": [{**st["units"][0], "worktree": "../repo-wt/slot-dev-1"}],
+                    "slots": {"slot-dev-1": {**st["slots"]["slot-dev-1"], "worktree": "../repo-wt/slot-dev-1"}},
+                },
+                event_type="state.rel_wt",
+            )
+            agy_help = "Usage: agy\nOptions:\n  --conversation <id>\n"
+            session_hibernate.hibernate_slot(
+                state_path, unit_id="u01", session_id="352551f9-4463-40f5-a213-dfcd2f9e6aea",
+                probe_runner=lambda _c, _t: (0, agy_help, ""),
+            )
+            old_cwd = os.getcwd()
+            try:
+                os.chdir(elsewhere)
+                rp = session_hibernate.build_resume_plan(state_path, unit_id="u01")
+            finally:
+                os.chdir(old_cwd)
+            self.assertEqual(rp["mode"], "resume")
+            self.assertTrue(rp["prefixPreserved"])
+            self.assertEqual(rp["worktree"], "../repo-wt/slot-dev-1")
 
 
 if __name__ == "__main__":
