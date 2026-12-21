@@ -17,6 +17,10 @@ python3 "$SKILLS_DIR/herdr-orchestrate/scripts/orch-guard.py" init-worktree \
   [--vcs-mode auto|git|jj] \
   [--use-herdr-worktree] \
   [--no-sandbox] \
+  [--retarget] \
+  [--skip-capacity-check] \
+  [--strict-mem] \
+  [--offline] \
   [--decisions .orchestrator/decisions.md] \
   [--state .orchestrator/state.json]
 ```
@@ -32,6 +36,7 @@ python3 "$SKILLS_DIR/herdr-orchestrate/scripts/orch-guard.py" init-worktree \
   - On Git (and colocated `jj`+`git` repos): acquires `<git-common-dir>/info/.exclude.lock` (`fcntl.flock`) and atomically appends `EXCLUDE_ENTRIES` (`.agents/hooks.json`, `.claude/settings.local.json`, `.github/hooks/herdr-sdd-guard.json`, `.orchestrator/`, `.evidence/`) to `<git-common-dir>/info/exclude`.
   - On `jj` repos (`safety_hooks.py` `ensure_jj_excludes`): resolves `<wt>/.jj/repo` pointer files to `<primary_repo>`, acquires `<primary_repo>/.jj/repo/.config.lock`, and merges `EXCLUDE_ENTRIES` into `<primary_repo>/.jj/repo/config.toml` `[snapshot] auto-track` exclusions so `jj` never auto-snapshots untracked hook configs containing machine-local paths.
 - **Structured JSON output:** returns `unitId`, `kind`, `vcsMode`, `branch`, `baseBranch`, `worktree`, `worktreeMethod`, `gitCommonDir`, `jjRepoDir`, `policyPath`, `hookPath`, `hookSupport`, `safetyTier`, `sandbox` (`enabled`, `available`, `backend`, `noSandbox`, `flags`, `gitCommonDir`, `jjRepoDir`, `linkedWorktree`, `writableExtraPaths`, `note`), and `warnings`. Also appends a `worktree.init` event to `events.jsonl` and patches the matching unit in `state.json`.
+- **Capacity admission gate:** before provisioning a new workspace/slot, `_cmd_init_worktree` runs `check_capacity` (skipped automatically when reusing an existing worktree/slot or `--retarget`). If the host memory probe returns `"unavailable"`, `init-worktree` emits a warning unless `--strict-mem` is set. Passing `--skip-capacity-check` bypasses the gate only after appending a timestamped `CAPACITY_OVERRIDE` line to `.orchestrator/decisions.md` and emitting a `capacity.override` event in `events.jsonl`.
 
 ### Pluggable `VcsAdapter` & Workspace Rollback (`orch-guard.py vcs-rollback`)
 
@@ -108,6 +113,7 @@ All state mutations use advisory `fcntl.flock` on `<state-dir>/.state.lock` (nev
   1. `payload.snapshot` replaces the full state dict (`hydrate`, `resolve-models`, `handoff`) and sets `lastEventSeq = ev.seq`.
   2. `payload.statePatch` / `payload.unitPatch` deep-merges top-level fields or the matching unit by `unitId`, preserving Lead runtime fields (`hud`, `watchdogPaneId`, `sleepGuard`, `ownedTabs`, `ownedPanes`, `paneId`, `tabId`, `worktree`).
 - **Crash recovery:** `read_events` tolerates and truncates an incomplete trailing NDJSON line on subsequent writes.
+- **Terminal `cleanupHint`:** when `record-event` patches `unitPatch.status` to `merged`, `done`, `failed`, or `skipped` on a unit with a recorded `paneId` or `tabId`, stdout JSON includes `"cleanupHint": {"action": "close_or_retarget", "unitId", "paneId", "tabId", "worktree"}` so Team Lead immediately parks or closes the finished worker pane.
 
 ```bash
 # Record an atomic Lead or worker state/unit transition
@@ -160,3 +166,28 @@ python3 "$SKILLS_DIR/herdr-orchestrate/scripts/orch-guard.py" remote-plan \
 - **Strict API subcommand allowlist (`REMOTE_ALLOWED_SUBCOMMANDS`):** `build_remote_herdr_argv()` permits ONLY `{"workspace", "tab", "pane", "agent", "worktree", "api"}` and rejects unknown/local-only subcommands as well as any leading-`-` option in `subcommand_args[0]` (`--machine`, `--remote`, `--session`, etc.).
 - **Placement readiness:** `plan_remote_placement()` verifies the target machine is saved, `enabled: true`, and `reachable: true`, returning structured `{"ok": false, "ready": false, "reason": ...}` otherwise.
 - **HUD & Doctor integration:** `herdr-hud` renders sanitized `@<machine>` unit badges (`<= 20` chars) and skips local-pane `stale` flips and local `git diff` probes whenever `unit.machine` is set; `herdr-sdd-doctor` reports saved/reachable counts in top-level `machines` and local MCP readiness in `prereqs.mcp`.
+
+## 7. Capacity Admission Control & Reusable Slot Pool (`capacity_guard.py`)
+
+Prevent OOM and zombie worker accumulation with deterministic stdlib-only admission control and an `flock`-synchronized slot pool (`state.json["slots"]`):
+
+```bash
+# Check workspace/global live agent limits and host available RAM before launching a worker
+python3 "$SKILLS_DIR/herdr-orchestrate/scripts/orch-guard.py" check-capacity \
+  --state .orchestrator/state.json [--plan context/changes/<slug>/plan.json] \
+  [--max-workers 3] [--max-global 6] [--min-mem-mb 1200] [--weight 1] [--allow-unknown-mem] [--offline]
+
+# Claim a compatible free slot (enforcing role independence) or allocate slot-dev-N / slot-gate-N
+python3 "$SKILLS_DIR/herdr-orchestrate/scripts/orch-guard.py" claim-slot \
+  --state .orchestrator/state.json --unit "<uid>" --role "<role>" --kind "<kind>" \
+  [--mode write|readonly] [--max-slots 3] [--skip-capacity-check]
+
+# Park a finished slot as free for reuse or remove it on pane close
+python3 "$SKILLS_DIR/herdr-orchestrate/scripts/orch-guard.py" release-slot \
+  --state .orchestrator/state.json --unit "<uid>" --action park|close
+```
+
+- **Limit precedence:** CLI flag -> `state.json` -> `plan.json` -> `config/model-routing.json["capacityDefaults"]` (`maxLiveWorkers: 3`, `maxGlobalAgents: 6`, `minAvailableMemMb: 1200`, `reapMergedAfterSec: 60`, `slotWeightDefault: 1`).
+- **Fail-closed rejection codes (exit `2`):** `WORKER_LIMIT_EXCEEDED`, `GLOBAL_AGENT_LIMIT_EXCEEDED`, `LOW_MEMORY`, `MEMORY_PROBE_UNAVAILABLE` (unless `--allow-unknown-mem`), `AGENT_PROBE_FAILED` (unless `--offline`), and `SLOTS_EXHAUSTED` (`queued: true`).
+- **Role independence:** a parked slot whose `lastModes` recorded `"write"` for the target unit (or a `dependsOn` target, or the same write-author role) cannot be claimed by `rev`/`sec`/`qa` gates for that unit.
+- **Lean MCP profile (Spike `T6` fallback):** `agy` has no non-persistent per-session MCP suppression key in `settings.json` (`agy mcp` mutates global config). `capacity_guard.py` never emits unverified CLI flags; when `workerMcpProfile == "minimal"`, it records an advisory warning in `warnings[]` and relies on hard concurrency limits, the slot pool, and the watchdog auto-reaper.

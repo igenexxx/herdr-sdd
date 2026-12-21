@@ -604,7 +604,7 @@ class VcsAdapterTest(unittest.TestCase):
                         sys.executable, str(ORCH_GUARD_SCRIPT), "init-worktree",
                         "--plan", str(plan_path), "--unit", uid,
                         "--worktree", str(wt), "--branch", br, "--vcs-mode", "auto",
-                        "--no-sandbox", "--state", str(state_path),
+                        "--no-sandbox", "--skip-capacity-check", "--state", str(state_path),
                     ],
                     env=env, capture_output=True, text=True, check=False,
                 )

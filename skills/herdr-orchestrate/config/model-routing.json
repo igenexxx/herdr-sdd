@@ -2,6 +2,13 @@
   "schemaVersion": "2.0",
   "defaultKind": "agy",
   "defaultFallbackKinds": [],
+  "capacityDefaults": {
+    "maxLiveWorkers": 3,
+    "maxGlobalAgents": 6,
+    "minAvailableMemMb": 1200,
+    "reapMergedAfterSec": 60,
+    "slotWeightDefault": 1
+  },
   "probeTimeoutSeconds": 4.0,
   "cacheTtlSeconds": 3600,
   "helpProbeArgs": ["--help"],

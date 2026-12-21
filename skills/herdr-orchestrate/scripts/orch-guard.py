@@ -17,6 +17,11 @@ from branch_guard import (
     matches_any_glob,
     verify_branch,
 )
+from capacity_guard import (
+    enforce_init_worktree_capacity,
+    register_capacity_subcommands,
+    terminal_cleanup_hint,
+)
 from event_log import locked_state_update, rebuild_state, record_event
 from failover_router import (
     apply_failover_routing,
@@ -44,7 +49,9 @@ _PLAN_UNIT_KEYS: tuple[str, ...] = (
     "id", "title", "role", "mode", "dependsOn", "ownedPaths", "readRoute", "verifyCmds",
     "requiredGates", "browserGate", "kind", "modelTier", "model", "effort",
     "subagentPolicy", "allowImmutableEdits", "budgetUsd", "fallbackKinds", "machine", "remoteCwd",
+    "slotWeight", "workerMcpProfile",
 )
+_PLAN_CAP_KEYS: tuple[str, ...] = ("maxLiveWorkers", "maxGlobalAgents", "minAvailableMemMb", "reapMergedAfterSec", "workerMcpProfile")
 _RESOLVE_OUTPUT_KEYS: tuple[str, ...] = (
     "id", "kind", "modelTier", "model", "effort", "fallbackModel",
     "launchFlags", "autoApproveFlags", "failoverFromKind", "failoverExhausted",
@@ -103,6 +110,7 @@ def hydrate_state(
             "processes": list(state.get("processes", [])), **state,
             **({"defaultKind": kind} if kind else {}),
             **({"budgetUsd": plan["budgetUsd"]} if "budgetUsd" in plan else {}),
+            **{k: plan[k] for k in _PLAN_CAP_KEYS if k in plan},
             "fallbackKinds": plan_fallbacks, "vcsMode": vcs_mode, "blockedKinds": merged_blocked,
             "changeSlug": plan.get("changeSlug", ""), "planPath": str(plan_path),
             "tier": plan.get("tier", "M"), "baseBranch": plan.get("baseBranch", "main"),
@@ -196,10 +204,8 @@ def _emit_json(res: Mapping[str, Any], rc: int = 0) -> int:
 
 def _cmd_hydrate(args: argparse.Namespace) -> int:
     return _emit_json(hydrate_state(
-        Path(args.plan), Path(args.state), default_kind=args.kind,
-        config_path=Path(args.model_config) if args.model_config else None,
-        blocked_models=frozenset(args.blocked_model or ()),
-        blocked_kinds=tuple(args.blocked_kind or ()), refresh_harnesses=bool(args.refresh_harnesses),
+        Path(args.plan), Path(args.state), default_kind=args.kind, config_path=Path(args.model_config) if args.model_config else None,
+        blocked_models=frozenset(args.blocked_model or ()), blocked_kinds=tuple(args.blocked_kind or ()), refresh_harnesses=bool(args.refresh_harnesses),
     ))
 
 
@@ -207,8 +213,7 @@ def _cmd_resolve_models(args: argparse.Namespace) -> int:
     return _emit_json(resolve_models_in_state(
         Path(args.state), default_kind=args.kind, unit_id=args.unit, escalate=bool(args.escalate),
         blocked_models=frozenset(args.blocked_model or ()), blocked_kinds=tuple(args.blocked_kind or ()),
-        refresh_harnesses=bool(args.refresh_harnesses),
-        config_path=Path(args.model_config) if args.model_config else None,
+        refresh_harnesses=bool(args.refresh_harnesses), config_path=Path(args.model_config) if args.model_config else None,
     ))
 
 
@@ -233,13 +238,15 @@ def _cmd_handoff(args: argparse.Namespace) -> int:
 
 
 def _cmd_record_event(args: argparse.Namespace) -> int:
-    return _emit_json(record_event(
+    unit_patch = _parse_json_obj(args.unit_patch, "--unit-patch")
+    res = record_event(
         Path(args.state), event_type=args.type, actor=args.actor, unit_id=args.unit,
-        state_patch=_parse_json_obj(args.state_patch, "--state-patch"),
-        unit_patch=_parse_json_obj(args.unit_patch, "--unit-patch"),
-        payload=_parse_json_obj(args.payload, "--payload"),
-        events_path=Path(args.events) if args.events else None,
-    ))
+        state_patch=_parse_json_obj(args.state_patch, "--state-patch"), unit_patch=unit_patch,
+        payload=_parse_json_obj(args.payload, "--payload"), events_path=Path(args.events) if args.events else None,
+    )
+    if unit_patch and (hint := terminal_cleanup_hint(_read_json(Path(args.state)), args.unit, unit_patch)):
+        res = {**res, "cleanupHint": hint}
+    return _emit_json(res)
 
 
 def _cmd_rebuild_state(args: argparse.Namespace) -> int:
@@ -247,13 +254,16 @@ def _cmd_rebuild_state(args: argparse.Namespace) -> int:
 
 
 def _cmd_init_worktree(args: argparse.Namespace) -> int:
-    return _emit_json(init_worktree(
-        plan_path=Path(args.plan), unit_id=args.unit, worktree=Path(args.worktree), branch=args.branch,
-        base=args.base, kind=args.kind, use_herdr_worktree=bool(args.use_herdr_worktree),
-        no_sandbox=bool(args.no_sandbox), vcs_mode=args.vcs_mode,
-        decisions_path=Path(args.decisions) if args.decisions else None,
+    gate = enforce_init_worktree_capacity(args)
+    if not gate.get("ok"):
+        return _emit_json(gate, 2)
+    res = init_worktree(
+        plan_path=Path(args.plan), unit_id=args.unit, worktree=Path(args.worktree), branch=args.branch, base=args.base,
+        kind=args.kind, use_herdr_worktree=bool(args.use_herdr_worktree), no_sandbox=bool(args.no_sandbox),
+        vcs_mode=args.vcs_mode, decisions_path=Path(args.decisions) if args.decisions else None,
         state_path=Path(args.state) if args.state else None,
-    ))
+    )
+    return _emit_json({**res, "warnings": [*res.get("warnings", []), *gate["warnings"]]} if gate.get("warnings") else res)
 
 
 def _cmd_vcs_rollback(args: argparse.Namespace) -> int:
@@ -309,6 +319,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             ("--branch", {"required": True}), ("--base", {}), ("--kind", {}),
             ("--vcs-mode", {"choices": VALID_VCS_MODES, "default": "auto"}),
             ("--use-herdr-worktree", {"action": "store_true"}), ("--no-sandbox", {"action": "store_true"}),
+            ("--retarget", {"action": "store_true"}), ("--skip-capacity-check", {"action": "store_true"}),
+            ("--strict-mem", {"action": "store_true"}), ("--offline", {"action": "store_true"}),
             ("--decisions", {}), ("--state", {}),
         )),
         ("vcs-rollback", "Roll back a git/jj workspace to a target commit ref or global jj op ID.", (
@@ -322,6 +334,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         for opt, kw in opts:
             p.add_argument(opt, **kw)
     register_remote_subcommands(sub)
+    register_capacity_subcommands(sub)
     args = parser.parse_args(argv)
     try:
         handler = getattr(args, "handler", None) or _HANDLERS[args.command]
