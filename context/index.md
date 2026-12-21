@@ -17,14 +17,14 @@ code_refs:
   - install.sh
   - rules/AGENTS.md
 updated_at: "2026-12-21"
-verified_commit: "fff6eb3"
+verified_commit: "a6604ce"
 ---
 
 # Herdr SDD Stack — Context Index
 
 > Canonical map of `herdr-sdd`. Start here, then follow the reading route for your task.
 
-**Status:** `active` | **Last updated:** 2026-12-21 | **Verified commit:** `fff6eb3`
+**Status:** `active` | **Last updated:** 2026-12-21 | **Verified commit:** `a6604ce`
 
 ## 1. What We Are Building (One Paragraph)
 
@@ -48,6 +48,7 @@ verified_commit: "fff6eb3"
 | Archived Change | [changes/archive/2026-12-20-slice-3-otel-finops-failover-and-vcs-interop/README.md](changes/archive/2026-12-20-slice-3-otel-finops-failover-and-vcs-interop/README.md) | Completed Slice 3 (P2) local OTLP FinOps collector, `429` failover, `git`/`jj` VcsAdapter & SDD interop/drift |
 | Archived Change | [changes/archive/2026-12-20-slice-4-mcp-platform-apps-and-visual-2/README.md](changes/archive/2026-12-20-slice-4-mcp-platform-apps-and-visual-2/README.md) | Completed Slice 4 (P3) `v2.0.0` thin local MCP server + Tasks/Elicitation/Apps, Visual 2.0 layout & `herdr --machine` |
 | Archived Change | [changes/archive/2026-12-21-worker-lifecycle-and-oom-guard/README.md](changes/archive/2026-12-21-worker-lifecycle-and-oom-guard/README.md) | Completed Tier M worker lifecycle admission control, reusable slot pool, 6-predicate OOM auto-reaper & doctor resource audit |
+| Archived Change | [changes/archive/2026-12-21-session-hibernation-and-wip-guard/README.md](changes/archive/2026-12-21-session-hibernation-and-wip-guard/README.md) | Completed Session-ID worker hibernation (`hibernate-slot`/`resume-plan`), `REAPABLE_PANES_PRESENT` override guard & Tier-M live WIP HUD |
 
 ## 3. Reading Routes (Progressive Disclosure)
 
@@ -70,4 +71,4 @@ verified_commit: "fff6eb3"
 | Target host runtime | Herdr `0.9.5+` (Unix socket Protocol 22, native plugin v1, 24 agent kinds, 18 integrations, `--machine` remote API) |
 | Supported OS / shells | macOS, WSL2 (native Linux distros on ext4), native Linux |
 | Data residency / telemetry | 100% local-first; zero outbound telemetry; OTLP collector & MCP HTTP bind strictly to `127.0.0.1` |
-| Current test baseline | 323 automated tests passing (`test_install`, `test_skill_frontmatter`, `test_plugin_and_doctor`, `test_mcp_server`, `herdr-hud`, `orch-guard`/`capacity_guard`/`remote_machine`, `validate-context`, `validate-guide`, `layout-guide`) |
+| Current test baseline | 351 automated tests passing (`test_install`, `test_skill_frontmatter`, `test_plugin_and_doctor`, `test_mcp_server`, `herdr-hud` incl. `resource_view`, `orch-guard`/`capacity_guard`/`session_hibernate`/`remote_machine`, `validate-context`, `validate-guide`, `layout-guide`) |

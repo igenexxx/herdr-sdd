@@ -14,7 +14,7 @@ code_refs:
   - skills/herdr-orchestrate/scripts/orch-guard.py
   - skills/herdr-orchestrate/scripts/capacity_guard.py
 updated_at: "2026-12-21"
-verified_commit: "fff6eb3"
+verified_commit: "a6604ce"
 ---
 
 # Open Questions & Stage 0 Technical Spikes

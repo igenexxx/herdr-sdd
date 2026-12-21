@@ -18,6 +18,7 @@ code_refs:
   - skills/herdr-orchestrate/scripts/capacity_guard.py
   - skills/herdr-orchestrate/scripts/capacity_probes.py
   - skills/herdr-orchestrate/scripts/capacity_slots.py
+  - skills/herdr-orchestrate/scripts/session_hibernate.py
   - skills/herdr-orchestrate/scripts/event_log.py
   - skills/herdr-orchestrate/scripts/pre_tool_guard.py
   - skills/herdr-orchestrate/scripts/shell_guard.py
@@ -28,6 +29,7 @@ code_refs:
   - skills/herdr-hud/src/herdr_hud/otlp_collector.py
   - skills/herdr-hud/src/herdr_hud/watchdog.py
   - skills/herdr-hud/src/herdr_hud/resource_guard.py
+  - skills/herdr-hud/src/herdr_hud/resource_view.py
   - skills/herdr-hud/src/herdr_hud/sidebar.py
   - skills/repo-context/scripts/lib/rules-structural.mjs
   - skills/repo-context/scripts/lib/rules-plan.mjs
@@ -38,7 +40,7 @@ code_refs:
   - plugin/herdr_sdd_plugin.py
   - plugin/resource_audit.py
 updated_at: "2026-12-21"
-verified_commit: "fff6eb3"
+verified_commit: "a6604ce"
 ---
 
 # Production Guardrails & FinOps NFRs
@@ -61,7 +63,7 @@ verified_commit: "fff6eb3"
 ## 3. Secrets & Blast Radius
 - **Zero Secret Storage in `.orchestrator/` or `context/`:** Never persist API keys, OAuth tokens, `.env` contents, or SSH private keys in briefs, reports, `state.json`, or `events.jsonl`.
 - **Blast Radius Containment:** `PreToolUse` hooks block reads/exfiltration of credential paths (`$HOME/.ssh`, `$HOME/.aws`, `.env*`, cloud credentials) and network exfiltration commands from autonomous workers; secret scanning runs before every Refinery squash-merge.
-- **Secret-Safe Process Probes:** `resource_guard.py` executes strictly `ps -eo pid,ppid,rss,comm` (`shell=False`, bounded timeout `ps_probe_timeout_sec`) and **never** reads `args`/`cmd`, ensuring MCP child API keys or bearer tokens cannot leak into HUD snapshots, state files, or watchdog alerts.
+- **Secret-Safe Process Probes & Zero-Subprocess 1 Hz HUD:** `resource_guard.py` executes strictly `ps -eo pid,ppid,rss,comm` (`shell=False`, bounded timeout `ps_probe_timeout_sec`) and **never** reads `args`/`cmd`, ensuring MCP child API keys or bearer tokens cannot leak into HUD snapshots, state files, or watchdog alerts. `resource_view.py` computes `live_resources` strictly in memory from `herdr_snapshot` + `orch_state` + `plan` with **zero subprocess calls** (`ps`/`vm_stat`/`herdr`) and zero transcript reads, preserving the `< 200 ms` 1 Hz HUD render budget and preventing secret exposure.
 - **KMS / External Credentials:** Any cloud deployment gate requires explicit charter scope and `.orchestrator/locks/deploy-<env>` serialization without copying long-lived keys into worktrees.
 
 ## 4. Edge Security (CSP / WAF / SSRF & Parser Hardening)
@@ -76,9 +78,10 @@ verified_commit: "fff6eb3"
 - **Concurrency Safety (Implemented — Slices 2–3):** `event_log.py` protects `.orchestrator/events.jsonl` and materialized `state.json` with advisory `fcntl.flock` on `.orchestrator/.state.lock` (`0o700` dir); `OtlpCollectorServer` isolates FinOps writes into single-writer `<session_dir>/finops.json` under an in-process `threading.Lock` so HUD/Watchdog writes to `state.json` never race.
 - **Safe Watchdog Wakeups & Retry / DLQ Semantics:** `lead_is_wakeable` fails closed on `pane_read_detection` errors and never prompts a `working`, `blocked`, or background-active (`bg_shells > 0` or `subagent_count > 0`) Lead; `watchdog_filters.py` applies a 3-state diff filter (`OUTSIDE`/`HEADER`/`HUNK`) before quota matching and handles `jj`/unreadable VCS fingerprints safely; billing exhaustion enters non-wakeable `billing_blocked`; worker `429` hits with unblocked `fallbackKinds[]` persist `quota_failover` (retrying wakeup if Lead is busy, sanitizing labels in `build_failover_prompt`); recoverable cooldowns clamp to `[30, max_quota_cooldown_sec]`; `wake_cooldown_sec` (`180s`) throttles prompts; and a `<= 3` attempt circuit breaker moves chronically failing units to `blocked` while independent DAG branches continue.
 - **Socket & Subprocess Resilience (Implemented — Slice 2):** `SocketHerdrClient` verifies `st_uid == os.getuid()`, enforces request timeouts and an `8 MiB` response frame cap on `herdr.sock`, and `AdaptiveHerdrClient` reconnects with exponential backoff (`1..30s`) while falling back cleanly to `SubprocessHerdrClient` on `HerdrTransportError`; custom HUD renderers run with a hard `1.5s` timeout.
-- **Capacity Admission, Transitive Role Independence & 6-Predicate Auto-Reaper Safety (Implemented — 2026-12-21):**
-  - `capacity_guard.py` / `capacity_slots.py` enforce fail-closed memory (`proc_meminfo`/`vm_stat`) and WIP caps (`maxLiveWorkers`, `maxGlobalAgents`, `minAvailableMemMb`), account for unit `slotWeight` and in-flight slots, fail closed with `RETARGET_NOT_FOUND` on unknown `--retarget` slots, require explicit `--skip-capacity-check` audit logging (`CAPACITY_OVERRIDE` in `.orchestrator/decisions.md` + `capacity.override` in `events.jsonl`), and enforce transitive role independence so gate roles (`rev`/`sec`/`qa`) cannot reuse any slot that executed a `"write"` ancestor unit.
-  - `resource_guard.py` calls `herdr.close_pane()` **only** (never `kill -9`, never removes worktrees) when all 6 safety predicates hold (not Lead/HUD/watchdog/OTLP, live `idle`/`done`, mapped to a terminal unit, not a `busy` slot or healthy `free` slot, continuously eligible `>= reap_merged_after_sec`, and `auto_reap_merged` enabled). Additional containment invariants require pane workspace ownership, guard against duplicate `pid`s across all live workspace panes, and reset the grace timer whenever a pane's mapped unit ID flips.
+- **Capacity Admission, Session-ID Hibernation & 6-Predicate Auto-Reaper Safety (Implemented — 2026-12-21):**
+  - `capacity_guard.py` / `capacity_slots.py` / `capacity_probes.py` enforce fail-closed memory (`proc_meminfo`/`vm_stat`) and WIP caps (`maxLiveWorkers`, `maxGlobalAgents`, `minAvailableMemMb`), account for unit `slotWeight` and in-flight slots, fail closed with `RETARGET_NOT_FOUND` on unknown `--retarget` slots, reject `--skip-capacity-check` with `REAPABLE_PANES_PRESENT` whenever live idle terminal panes remain open unless explicit `--force-override` is passed (auditing `CAPACITY_OVERRIDE` with `forceOverride=true` and `reapableCount` in `.orchestrator/decisions.md` + `capacity.override` in `events.jsonl`), and enforce transitive role independence so gate roles (`rev`/`sec`/`qa`) cannot reuse any slot (including `"hibernated"` slots) that executed a `"write"` ancestor unit.
+  - `session_hibernate.py` validates `sessionId` (`\A[A-Za-z0-9][A-Za-z0-9._:-]{3,127}\Z`) and `resumeFlag` (`\A--[a-z][a-z0-9-]{1,31}\Z`) strictly against anchored regexes (rejecting newlines, whitespace, control characters, shell metacharacters, and leading `-`), emits argv lists only (`shell=False`), verifies slot/pane ownership before mutating or clearing panes (`_pane_owned_by_other`), and performs `--clear-on-resume` state transitions atomically inside `flock` (`locked_state_update`) to prevent double-resume races.
+  - `resource_guard.py` calls `herdr.close_pane()` **only** (never `kill -9`, never removes worktrees) when all 6 safety predicates hold (not Lead/HUD/watchdog/OTLP, live `idle`/`done`, mapped to a terminal unit, not a `busy` slot, healthy `free` slot, or `"hibernated"` slot, continuously eligible `>= reap_merged_after_sec`, and `auto_reap_merged` enabled). Additional containment invariants require pane workspace ownership, guard against duplicate `pid`s across all live workspace panes, and reset the grace timer whenever a pane's mapped unit ID flips.
 
 ## 6. Cost Model & FinOps Budgets
 - **Zero-LLM Control Plane Baseline:** `herdr-hud` rendering (1 Hz), `herdr-hud watch`, `herdr-hud otlp`, `validate-context.mjs`, `validate-guide.mjs`, and `orch-guard.py` incur `$0.00` LLM token cost.

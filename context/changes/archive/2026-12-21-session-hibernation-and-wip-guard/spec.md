@@ -2,8 +2,9 @@
 id: "changes/2026-12-21-session-hibernation-and-wip-guard/spec"
 title: "Spec: Session-ID Worker Hibernation, Strict Override Guard & Tier-M Live WIP HUD"
 kind: change
-status: active
+status: completed
 code_refs:
+  - skills/herdr-orchestrate/scripts/session_hibernate.py
   - skills/herdr-orchestrate/scripts/orch-guard.py
   - skills/herdr-orchestrate/scripts/capacity_guard.py
   - skills/herdr-orchestrate/scripts/capacity_probes.py
@@ -12,6 +13,7 @@ code_refs:
   - skills/herdr-orchestrate/config/model-routing.json
   - skills/herdr-orchestrate/SKILL.md
   - skills/herdr-hud/src/herdr_hud/resource_guard.py
+  - skills/herdr-hud/src/herdr_hud/resource_view.py
   - skills/herdr-hud/src/herdr_hud/sdd.py
   - skills/herdr-hud/src/herdr_hud/canvas.py
   - skills/herdr-hud/src/herdr_hud/runner.py
@@ -112,7 +114,7 @@ updated_at: "2026-12-21"
 - **HUD (`u02`):** new `skills/herdr-hud/src/herdr_hud/resource_view.py`, minimal wiring in `runner.py`, `canvas.py`, `sdd.py`, `resource_guard.py`, docs (`skills/herdr-hud/SKILL.md`), adversarial `tests/test_resource_guard.py` + `tests/test_watchdog_and_sdd.py`.
 
 ## 3. Security & Guardrail Impact
-Verify against [guardrails-and-nfr.md](../../architecture/guardrails-and-nfr.md):
+Verify against [guardrails-and-nfr.md](../../../architecture/guardrails-and-nfr.md):
 - **Injection Prevention:** `sessionId` and `resumeFlag` are strictly validated (`^[A-Za-z0-9][A-Za-z0-9._:-]{3,127}$`, `^--[a-z][a-z0-9-]{1,31}$`) and emitted only as argv lists (`shell=False`), never interpolated into shell strings.
 - **Role Independence Preserved:** Hibernated slots keep `lastUnits` and `lastModes` intact in `state.json["slots"]` so gate roles (`qa`/`sec`/`rev`) still cannot reuse a dev writer's slot or worktree.
 - **Zero Subprocess / Zero Secret Leakage in 1 Hz HUD:** `resource_view.py` operates strictly on in-memory `herdr_snapshot` + `orch_state` JSON (no `ps`, no `args`, no transcript file reads).

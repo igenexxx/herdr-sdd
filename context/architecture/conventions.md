@@ -29,7 +29,7 @@ code_refs:
   - tests/test_plugin_and_doctor.py
   - tests/test_mcp_server.py
 updated_at: "2026-12-21"
-verified_commit: "fff6eb3"
+verified_commit: "a6604ce"
 ---
 
 # Repository Conventions, Testing & Packaging
@@ -102,9 +102,11 @@ python3 skills/herdr-orchestrate/scripts/orch-guard.py vcs-rollback --help >/dev
 python3 skills/herdr-orchestrate/scripts/orch-guard.py probe-machines --help >/dev/null
 python3 skills/herdr-orchestrate/scripts/orch-guard.py remote-plan --help >/dev/null
 python3 skills/herdr-orchestrate/scripts/orch-guard.py check-capacity --help >/dev/null
+python3 skills/herdr-orchestrate/scripts/orch-guard.py hibernate-slot --help >/dev/null
+python3 skills/herdr-orchestrate/scripts/orch-guard.py resume-plan --help >/dev/null
 skills/herdr-hud/bin/herdr-hud watch --help >/dev/null
 node skills/repo-context/scripts/validate-context.mjs --repo . --mode active --strict
 ```
 - **Semantic Drift Workflow (`CTX-017`):** Canonical docs listed in an active change pack's `touches_canonical` are automatically exempted from `CTX-017` while the change is in-flight; when folding and archiving a slice, refresh `verified_commit` on all canonical docs so `--strict` passes without `--no-git-drift`. Use `--no-git-drift` only for temporary offline/shallow-clone runs.
 - **Adversarial Testing:** Cover boundary values, malformed JSON/YAML, non-ASCII/CJK ANSI widths, broken CLI shims, symlinked skill roots, concurrent lock contention, shell/hook/OTLP/`jj`/MCP/remote bypass vectors, and every CLI `<subcommand> --help` invocation.
-- **CI (Active):** `.github/workflows/ci.yml` runs on `ubuntu-latest` and `macos-latest` with Python `3.10` + `3.13`, Node `20` + `22`, `bash -n`, `shellcheck`, `ruff check --isolated --target-version py310` (incl. `mcp_server/`), `G4-loc` ceiling check, all 6 test suites (`323` automated tests), CLI `--help` (`herdr-sdd-mcp`, `layout-guide`, `otlp`, `vcs-rollback`, `probe-machines`, `remote-plan`, `check-capacity`, `watch`) + `doctor.py --json` smoke tests, starter guide validation, and `validate-context --strict`.
+- **CI (Active):** `.github/workflows/ci.yml` runs on `ubuntu-latest` and `macos-latest` with Python `3.10` + `3.13`, Node `20` + `22`, `bash -n`, `shellcheck`, `ruff check --isolated --target-version py310` (incl. `mcp_server/`), `G4-loc` ceiling check, all 6 test suites (`351` automated tests: `51` root + `114` HUD + `89` orchestrate + `55` repo-context + `42` guide), CLI `--help` (`herdr-sdd-mcp`, `layout-guide`, `otlp`, `vcs-rollback`, `probe-machines`, `remote-plan`, `check-capacity`, `hibernate-slot`, `resume-plan`, `watch`) + `doctor.py --json` smoke tests, starter guide validation, and `validate-context --strict`.

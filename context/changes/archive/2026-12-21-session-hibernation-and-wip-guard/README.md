@@ -2,7 +2,7 @@
 id: "changes/2026-12-21-session-hibernation-and-wip-guard/README"
 title: "Change: Session-ID Worker Hibernation, Strict Override Guard & Tier-M Live WIP HUD"
 kind: change
-status: active
+status: completed
 touches_canonical:
   - architecture/architecture
   - architecture/data-contracts
@@ -15,6 +15,7 @@ invariants_preserved:
   - "Never close Lead, HUD, watchdog, or OTLP panes; never kill -9 or rm -rf active worktrees; never touch unowned panes/tabs"
   - "Backward compatibility for existing plan.json v1.0 files and .orchestrator/state.json records without hibernatedSessions"
 code_refs:
+  - skills/herdr-orchestrate/scripts/session_hibernate.py
   - skills/herdr-orchestrate/scripts/orch-guard.py
   - skills/herdr-orchestrate/scripts/capacity_guard.py
   - skills/herdr-orchestrate/scripts/capacity_probes.py
@@ -23,16 +24,18 @@ code_refs:
   - skills/herdr-orchestrate/config/model-routing.json
   - skills/herdr-orchestrate/SKILL.md
   - skills/herdr-hud/src/herdr_hud/resource_guard.py
+  - skills/herdr-hud/src/herdr_hud/resource_view.py
   - skills/herdr-hud/src/herdr_hud/sdd.py
   - skills/herdr-hud/src/herdr_hud/canvas.py
   - skills/herdr-hud/src/herdr_hud/runner.py
   - skills/herdr-hud/SKILL.md
 updated_at: "2026-12-21"
+verified_commit: "a6604ce"
 ---
 
 # Change: Session-ID Worker Hibernation, Strict Override Guard & Tier-M Live WIP HUD
 
-[<- Context Index](../../index.md) · [Spec](spec.md) · [Gates](gates.md) · [Executable Plan](plan.json)
+[<- Context Index](../../../index.md) · [Spec](spec.md) · [Gates](gates.md) · [Report](report.md) · [Executable Plan](plan.json)
 
 ## 1. Goal & Scope
 
